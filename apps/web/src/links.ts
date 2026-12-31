@@ -20,6 +20,9 @@ export const finalPath = (episodeId: string) => `/episodes/${episodeId}/final`;
 /** 一个镜头的分镜页。 */
 export const shotPagePath = (shotId: string) => `/shots/${shotId}`;
 
+/** 一个镜头所在那一段的白模。 */
+export const previzPath = (shotId: string) => `${shotPagePath(shotId)}#previz`;
+
 /** 一集的场和镜头：新建、调整先后和删除。 */
 export const episodeShotsPath = (episodeId: string) => `/episodes/${episodeId}/shots`;
 
@@ -150,7 +153,7 @@ export function agentPath(target: AgentTarget): string {
     case 'shot':
       return shotPagePath(target.shotId);
     case 'previz':
-      return `${shotPagePath(target.shotId)}#previz`;
+      return previzPath(target.shotId);
     case 'final':
       return finalPath(target.episodeId);
     case 'jobs':
@@ -178,7 +181,7 @@ export function batchReasonPath({ place, shotId }: BatchReason, from: string): s
     case 'speech':
       return `/shots/${shotId}#speech`;
     case 'previz':
-      return `/shots/${shotId}#previz`;
+      return previzPath(shotId);
     case 'shot':
       return `/shots/${shotId}`;
   }

@@ -1,12 +1,15 @@
 import type { Database } from '@green-fruit/db';
 import { isWorkerRunning, readJobs } from '@green-fruit/jobs';
 import type { ModelRuntime } from '@green-fruit/models/sand-ai';
-import type {
-  CanvasReference,
-  Episode,
-  EpisodeCanvas,
-  EpisodeJobs,
-  Reference,
+import {
+  type CanvasPreviz,
+  type CanvasReference,
+  describeMismatch,
+  type Episode,
+  type EpisodeCanvas,
+  type EpisodeJobs,
+  type Reference,
+  toPrevizShots,
 } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
 import { anyOf } from './any-of.ts';
@@ -38,6 +41,7 @@ export const readCanvas = (
       references: await readUsedReferences(snapshot, episode),
       script: await readScript(snapshot, episodeId),
       progress: await readEpisodeProgressIn(snapshot, runtime, episodeId),
+      previzes: await readPrevizes(snapshot, episode),
     };
   });
 
@@ -66,6 +70,25 @@ async function readUsedReferences(
     images: (one.approved[0] ?? one).images.map(({ id, purpose }) => ({ id, purpose })),
     voice: voiceOf.get(one.character?.id ?? '') ?? null,
   }));
+}
+
+/** 只读照着哪几个镜头做的。代码很长，画布用不到。 */
+async function readPrevizes(db: Kysely<Database>, { scenes }: Episode): Promise<CanvasPreviz[]> {
+  const segments = Map.groupBy(
+    scenes.flatMap(({ shots }) => shots),
+    ({ segmentId }) => segmentId,
+  );
+  const rows = await db
+    .selectFrom('previzes')
+    .select(['segment_id', 'shots'])
+    .where('segment_id', '=', anyOf([...segments.keys()]))
+    .where('in_use', '=', true)
+    .execute();
+  const madeFor = new Map(rows.map(({ segment_id, shots }) => [segment_id, shots]));
+  return [...segments].flatMap(([segmentId, shots]) => {
+    const made = madeFor.get(segmentId);
+    return made ? { segmentId, mismatch: describeMismatch(made, toPrevizShots(shots)) } : [];
+  });
 }
 
 async function readScript(db: Kysely<Database>, episodeId: string) {

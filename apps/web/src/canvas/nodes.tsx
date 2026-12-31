@@ -9,6 +9,7 @@ import {
 } from '@green-fruit/shared';
 import type { NodeProps, NodeTypes } from '@xyflow/react';
 import {
+  Box,
   Check,
   CircleCheck,
   FileText,
@@ -17,6 +18,7 @@ import {
   MapPin,
   Mic,
   Play,
+  TriangleAlert,
   UserRound,
   Video,
   Zap,
@@ -24,13 +26,14 @@ import {
 import { createContext, memo, useContext, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { APPROVAL_LOOKS } from '../ApprovalBadge.tsx';
-import { episodeShotsPath, scriptPath } from '../links.ts';
+import { episodeShotsPath, previzPath, scriptPath } from '../links.ts';
 import { Picture } from '../MediaPlayer.tsx';
 import { STATE_TONES } from '../preview/words.ts';
 import { lookOfShot } from '../stages.ts';
 import { Badge } from '../ui/Badge.tsx';
 import { Button } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
+import { Tooltip } from '../ui/Tooltip.tsx';
 import type {
   ProcessNode,
   ReferenceNode,
@@ -192,7 +195,18 @@ const SegmentFrame = memo(function SegmentFrame({ data: { label } }: NodeProps<S
 });
 
 const ShotCard = memo(function ShotCard({
-  data: { shot, together, progress, selected, emphasis, tabbable, landscape, playing, attend },
+  data: {
+    shot,
+    together,
+    progress,
+    selected,
+    emphasis,
+    tabbable,
+    landscape,
+    playing,
+    attend,
+    previz,
+  },
 }: NodeProps<ShotNode>) {
   const { onExpand, onOpen, onAttend } = useBoard();
   const { id, number, size, durationMs, action } = shot;
@@ -254,6 +268,9 @@ const ShotCard = memo(function ShotCard({
         {together.length > 0 && (
           <span className="visually-hidden">和镜头 {together.join('、')} 合成一段</span>
         )}
+        {previz && (
+          <span className="visually-hidden">{previz.mismatch ? '白模对不上' : '有白模'}</span>
+        )}
         <span className="canvas-shot-action">{action || '还没有填写动作'}</span>
         {marks && (
           <span className="canvas-shot-marks">
@@ -263,6 +280,14 @@ const ShotCard = memo(function ShotCard({
           </span>
         )}
       </button>
+      {previz?.isFirst && (
+        <PrevizMark
+          shotId={id}
+          numbers={[number, ...together]}
+          mismatch={previz.mismatch}
+          tabbable={tabbable}
+        />
+      )}
       {attend && (
         <Link
           to={attend}
@@ -278,6 +303,39 @@ const ShotCard = memo(function ShotCard({
     </>
   );
 });
+
+/** 这一段有白模，点了直接去看。对不上的换成警告的样子，写明为什么。 */
+function PrevizMark({
+  shotId,
+  numbers,
+  mismatch,
+  tabbable,
+}: {
+  shotId: string;
+  numbers: readonly number[];
+  mismatch: string;
+  tabbable: boolean;
+}) {
+  const label = mismatch ? '白模对不上' : '白模';
+  const why = mismatch && `${mismatch}。改好或者去掉它，才能生成`;
+  const Icon = mismatch ? TriangleAlert : Box;
+  return (
+    <Tooltip text={why || `打开镜头 ${numbers.join('、')} 的白模`}>
+      <Link
+        to={previzPath(shotId)}
+        className={classes('canvas-shot-previz', 'nodrag', mismatch && 'warn')}
+        aria-label={`镜头 ${numbers.join('、')} 的${label}${why && `：${why}`}`}
+        draggable={false}
+        tabIndex={tabbable ? 0 : -1}
+      >
+        <span>
+          <Icon size={12} strokeWidth={2.2} aria-hidden />
+          {label}
+        </span>
+      </Link>
+    </Tooltip>
+  );
+}
 
 /** 这么久还没有放进内容，多半是没有读到。原因写在右边一栏，它可能收起着。 */
 const TOO_LONG_MS = 8000;

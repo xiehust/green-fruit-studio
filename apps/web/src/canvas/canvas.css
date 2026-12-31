@@ -591,6 +591,65 @@
   padding: 7px 8px;
 }
 
+/* 白模的标记，在画面右上角、时长的下面。没有时什么都不占。点得到的地方比看得见的大一圈。 */
+.canvas-shot-previz {
+  position: absolute;
+  top: 23px;
+  right: 1px;
+  z-index: 1;
+  padding: 4px 5px;
+  color: var(--on-media);
+}
+
+.canvas-shot-previz > span {
+  display: flex;
+  gap: 3px;
+  align-items: center;
+  padding: 0 5px;
+  font-size: 11px;
+  line-height: 17px;
+  background: var(--media-shade);
+  /* 有边，看得出能点，和旁边只是写着的字分开。 */
+  border: 1px solid color-mix(in srgb, var(--on-media) 45%, transparent);
+  border-radius: 5px;
+}
+
+.canvas-shot-previz:hover {
+  text-decoration: none;
+}
+
+.canvas-shot-previz:hover > span {
+  background: var(--media-back);
+}
+
+.canvas-shot-previz.warn svg {
+  color: var(--on-media-warn);
+}
+
+/* 还没有画面时，和旁边的字一样写在卡片的底色上。 */
+.canvas-shot:has(.empty) ~ .canvas-shot-previz {
+  color: var(--text);
+}
+
+.canvas-shot:has(.empty) ~ .canvas-shot-previz > span {
+  background: var(--bg-card);
+  border-color: var(--line-strong);
+}
+
+.canvas-shot:has(.empty) ~ .canvas-shot-previz:hover > span {
+  background: var(--bg-control);
+  border-color: var(--text-3);
+}
+
+.canvas-shot:has(.empty) ~ .canvas-shot-previz.warn svg {
+  color: var(--warn);
+}
+
+/* 竖着的卡片窄，放不下“正在放”和它并排。 */
+.canvas-shot:not(.landscape):has(.canvas-shot-playing) ~ .canvas-shot-previz.warn {
+  top: 45px;
+}
+
 /* 右边一栏 */
 .canvas-side-header {
   display: flex;
