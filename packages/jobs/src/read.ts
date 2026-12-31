@@ -267,9 +267,11 @@ const stageOf = (row: {
   scene_id: string | null;
   opening_shot_id: string | null;
   opening_scene_id: string | null;
+  input: object;
 }): Job['stage'] => {
   const sceneId = row.scene_id ?? row.opening_scene_id;
-  return sceneId ? { sceneId, shotId: row.opening_shot_id } : null;
+  const side = (row.input as Partial<ImageInput>).plate?.side ?? null;
+  return sceneId ? { sceneId, shotId: row.opening_shot_id, side } : null;
 };
 
 /** 图片和提示词是为哪个造型或地点做的。 */

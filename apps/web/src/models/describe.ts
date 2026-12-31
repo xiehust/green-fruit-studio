@@ -137,7 +137,9 @@ export function describeProvider(
 export function returnPath(search: string): string | null {
   const from = new URLSearchParams(search).get('from');
   return from &&
-    /^\/(works|episodes|shots|looks|locations|characters)\/[\w/-]+(\?episode=[\w-]+)?$/.test(from)
+    /^\/(works|episodes|scenes|shots|looks|locations|characters)\/[\w/-]+(\?episode=[\w-]+)?$/.test(
+      from,
+    )
     ? from
     : null;
 }
@@ -147,6 +149,7 @@ export function describeReturn(path: string): string {
   if (/^\/episodes\/[\w-]+$/.test(path)) return '回到画布';
   if (/^\/episodes\/[\w-]+\/shots$/.test(path)) return '回到这一集';
   if (path.startsWith('/shots/')) return '回到镜头';
+  if (path.startsWith('/scenes/')) return '回到舞台';
   if (/^\/(looks|locations|characters)\/|\/settings$/.test(path)) return '回到设定';
   return '回到刚才的页面';
 }

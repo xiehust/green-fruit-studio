@@ -1,5 +1,13 @@
 import { z } from 'zod';
-import { type Budget, fingerprintSchema, type Job } from './jobs.ts';
+import {
+  ACTIVE_STATUSES,
+  ACTIVITY_LABELS,
+  activityOf,
+  type Budget,
+  fingerprintSchema,
+  isIdle,
+  type Job,
+} from './jobs.ts';
 import type { PlateCrop, StagePose } from './stage.ts';
 import { textSchema } from './text.ts';
 import type { AspectRatio } from './works.ts';
@@ -222,4 +230,16 @@ export interface ScenePictures {
   jobs: Job[];
   budget: Budget;
   workerRunning: boolean;
+}
+
+/** 还在画的，怎么说。都有结果了为 null。 */
+export function pictureActivity(
+  jobs: readonly Job[],
+): { text: string; tone: 'run' | 'warn' } | null {
+  const activity = activityOf(jobs);
+  if (!activity) return null;
+  const count = jobs.filter(({ status }) => ACTIVE_STATUSES.includes(status)).length;
+  return isIdle(activity)
+    ? { text: `${count} 张等着，${ACTIVITY_LABELS[activity]}`, tone: 'warn' }
+    : { text: `正在画 ${count} 张`, tone: 'run' };
 }

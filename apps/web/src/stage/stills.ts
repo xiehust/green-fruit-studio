@@ -8,6 +8,8 @@ interface Wanted {
   long: number;
   /** 正在看的那张，先画。 */
   isFirst: boolean;
+  /** 只画人，后面放空景。边上要干净，所以画得细一些。 */
+  isCutout: boolean;
 }
 
 /** 几张站位图用同一个线程，一张一张地画。同一张还没有画就又变了的，只画最后的样子。 */
@@ -54,7 +56,7 @@ export class Stills {
     this.#send({ open }, [open]);
     this.#send({
       frame: 0,
-      fine: false,
+      ...{ fine: wanted.isCutout, isCutout: wanted.isCutout },
       width: Math.round(wanted.long * Math.min(1, aspect)),
       height: Math.round(wanted.long / Math.max(1, aspect)),
     });

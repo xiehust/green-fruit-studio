@@ -206,18 +206,136 @@
   background: var(--bad);
 }
 
-.stand-still {
+.stand-still,
+.stand-opening {
   display: block;
   width: 100%;
   aspect-ratio: 1344 / 768;
+  overflow: hidden;
   background: var(--bg-active);
   border-radius: var(--radius-small);
 }
 
-.stand-still[data-ratio="9:16"] {
-  max-height: 36vh;
+.stand-still {
+  position: relative;
+}
+
+.stand-still[data-ratio="9:16"],
+.stand-opening[data-ratio="9:16"] {
   aspect-ratio: 768 / 1344;
+}
+
+/* 竖的放在中间，左右留空，不然太高。 */
+.stand-both :is(.stand-still, .stand-opening)[data-ratio="9:16"] {
+  width: auto;
+  height: 36vh;
+  margin-inline: auto;
+}
+
+.stand-still > canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* 空景放大之后，露出来的正好是取景框里的那一块，见 Still.tsx。 */
+.stand-still > img {
+  position: absolute;
+  max-width: none;
+}
+
+.stand-opening {
   object-fit: contain;
+}
+
+/* 还没有选过的淡一些，看得出来不算数。 */
+.stand-opening.unchosen {
+  opacity: 0.6;
+}
+
+.stand-look {
+  color: var(--text-2);
+}
+
+.stand-look.ok {
+  color: var(--ok);
+}
+
+.stand-look.run {
+  color: var(--run);
+}
+
+.stand-look.warn {
+  color: var(--warn);
+}
+
+.stand-pictures {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stand-picture {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  min-width: 0;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.stand-picture.chosen {
+  border-color: var(--accent-line);
+}
+
+.stand-picture.shown {
+  background: var(--accent-soft);
+}
+
+.stand-picture > button {
+  padding: 0;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.stand-picture :is(button, a) > img {
+  display: block;
+  width: 100%;
+  max-height: 200px;
+  object-fit: contain;
+  border-radius: var(--radius-small);
+}
+
+.stand-draw {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 90px auto;
+  gap: 8px;
+  align-items: end;
+}
+
+.stand-draw > .hint {
+  grid-column: 1 / -1;
+}
+
+.stand-plates {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+
+.stand-wall .stand-strip {
+  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+}
+
+.stand-wall .stand-strip[data-ratio="9:16"] {
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
 }
 
 .stand-seen {
@@ -366,16 +484,26 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  /* 站位图排到上面，拖下面的时候一直看得到。 */
+  .stand-both > :last-child {
+    order: -1;
+  }
+
+  .stand-both :is(.stand-still, .stand-opening) {
+    width: auto;
+    height: 26vh;
+    margin-inline: auto;
+  }
+
+  .stand-plates {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* 窄的窗口：站位图固定在上面，拖下面的时候一直看得到。又窄又矮的放不下两样，就不固定。 */
+@media (max-width: 1200px) and (min-height: 760px) {
   .stand-both > :last-child {
     position: sticky;
     top: -20px;
     z-index: 5;
-    order: -1;
-  }
-
-  .stand-both .stand-still {
-    max-height: 26vh;
-    object-fit: contain;
   }
 }
