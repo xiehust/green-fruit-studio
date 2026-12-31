@@ -62,6 +62,40 @@ test('从顶栏进成片：写明还差什么；裁切马上看得到，保存�
   await expect(settings(page)).toContainText('这个镜头还没有视频');
 });
 
+test('像是有人说话的没有放声音：上面和时间条都写明是哪个，点一下就放出来；导出之前再说一遍', async ({
+  page,
+}) => {
+  const { episodeId, shotIds } = await buildEpisode(page, '没有放的声音', PLAN);
+  // 模拟的视频没有自己的声音，回答里照真的、听完之后的样子改。
+  await changeAnswer(page, `**/api/episodes/${episodeId}/final`, (final: FinalView) => {
+    const shots = final.timeline.shots.map((shot) => {
+      if (shot.number !== 2 || shot.picture.kind !== 'video') return shot;
+      const { mediaId } = shot.picture;
+      const own = { simulated: false, ambience: 'talking', ownSoundId: mediaId };
+      return { ...shot, picture: { ...shot.picture, ...own } };
+    });
+    return { ...final, timeline: { ...final.timeline, shots } };
+  });
+  await page.goto(`/episodes/${episodeId}/final`);
+  const gaps = page.getByRole('list', { name: '还差什么' });
+  await expect(gaps).toContainText('像是有人在说话，没有放它的声音：镜头 2');
+  const quiet = preview(page).locator('.timeline-quiet');
+  await expect(quiet).toBeInViewport();
+  await settings(page).getByRole('tab', { name: '导出' }).click();
+  await settings(page).getByRole('button', { name: '导出 MP4' }).click();
+  await expect(page.getByRole('alertdialog')).toContainText('没有放它的声音（镜头 2）');
+  await page.getByRole('alertdialog').getByRole('button', { name: '取消' }).click();
+  await checkAccessibility('dark')(page, '成片：没有放的声音');
+
+  await gaps.getByRole('button', { name: '放出来' }).click();
+  await expect(gaps).not.toContainText('没有放它的声音');
+  await expect(quiet).toHaveCount(0);
+  await save(page);
+  expect((await read(page, episodeId)).cut.shots).toMatchObject([
+    { shotId: shotIds[1], headMs: 0, tailMs: 0, ownSound: true },
+  ]);
+});
+
 test('字幕、“AI 生成”和渐变都盖在画面上，位置按导出的画面算；关掉就没有', async ({ page }) => {
   const { episodeId } = await buildEpisode(page, '成片字幕', PLAN);
   await page.goto(`/episodes/${episodeId}/final`);

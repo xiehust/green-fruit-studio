@@ -1,12 +1,12 @@
 import {
   type AspectRatio,
   describeFrame,
+  describeGaps,
   type EpisodeExports,
   EXPORT_KINDS,
   type ExportKind,
   type FinalExport,
   type FinalSettings,
-  gapsOf,
   PACK_TOO_LARGE,
   SPACE_RESERVE,
   type TimelineShot,
@@ -106,11 +106,11 @@ function Loaded({
     }
   }
   async function start(kind: ExportKind) {
-    const gaps = gapsOf(shots, settings);
-    if (gaps.length > 0) {
+    const gaps = describeGaps(shots, settings);
+    if (gaps) {
       const isSure = await confirm({
         title: '还有这些没有处理，仍然导出？',
-        body: `${gaps.map(({ text }) => text).join('；')}。`,
+        body: `${gaps}。`,
         confirm: '仍然导出',
       });
       if (!isSure) return;

@@ -418,16 +418,8 @@ export function applyCuts(
     const lines = shot.lines.map((line) => ({ ...line, ...moveSpan(line, -removedMs) }));
     const endMs = shot.endMs - removedMs - tailMs;
     removedMs += tailMs;
-    return {
-      ...shot,
-      startMs,
-      endMs,
-      lines,
-      picture: {
-        ...cutPicture(shot, headMs, endMs - startMs),
-        ...addOwnSound(shot, cut, ownSoundVolume),
-      } as TimelinePicture,
-    };
+    const picture = cutPicture(shot, headMs, endMs - startMs);
+    return withOwnSound({ ...shot, startMs, endMs, lines, picture }, cut, ownSoundVolume);
   });
   return withShots(timeline, shots);
 }
@@ -461,17 +453,35 @@ export const playsOwnSound = (
   picture.ownSoundId !== null &&
   (cut?.ownSound ?? picture.ambience === 'clear');
 
-/** 台词已经在放视频自己的声音的，不用再加。 */
-function addOwnSound(shot: TimelineShot, cut: ShotCut | undefined, volume: number) {
+/** 把这几个镜头的声音都放出来。裁过的还是那样裁。 */
+export function playSounds(cuts: readonly ShotCut[], shots: readonly TimelineShot[]): ShotCut[] {
+  const chosen = shots.flatMap((shot): ShotCut[] => {
+    if (shot.picture.kind !== 'video') return [];
+    const plain = { shotId: shot.shotId, jobId: shot.picture.jobId, headMs: 0, tailMs: 0 };
+    return [{ ...plain, ...shotCutOf(cuts, shot), ownSound: true }];
+  });
+  const isChosen = (cut: ShotCut) =>
+    chosen.some(({ shotId, jobId }) => cut.shotId === shotId && cut.jobId === jobId);
+  return [...cuts.filter((cut) => !isChosen(cut)), ...chosen];
+}
+
+/** 要放视频自己的声音的，加上它。台词已经在放它的，不用再加。 */
+export function withOwnSound(
+  shot: TimelineShot,
+  cut: ShotCut | undefined,
+  volume: number,
+): TimelineShot {
   const { picture } = shot;
   if (picture.kind !== 'video' || picture.soundId || volume === 0 || !playsOwnSound(shot, cut)) {
-    return {};
+    return shot;
   }
-  return {
-    soundId: picture.ownSoundId,
-    ...(volume < 100 ? { soundLevel: volume / 100 } : {}),
-  };
+  const level = volume < 100 ? { soundLevel: volume / 100 } : {};
+  return { ...shot, picture: { ...picture, soundId: picture.ownSoundId, ...level } };
 }
+
+/** 有视频，放到它时却什么都听不到，只剩背景音乐。shot 是加过视频自己的声音的。模拟的另外写明，不算。 */
+export const isQuiet = ({ lines, picture }: TimelineShot): boolean =>
+  lines.length === 0 && picture.kind === 'video' && !picture.simulated && !picture.soundId;
 
 // ---- 计划 ----
 

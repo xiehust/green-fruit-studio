@@ -6,6 +6,7 @@ import {
   CAPTION_SIZES,
   DEFAULT_MUSIC,
   describeFinal,
+  describeGaps,
   type EpisodeExports,
   EXPORT_KINDS,
   type FinalCut,
@@ -13,6 +14,7 @@ import {
   type FinalSettings,
   type FinalView,
   gapsOf,
+  isHeldBack,
   isPlainCut,
   limitTrim,
   MUSIC_NAME_MAX_LENGTH,
@@ -345,15 +347,6 @@ const isActive = ({ status }: FinalExport) => status === 'queued' || status === 
 const leftOf = ({ remainingMs }: FinalExport) =>
   remainingMs === null ? null : Math.round(remainingMs / 1000);
 
-/** 只有编号和个数，没有作品里的内容，所以能写进说明。都好了时是空的。 */
-const describeGaps = (shots: readonly TimelineShot[], saved: FinalCut) =>
-  gapsOf(shots, saved)
-    .map(({ text, shots: own }) => {
-      const numbers = own.slice(0, 12).map(({ number }) => number);
-      return `${text}（镜头 ${numbers.join('、')}${own.length > 12 ? ' 等' : ''}）`;
-    })
-    .join('；');
-
 function describeState(
   shots: readonly TimelineShot[],
   saved: FinalCut,
@@ -378,6 +371,8 @@ function describeState(
     // 小的只是要主人知道，例如画面是模拟的，不能说成还没有做完。
     gapsOf(shots, saved).every(({ isMinor }) => isMinor) && '每个镜头都选好了。',
     gaps && `导出之前要告诉主人：${gaps}。`,
+    shots.some((shot) => isHeldBack(shot, saved)) &&
+      '像是有人在说话的，请主人听一遍。只是吼叫、哭笑，就用 edit_final 的 ownSound 放出来；真的在说话，要重新生成。',
     shots.some(isUnsure) &&
       '口型可能对不上的，请主人在成片页听一遍。他说视频里说的就是这几句，再用 edit_final 把 voice 改成 video。',
     !saved.labeled && '主人关掉了“AI 生成”的标识，发布时要他自己在平台上声明。',

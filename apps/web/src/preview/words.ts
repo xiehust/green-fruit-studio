@@ -62,14 +62,16 @@ export function describeSource(
 
 /** 没有台词的镜头，视频自己的声音放没放。 */
 function describeAmbience({
+  simulated,
   soundId,
   ambience,
 }: Extract<TimelinePicture, { kind: 'video' }>): { text: string; tone: Tone | undefined }[] {
+  if (simulated) return [];
   if (soundId) return [{ text: '放着视频自己的声音', tone: 'ok' }];
   if (ambience === 'talking') {
     return [{ text: '视频里像是有人在说话，没有放它的声音', tone: 'warn' }];
   }
-  return ambience === 'checking' ? [{ text: '正在听视频里的声音', tone: undefined }] : [];
+  return [{ text: ambience === 'checking' ? '正在听视频里的声音' : '没有声音', tone: undefined }];
 }
 
 /** 有台词的镜头，声音用的是哪里的。 */

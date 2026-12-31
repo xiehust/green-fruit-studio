@@ -3,10 +3,12 @@ import {
   type FinalSettings,
   hasUnusedVoice,
   isPlainCut,
+  isQuiet,
   type Music,
   sharingVideo,
   shotCutOf,
   unusedCutOf,
+  withOwnSound,
 } from './final-cut.ts';
 import {
   type Ambience,
@@ -31,17 +33,22 @@ const MISMATCHED: readonly TimelineVoice[] = [
   'recut',
 ];
 
+type Chosen = Pick<FinalSettings, 'shots' | 'voices' | 'ownSoundVolume' | 'music'>;
+
 /** 没有台词的镜头，因为这个原因没有放视频自己的声音，主人也还没有选过放不放。 */
 const isUnheard = (shot: TimelineShot, cuts: FinalSettings['shots'], why: Ambience) =>
   videoOf(shot)?.ambience === why && (shotCutOf(cuts, shot)?.ownSound ?? null) === null;
 
-type Chosen = Pick<FinalSettings, 'shots' | 'voices'>;
+/** 像是有人在说话，所以没有放声音的那几个。主人一下就能都放出来。 */
+export const isHeldBack = (shot: TimelineShot, { shots }: Chosen): boolean =>
+  isUnheard(shot, shots, 'talking');
 
-/** 还差什么。isMinor 的不影响，只是告诉主人。 */
+/** 还差什么。isMinor 的不影响，只是告诉主人；canPlay 的，点一下就能都放出来。 */
 const KINDS: readonly {
   test: (shot: TimelineShot, settings: Chosen) => boolean;
   text: (count: number) => string;
-  isMinor?: true;
+  isMinor?: boolean | ((settings: Chosen) => boolean);
+  canPlay?: true;
 }[] = [
   {
     test: (shot) => videoOf(shot) === null,
@@ -68,8 +75,18 @@ const KINDS: readonly {
     text: (count) => `${count} 个镜头选过放视频自己的声音，之后台词或时长改了，没有用上`,
   },
   {
-    test: (shot, { shots }) => isUnheard(shot, shots, 'talking'),
+    test: isHeldBack,
     text: (count) => `${count} 个没有台词的镜头，视频里像是有人在说话，没有放它的声音`,
+    canPlay: true,
+  },
+  {
+    // 上面和下面已经写明没有放的，不再说一遍。
+    test: (shot, { shots, ownSoundVolume }) =>
+      isQuiet(withOwnSound(shot, shotCutOf(shots, shot), ownSoundVolume)) &&
+      !(['talking', 'checking', 'unknown'] as const).some((why) => isUnheard(shot, shots, why)),
+    text: (count) => `${count} 个没有台词的镜头没有声音`,
+    // 有音乐盖着，不会突然安静下来。
+    isMinor: ({ music }) => music !== null,
   },
   {
     test: (shot, { shots }) =>
@@ -96,10 +113,23 @@ const KINDS: readonly {
 
 /** 一集还差什么。没有的不列。shots 是没有裁过的，已经照主人选的换过声音。 */
 export const gapsOf = (shots: readonly TimelineShot[], settings: Chosen) =>
-  KINDS.flatMap(({ test, text, isMinor }) => {
+  KINDS.flatMap(({ test, text, isMinor = false, canPlay = false }) => {
     const own = shots.filter((shot) => test(shot, settings));
-    return own.length > 0 ? [{ text: text(own.length), shots: own, isMinor }] : [];
+    if (own.length === 0) return [];
+    const minor = typeof isMinor === 'function' ? isMinor(settings) : isMinor;
+    return [{ text: text(own.length), shots: own, isMinor: minor, canPlay }];
   });
+
+/** 说到几个镜头时，最多写出这么多个编号。 */
+const NAMED = 30;
+/** 导出之前要说的，写明是哪几个镜头。只有编号和个数，没有作品里的内容。都好了时是空的。 */
+export const describeGaps = (shots: readonly TimelineShot[], settings: Chosen): string =>
+  gapsOf(shots, settings)
+    .map(({ text, shots: own }) => {
+      const numbers = own.slice(0, NAMED).map(({ number }) => number);
+      return `${text}（镜头 ${numbers.join('、')}${own.length > NAMED ? ' 等' : ''}）`;
+    })
+    .join('；');
 
 const onOff = (is: boolean) => (is ? '打开' : '关闭');
 /** 现在的设置，一项一句。用来说明冲突，和 agent 改了什么。shots 是没有裁过的。 */

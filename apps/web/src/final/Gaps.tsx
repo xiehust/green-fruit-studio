@@ -1,27 +1,36 @@
-import { type FinalSettings, gapsOf, type TimelineShot } from '@green-fruit/shared';
-import { CircleCheck, TriangleAlert } from 'lucide-react';
+import {
+  type FinalSettings,
+  gapsOf,
+  playSounds,
+  type ShotCut,
+  type TimelineShot,
+} from '@green-fruit/shared';
+import { CircleCheck, TriangleAlert, Volume2 } from 'lucide-react';
 import { Link } from 'react-router';
 import { shotPagePath } from '../links.ts';
+import { Button } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 
 /** 列出几个镜头，更多的只写个数。 */
 const SHOWN = 12;
 
-/** 预览上面的几行：一集还差什么，点编号就去那个镜头。都好了也写明。 */
+/** 预览上面的几行：一集还差什么，点编号就去那个镜头。都好了也写明。没有放声音的，在这里一下都放出来。 */
 export function Gaps({
   shots,
   settings,
+  onChange,
 }: {
   shots: readonly TimelineShot[];
   settings: FinalSettings;
+  onChange: (cuts: ShotCut[]) => void;
 }) {
   const gaps = gapsOf(shots, settings);
   if (gaps.every(({ isMinor }) => isMinor)) {
-    gaps.unshift({ text: '每个镜头都选好了', shots: [], isMinor: true });
+    gaps.unshift({ text: '每个镜头都选好了', shots: [], isMinor: true, canPlay: false });
   }
   return (
     <ul className="final-gaps" aria-label="还差什么">
-      {gaps.map(({ text, shots: own, isMinor }) => {
+      {gaps.map(({ text, shots: own, isMinor, canPlay }) => {
         const Icon = isMinor ? CircleCheck : TriangleAlert;
         return (
           <li key={text} className={classes(!isMinor && 'warn')}>
@@ -37,6 +46,15 @@ export function Gaps({
               ))}
               {own.length > SHOWN && ' 等'}
             </span>
+            {canPlay && (
+              <Button
+                size="small"
+                icon={Volume2}
+                onClick={() => onChange(playSounds(settings.shots, own))}
+              >
+                {own.length > 1 ? '都放出来' : '放出来'}
+              </Button>
+            )}
           </li>
         );
       })}

@@ -18,6 +18,12 @@ import { textSchema } from './text.ts';
 export const ENGLISH_TEXT_MAX_LENGTH = 2000;
 export const ENGLISH_SOUND_MAX_LENGTH = 500;
 
+/** 不是说话，但是从嘴里出来的声音。 */
+const VOICES =
+  /\b(?:(?:roar|growl|snarl|howl|scream|shriek|yell|shout|bellow|sob|wail|whimper|moan|groan|grunt|gasp|breath|laugh|giggl|chuckl|cackl|weep|panting)\w*|cry|cries|crying|cheer(?:s|ing)?)\b/i;
+/** 要有的声音里写了吼叫、喘气、哭笑之类的。 */
+export const asksForVoices = (sound: string): boolean => VOICES.test(sound);
+
 /** 从选项里选的两样。写了英文，它们也只照英文，所以改了一样要重写。 */
 type ChosenField = 'size' | 'cameraMove';
 /** 英文替代的是哪几样中文：镜头的画面，和这一场的光线、这一段的站位。它们都写在同一段英文里。 */

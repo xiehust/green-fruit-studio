@@ -17,6 +17,7 @@ import {
   EXTRA_SOUND_MS,
   type HeardLine,
   heardAs,
+  isTalking,
   type RequestMaterial,
   type Selection,
   SHOT_SIZE_LABELS,
@@ -24,7 +25,6 @@ import {
   SHOT_TEXT_LABELS,
   STYLE_TYPE_LABELS,
   seconds,
-  TALKING_MS,
 } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
 import { anyOf } from './any-of.ts';
@@ -218,7 +218,10 @@ function describeSound(
   return [
     ...unfinished.map(({ lineId }) => `视频里这句话没有说完：“${textOf.get(lineId) ?? ''}”`),
     ...(isWhole && extraMs >= EXTRA_SOUND_MS ? ['视频里除了配音，还有别的声音'] : []),
-    ...(talkMs >= TALKING_MS
+    ...(isTalking(
+      talkMs,
+      shots.map(({ english }) => english?.sound ?? ''),
+    )
       ? ['没有台词，视频里却像是有人在说话，可能是模型自己编的，成片里先不放它的声音']
       : []),
   ];
