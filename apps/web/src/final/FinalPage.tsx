@@ -17,7 +17,6 @@ import { RefreshProblem } from '../RefreshProblem.tsx';
 import { SaveSection } from '../SaveSection.tsx';
 import { Page, Workspace } from '../shell/Page.tsx';
 import { useEnterWork } from '../shell/place.tsx';
-import { Slider } from '../ui/Slider.tsx';
 import { Tabs } from '../ui/Tabs.tsx';
 import { changesInEpisode, useKeepFresh } from '../useKeepFresh.ts';
 import { useLatest } from '../useLatest.ts';
@@ -28,6 +27,7 @@ import { ExportPanel } from './ExportPanel.tsx';
 import { Gaps } from './Gaps.tsx';
 import { MusicPanel } from './MusicPanel.tsx';
 import { ShotCutPanel } from './ShotCutPanel.tsx';
+import { SoundPanel } from './SoundPanel.tsx';
 import { VoicePanel } from './VoicePanel.tsx';
 import './final.css';
 
@@ -43,7 +43,7 @@ export function FinalPage() {
   );
 }
 
-type TabName = 'shot' | 'captions' | 'music' | 'export';
+type TabName = 'shot' | 'captions' | 'music' | 'sound' | 'export';
 
 const toForm = ({ episodeId, version, saveId, ...settings }: FinalCut): FinalSettings => settings;
 
@@ -81,6 +81,7 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
   const [tab, setTab] = useState<TabName>('shot');
   /** 打开过一次之后就一直留着，正在做的进度和没弄清的提交都还在。 */
   const [hasOpenedExport, setHasOpenedExport] = useState(false);
+  const [hasOpenedSound, setHasOpenedSound] = useState(false);
   const [chosenId, setChosenId] = useState<string | null>(timeline.shots[0]?.shotId ?? null);
   const player = useRef<PreviewPlayer | null>(null);
   const shotIndex = Math.max(
@@ -96,6 +97,11 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
       </Page>
     );
   }
+  const open = (next: TabName) => {
+    setTab(next);
+    if (next === 'export') setHasOpenedExport(true);
+    if (next === 'sound') setHasOpenedSound(true);
+  };
   const change = (changes: Partial<FinalSettings>) => edit({ ...form, ...changes });
   return (
     <div className="workspace final-workspace">
@@ -113,10 +119,7 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
             <Tabs
               label="成片的设置"
               value={tab}
-              onChange={(next) => {
-                setTab(next);
-                if (next === 'export') setHasOpenedExport(true);
-              }}
+              onChange={open}
               tabs={[
                 {
                   value: 'shot',
@@ -159,24 +162,19 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
                         onChange={(music) => change({ music })}
                         refresh={refresh}
                       />
-                      <div className="final-group">
-                        <div className="final-range">
-                          <span>视频自己的声音</span>
-                          <b>{form.ownSoundVolume > 0 ? `${form.ownSoundVolume}%` : '都不放'}</b>
-                          <Slider
-                            label="视频自己的声音放多响"
-                            value={form.ownSoundVolume}
-                            max={100}
-                            step={5}
-                            format={(value) => `${value}%`}
-                            onChange={(ownSoundVolume) => change({ ownSoundVolume })}
-                          />
-                        </div>
-                        <p className="hint">
-                          打斗声、脚步声、风声。没有台词的镜头平常就放，单个镜头在“镜头”里开关。
-                        </p>
-                      </div>
                     </>
+                  ),
+                },
+                {
+                  value: 'sound',
+                  label: '现场声',
+                  children: hasOpenedSound && (
+                    <SoundPanel
+                      workId={workId}
+                      episodeId={episodeId}
+                      form={form}
+                      onChange={change}
+                    />
                   ),
                 },
                 {
@@ -210,7 +208,12 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
           </span>
         </header>
         <RefreshProblem problem={problem} refresh={refresh} />
-        <Gaps shots={voiced} settings={form} onChange={(shots) => change({ shots })} />
+        <Gaps
+          shots={voiced}
+          settings={form}
+          onChange={(shots) => change({ shots })}
+          onFill={() => open('sound')}
+        />
         <EpisodePreview
           episodeId={episodeId}
           currentShotId={shot.shotId}

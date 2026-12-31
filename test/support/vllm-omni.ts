@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { inspectAudioVideo, runFfmpeg } from '@green-fruit/media';
+import { inspectAudioVideo, probeFrames, runFfmpeg } from '@green-fruit/media';
 
 /** 收到的一次请求。文件按先后放，名字和类型都照收到的。 */
 export interface OmniRequest {
@@ -26,6 +26,8 @@ export interface OmniRequest {
   references: { name: string; type: string; bytes: Buffer }[];
   sourceAudio: Buffer | null;
   audioMask: unknown;
+  /** H3 重做声音时交来的视频，和一共几帧。拍新的没有。 */
+  redo?: { video: Buffer; frames: number; videoMask: unknown };
 }
 export type OmniStatus = 'queued' | 'in_progress' | 'completed' | 'failed';
 export interface OmniJob {
@@ -50,16 +52,18 @@ export const webPage =
     return null;
   };
 
-async function secondsOfVideo(bytes: Buffer): Promise<number> {
+async function measure<T>(bytes: Buffer, look: (path: string) => Promise<T>): Promise<T> {
   const directory = await mkdtemp(join(tmpdir(), 'green-fruit-reference-'));
   try {
     const path = join(directory, 'reference.mp4');
     await writeFile(path, bytes);
-    return (await inspectAudioVideo(path)).durationMs / 1000;
+    return await look(path);
   } finally {
     await rm(directory, { recursive: true });
   }
 }
+const secondsOfVideo = (bytes: Buffer) =>
+  measure(bytes, async (path) => (await inspectAudioVideo(path)).durationMs / 1000);
 
 /** H3 两种权重平常的名称。 */
 export const FASTH3 = 'FastVideo/FastVideo-FastH3-Omni-8-Step-V1';
@@ -70,6 +74,7 @@ const h3Frames = (seconds: number) => {
   while (frames % 17 !== 5) frames += 1;
   return frames;
 };
+const REDO_FILES = ['source_video', 'video_noise_mask', 'audio_noise_mask'];
 /** 真的服务器用 Starlette 读表单，一个文字字段最多这么大。 */
 const TEXT_FIELD_MAX = 1024 * 1024;
 
@@ -131,7 +136,7 @@ export async function startOmni({
       ...['prompt', 'seconds', 'size', 'fps', 'seed', 'num_inference_steps', 'extra_params'],
       ...['input_references', 'model'],
       ...(serves === 'h3'
-        ? ['flow_shift', 'audio_reference']
+        ? ['flow_shift', 'audio_reference', 'num_frames', ...REDO_FILES]
         : ['source_audio', 'audio_noise_mask']),
     ];
     const unknown = [...form.keys()].find((name) => !known.includes(name));
@@ -145,7 +150,7 @@ export async function startOmni({
       return value instanceof File ? value : null;
     };
     const prompt = text('prompt');
-    if (serves === 'h3') return parseH3(form, text);
+    if (serves === 'h3') return file('source_video') ? parseRedo(form, text) : parseH3(form, text);
     const seconds = text('seconds') ?? '4';
     if (!prompt) return invalid('prompt');
     if (!/^[1-9]\d*$/.test(seconds)) return { status: 422, body: detail('seconds') };
@@ -186,6 +191,43 @@ export async function startOmni({
         return { name: own.name, type: own.type, bytes: Buffer.from(await own.arrayBuffer()) };
       }),
     );
+
+  /**
+   * H3 给拍好的视频重做声音：画面全部保留，audio_noise_mask 里 0 保留、1 重做，每秒 40 格。两份遮罩都要是文件，
+   * 不能和锁录音一起用。
+   */
+  async function parseRedo(
+    form: Awaited<ReturnType<Response['formData']>>,
+    text: (name: string) => string | null,
+  ): Promise<OmniRequest | Reply> {
+    const [source, videoMask, audioMask] = REDO_FILES.map((name) => form.get(name));
+    if (!(source instanceof File && videoMask instanceof File && audioMask instanceof File)) {
+      return invalid('noise_mask');
+    }
+    const prompt = text('prompt');
+    const extra = JSON.parse(text('extra_params') ?? '{}') as OmniRequest['extra'];
+    const isFull = !state.models.some((name) => /fasth3/i.test(name));
+    if (!prompt || !isFull || extra.task !== 'ref2va') return invalid('task');
+    if (extra.audio_mode !== undefined || form.has('audio_reference')) return invalid('audio_mode');
+    if (!['1344x768', '768x1344'].includes(text('size') ?? '')) return invalid('size');
+    const video = Buffer.from(await source.arrayBuffer());
+    const frames = Number(text('num_frames'));
+    if ((await measure(video, probeFrames)) !== frames) return invalid('num_frames');
+    const mask = JSON.parse(await audioMask.text()) as unknown[];
+    const isMask =
+      mask.length === Math.round((frames * 40) / 24) && mask.every((x) => x === 0 || x === 1);
+    if (!isMask) return invalid('audio_noise_mask');
+    const references = await readReferences(form);
+    if (references.length !== 1 || kindOf(references[0]?.type ?? '') !== 'image') {
+      return invalid('references');
+    }
+    return {
+      ...{ prompt, seconds: frames / 24, size: text('size') ?? '', fps: text('fps') ?? '' },
+      ...{ steps: text('num_inference_steps') ?? '', flowShift: text('flow_shift') },
+      ...{ seed: text('seed'), extra, references, sourceAudio: null, audioMask: mask },
+      redo: { video, frames, videoMask: JSON.parse(await videoMask.text()) },
+    };
+  }
 
   /** H3 的 Ref2VA。时长写在 extra_params 里，录音是一个文字字段。 */
   async function parseH3(
@@ -235,16 +277,17 @@ export async function startOmni({
   async function makeVideo({ id, request }: OmniJob): Promise<Buffer> {
     // 同一个可能下载几次，各写各的。
     const output = join(directory, `${id}-${crypto.randomUUID()}.mp4`);
+    if (request.redo) return remake(request, output);
     const isH3 = serves === 'h3';
     const length = String(isH3 ? h3Frames(request.seconds) / 24 : request.seconds + 0.08);
     const isTall = ['720x1280', '768x1344'].includes(request.size);
-    const small = isH3 ? (isTall ? '192x336' : '336x192') : isTall ? '180x320' : '320x180';
+    const small = isH3 ? (isTall ? '240x420' : '420x240') : isTall ? '180x320' : '320x180';
     const sound = join(directory, `${id}.wav`);
     const spoken = state.replaceSound ?? request.sourceAudio;
     if (spoken) await writeFile(sound, spoken);
     await runFfmpeg(
       [
-        // 画面只有真的四分之一大，不用等它编码。
+        // 画面只有真的三分之一大，不用等它编码。
         ...['-f', 'lavfi', '-i', `color=c=teal:s=${small}:r=${isH3 ? 24 : 25}:d=${length}`],
         ...(spoken
           ? ['-i', sound, '-af', `adelay=${state.delayMs}:all=1${isH3 ? ',apad' : ''}`]
@@ -257,12 +300,51 @@ export async function startOmni({
     return readFile(output);
   }
 
+  /** 画面不变，要重做的地方换成一片沙沙声，或者 state.replaceSound；保留的地方还是原来的声音。 */
+  async function remake({ redo, audioMask }: OmniRequest, output: string): Promise<Buffer> {
+    if (!redo) throw new Error('不是重做声音的');
+    const [source, sound] = [`${output}.source.mp4`, `${output}.wav`];
+    await writeFile(source, redo.video);
+    const mask = audioMask as number[];
+    // 挨着的合成一段，不然算式太长。
+    const gaps: [number, number][] = [];
+    for (const [at, one] of mask.entries()) {
+      if (one === 0) continue;
+      const last = gaps.at(-1);
+      if (last && last[1] === at) last[1] = at + 1;
+      else gaps.push([at, at + 1]);
+    }
+    const isGap = gaps.map(([from, to]) => `between(t,${from / 40},${to / 40})`).join('+') || '0';
+    if (state.replaceSound) await writeFile(sound, state.replaceSound);
+    const length = String(redo.frames / 24);
+    await runFfmpeg(
+      [
+        ...['-i', source],
+        ...(state.replaceSound
+          ? ['-i', sound]
+          : ['-f', 'lavfi', '-i', `anoisesrc=amplitude=0.05:duration=${length}:sample_rate=32000`]),
+        '-filter_complex',
+        `[0:a]volume='if(${isGap},0,1)':eval=frame[kept];[1:a]apad,volume='if(${isGap},1,0)':eval=frame[made];[kept][made]amix=2:duration=first:normalize=0[all]`,
+        ...['-map', '0:v:0', '-map', '[all]', '-c:v', 'copy', '-c:a', 'aac', '-ar', '32000'],
+        ...['-ac', '2', '-t', length],
+      ],
+      output,
+    );
+    return readFile(output);
+  }
+
   const describe = ({ id, request, status }: OmniJob) => ({
     ...{ id, object: 'video', model: state.models[0], prompt: request.prompt, status },
     ...{ progress: 0, size: request.size },
     // H3 的时长不写在 seconds 里，那里总是默认的 4。
     ...(serves === 'h3'
-      ? { seconds: '4', duration_s: status === 'completed' ? h3Frames(request.seconds) / 24 : null }
+      ? {
+          seconds: '4',
+          duration_s:
+            status === 'completed'
+              ? (request.redo?.frames ?? h3Frames(request.seconds)) / 24
+              : null,
+        }
       : { seconds: String(request.seconds) }),
     error: status === 'failed' ? { code: 'internal_error', message: state.failure } : null,
   });

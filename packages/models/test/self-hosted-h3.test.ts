@@ -1,6 +1,9 @@
 import { expect, test } from 'vitest';
 import {
   findVideoModel,
+  gapsMs,
+  isEnglish,
+  keptSpans,
   modeOf,
   type VideoInput,
   type VideoModel,
@@ -206,4 +209,37 @@ test('机器上的和选的对不上时说清该选哪个；认不出来的不�
   expect(describeMismatch('full', ['/mnt/fast/MiniMax-H3/Ref2VA'])).toBeNull();
   expect(describeMismatch('fast', ['/data/weights'])).toBeNull();
   expect(describeMismatch('fast', [])).toBeNull();
+});
+
+test('补声音的提示词只有英文，写明没有人声、没有音乐；草稿的权重不支持', () => {
+  const { sound } = FINAL;
+  if (!sound) throw new Error('没有');
+  const field = sound.writeField({
+    ...{ sounds: ['boots on gravel. ', 'a cloak snapping'], styleType: 'realistic' },
+  });
+  expect(field).toContain('in order: boots on gravel; then a cloak snapping.');
+  const bed = sound.writeBed({ sound: 'cold wind', aspectRatio: '9:16', styleType: 'anime' });
+  expect(bed).toContain('A vertical 9:16 video');
+  for (const prompt of [field, bed]) {
+    expect(isEnglish(prompt)).toBe(true);
+    expect(prompt).toContain('No speech, no voices');
+    expect(prompt).toContain('No music');
+  }
+  expect(DRAFT.sound).toBeUndefined();
+  expect(['cold wind, 3 stones…', 'été'].map(isEnglish)).toEqual([true, true]);
+  expect(['风声', 'wind 風', 'ветер'].map(isEnglish)).toEqual([false, false, false]);
+});
+
+test('说话的前后各多留一点，挨着的连成一段；空的地方算得出有多少', () => {
+  const spoken = [
+    { startMs: 50, endMs: 1000 },
+    { startMs: 1150, endMs: 2000 },
+    { startMs: 3000, endMs: 4000 },
+  ];
+  expect(keptSpans(spoken)).toEqual([
+    { startMs: 0, endMs: 2120 },
+    { startMs: 2920, endMs: 4120 },
+  ]);
+  expect(gapsMs(spoken, 5000)).toBe(5000 - 2120 - 1200);
+  expect(gapsMs(spoken, 4000)).toBe(800);
 });

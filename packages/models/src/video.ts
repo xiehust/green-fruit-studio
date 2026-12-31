@@ -1,6 +1,7 @@
 import type { Readable } from 'node:stream';
 import type { SegmentPreview, VideoMode, VideoProtocol, VideoRequest } from '@green-fruit/shared';
 import type { SegmentSnapshot } from './snapshot.ts';
+import type { SoundSpec } from './sound.ts';
 
 /** 一个视频模型能接受什么。写成数据，镜头和生成段的规则里不出现这些数字。 */
 export interface VideoCapabilities {
@@ -140,6 +141,8 @@ export interface VideoModel {
   withoutVoice: 'sent' | 'spoken' | 'silent';
   /** 看英文的拍摄说明。不看的，写没写、改没改都不影响它。 */
   readsEnglish?: true;
+  /** 能给拍好的视频补现场声，也能给地点做环境声。不能的没有。 */
+  sound?: SoundSpec;
   prepare(segment: SegmentSnapshot, options?: PrepareOptions): PreparedVideo;
   /** 能用哪些生成方式，第一个是默认的。 */
   modes: readonly [VideoModeSpec, ...VideoModeSpec[]];
@@ -195,6 +198,8 @@ export interface VideoSubmission {
   seed?: number;
   /** upload 返回的引用，和 files 一一对应。供应商不用先上传时没有。 */
   uploads?: string[];
+  /** 不拍新的，给这个视频重做声音：画面全部保留，声音只重做 kept 以外的地方。files 里是视频里的一帧。 */
+  redo?: { video: MaterialFile; frames: number; kept: { startMs: number; endMs: number }[] };
   /** 自己部署的机器确实开着，马上要把素材传过去。只用来更新界面，不能抛出错误。 */
   onReady?: () => Promise<void>;
 }
@@ -276,6 +281,8 @@ export interface VideoVendor extends VendorIdentity {
   giveUpAfterMs?: { submit: number; query: number };
   /** 开始生成之后，这么久还没有结果就不正常了，让人决定还等不等。不填就按最晚时间算。 */
   overdueAfterMs?: number;
+  /** 给拍好的视频重做声音，现在交不交得上去。不能时抛出原因。不能重做声音的没有。 */
+  checkRedo?(): Promise<void>;
   /** expiresAt：最晚到什么时候，过期不收费。没有期限时不填。 */
   submit(submission: VideoSubmission): Promise<{ providerJobId: string; expiresAt?: Date }>;
   query(providerJobId: string, signal: AbortSignal, context: QueryContext): Promise<VideoStatus>;

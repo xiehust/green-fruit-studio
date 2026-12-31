@@ -5,7 +5,9 @@ import {
   type Character,
   characterChangesSchema,
   completeVoiceDelivery,
+  locationChangesSchema,
   newCharacterInputSchema,
+  newLocationInputSchema,
   newReferenceInputSchema,
   type Reference,
   type ReferenceKind,
@@ -103,7 +105,7 @@ export function settingRoutes(
 
   app.post('/api/works/:id/locations', async (request, reply): Promise<Reference> => {
     const work = await findWork(db, idParamsSchema.parse(request.params).id);
-    const input = newReferenceInputSchema.parse(request.body);
+    const input = newLocationInputSchema.parse(request.body);
     const { row, created } = await createOnce(
       '地点',
       () =>
@@ -115,6 +117,7 @@ export function settingRoutes(
             work_id: work.id,
             name: input.name,
             description: input.description,
+            sound: input.sound ?? '',
           })
           .onConflict((conflict) => conflict.column('request_id').doNothing())
           .returning('id')
@@ -161,7 +164,8 @@ export function settingRoutes(
       label: kind === 'look' ? '造型' : '地点',
       find: (id) => findReference(db, kind, id),
       parseChanges: (body) => {
-        const { version, saveId, ...columns } = referenceChangesSchema.parse(body);
+        const schema = kind === 'look' ? referenceChangesSchema : locationChangesSchema;
+        const { version, saveId, ...columns } = schema.parse(body);
         return { version, saveId, columns };
       },
     });

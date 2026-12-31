@@ -65,12 +65,16 @@ export interface UsableEnglish {
 }
 
 export function pickEnglish(segment: SegmentSnapshot): UsableEnglish {
-  const fresh = withEnglish(segment, ({ english }) => !english?.stale);
+  /** 有台词的锁着配音拍，用不上写的声音，那里写得不对也不影响画面照英文拍。 */
+  const usesSound = segment.shots.every(({ lines }) => lines.length === 0);
+  // 只写了声音的，拍的时候当作没有写。
+  const fresh = withEnglish(segment, ({ english }) => !english?.stale && isWritten(english));
   const hidden = hideNames(fresh).segment;
   /** 换掉出场的人之后，还剩下的别的文字。没有出场的角色单独列，说得清是谁。 */
   const leftIn = new Map(
     hidden.shots.map(({ id, english }) => {
-      const text = `${english?.text ?? ''}\n${english?.sound ?? ''}`.replace(/人物\d+/g, ' ');
+      const own = [english?.text ?? '', usesSound ? (english?.sound ?? '') : ''].join('\n');
+      const text = own.replace(/人物\d+/g, ' ');
       const absent = findAbsent(text, { cast: [], lines: [], names: segment.names }).filter(
         (name) => findForeign(name).length > 0,
       );
@@ -100,8 +104,8 @@ export function pickEnglish(segment: SegmentSnapshot): UsableEnglish {
     }),
   ];
   const numbers = (list: readonly ShotSnapshot[]) => list.map(({ number }) => number).join('、');
-  const unwritten = shots.filter(({ english }) => !english);
-  const soundless = shots.filter(({ english }) => english && !english.sound.trim());
+  const unwritten = shots.filter(({ english }) => !isWritten(english));
+  const soundless = shots.filter(({ english }) => isWritten(english) && !english?.sound.trim());
   return {
     segment: withEnglish(fresh, isClean),
     rejected,
@@ -113,6 +117,7 @@ export function pickEnglish(segment: SegmentSnapshot): UsableEnglish {
   };
 }
 
+const isWritten = (english: ShotSnapshot['english']) => Boolean(english?.text.trim());
 const quoted = (words: readonly string[]) => `“${words.slice(0, 3).join('”“')}”`;
 const ADD_FIRST = '人在画面里的，先加进出场角色；不在画面里的，改写成不提名字';
 

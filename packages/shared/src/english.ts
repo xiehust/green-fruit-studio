@@ -40,7 +40,10 @@ export type EnglishSource = Record<Exclude<EnglishSourceField, ChosenField>, str
   Partial<Record<ChosenField, string>>;
 
 export interface ShotEnglish {
-  /** 动作、站位、景别、机位、镜头怎样动和光线，全部用英文写。提到角色时用他的称呼。 */
+  /**
+   * 动作、站位、景别、机位、镜头怎样动和光线，全部用英文写。提到角色时用他的称呼。只写了声音时是空的：拍的时候照旧用
+   * 中文，声音留着补现场声时用。
+   */
   text: string;
   /** 要有什么声音，例如脚步、兵器相碰。 */
   sound: string;
@@ -52,9 +55,10 @@ const CHOICE_MAX_LENGTH = 30;
 const source = (label: string, max: number) => textSchema().max(max, `${label}最多 ${max} 个字符`);
 export const shotEnglishSchema = z
   .strictObject({
-    text: textSchema()
-      .min(1, '英文的拍摄说明不能是空的')
-      .max(ENGLISH_TEXT_MAX_LENGTH, `英文的拍摄说明最多 ${ENGLISH_TEXT_MAX_LENGTH} 个字符`),
+    text: textSchema().max(
+      ENGLISH_TEXT_MAX_LENGTH,
+      `英文的拍摄说明最多 ${ENGLISH_TEXT_MAX_LENGTH} 个字符`,
+    ),
     sound: textSchema().max(
       ENGLISH_SOUND_MAX_LENGTH,
       `要有的声音最多 ${ENGLISH_SOUND_MAX_LENGTH} 个字符`,
@@ -73,6 +77,7 @@ export const shotEnglishSchema = z
       cameraMove: source('运镜', CHOICE_MAX_LENGTH).optional(),
     }),
   })
+  .refine(({ text, sound }) => text !== '' || sound !== '', '英文的拍摄说明和声音不能都是空的')
   .nullable();
 
 /** 现在的中文，写英文时和它一起存下。 */
@@ -93,13 +98,15 @@ export const englishSourceOf = (
 });
 
 /**
- * 写好英文之后，中文又改了哪几样。空的就是对得上。站位只管一段的开头，所以只有第一个镜头要看它。
+ * 写好英文之后，中文又改了哪几样。空的就是对得上。站位只管一段的开头，所以只有第一个镜头要看它。只写了声音的没有
+ * 什么要对。
  */
 export function staleSources(
-  { source: written }: ShotEnglish,
+  { text, source: written }: ShotEnglish,
   now: EnglishSource,
   { isFirst }: { isFirst: boolean },
 ): EnglishSourceField[] {
+  if (!text.trim()) return [];
   const fields: EnglishSourceField[] = [
     ...SHOT_TEXT_FIELDS,
     'size',

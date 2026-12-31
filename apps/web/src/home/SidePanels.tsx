@@ -209,7 +209,15 @@ const activePath = (job: ActiveJob) =>
     ? scriptPath(job.work.id, job.scriptEpisodeId)
     : jobPath(job.work.id, job);
 
-const KINDS: JobKind[] = ['video', 'speech', 'voice_sample', 'image', 'breakdown', 'image_prompt'];
+const KINDS: JobKind[] = [
+  'video',
+  'speech',
+  'voice_sample',
+  'image',
+  'sound',
+  'breakdown',
+  'image_prompt',
+];
 const SMALL: JobKind[] = ['image_prompt', 'voice_sample'];
 
 /** 本月花费。真实的和模拟的分开写，免得以为花了钱。 */

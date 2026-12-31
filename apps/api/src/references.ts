@@ -95,6 +95,7 @@ export async function readReferences(
           }
         : null,
       ...draft,
+      sound: row.sound ?? '',
       version: row.version,
       saveId: row.save_id,
       disabledAt: row.disabled_at?.toISOString() ?? null,
@@ -179,6 +180,8 @@ interface OwnerRow {
   work_name: string;
   name: string;
   description: string;
+  /** 造型没有。 */
+  sound: string | null;
   version: number;
   save_id: string;
   disabled_at: Date | null;
@@ -205,6 +208,7 @@ function selectLooks(db: Kysely<Database>, filter: ReferenceFilter): Promise<Own
     .innerJoin('works', 'works.id', 'item.work_id')
     .innerJoin('characters as character', 'character.id', 'item.character_id')
     .select(OWNER_FIELDS.map((field) => `item.${field}` as const))
+    .select((eb) => eb.val<string | null>(null).as('sound'))
     .select([
       'works.name as work_name',
       'character.id as character_id',
@@ -228,6 +232,7 @@ function selectLocations(db: Kysely<Database>, filter: ReferenceFilter): Promise
     .select(OWNER_FIELDS.map((field) => `item.${field}` as const))
     .select((eb) => [
       'works.name as work_name',
+      'item.sound',
       eb.val<string | null>(null).as('character_id'),
       eb.val<string | null>(null).as('character_name'),
       eb.val<string | null>(null).as('character_appearance'),

@@ -53,6 +53,8 @@ export interface VideoKit {
    * 模型的才写。
    */
   mismatch?(names: readonly string[]): string | null;
+  /** 给拍好的视频重做声音时，机器上的模型不能这样用的说明。换成能用的就行，所以先等着。 */
+  redoMismatch?(names: readonly string[]): string | null;
 }
 
 export interface SelfHostedOptions extends Machine {
@@ -74,6 +76,9 @@ export function createSelfHostedVendor(kit: VideoKit, options: SelfHostedOptions
     });
 
   return {
+    ...(kit.redoMismatch
+      ? { checkRedo: () => checkReady(runtime, options, redoOf(kit), limits.healthMs) }
+      : {}),
     model: kit.model,
     simulated: false,
     account: options.account,
@@ -88,7 +93,7 @@ export function createSelfHostedVendor(kit: VideoKit, options: SelfHostedOptions
     async submit(submission) {
       const body = await kit.toForm(media, submission);
       // 隧道的这一头可能还开着：能连上，但发过去没有回答，就分不清收到没有。所以先看看机器在不在。
-      await checkReady(runtime, options, kit, limits.healthMs);
+      await checkReady(runtime, options, submission.redo ? redoOf(kit) : kit, limits.healthMs);
       await submission.onReady?.();
       const answer = await ask({
         method: 'POST',
@@ -137,6 +142,11 @@ export function createSelfHostedVendor(kit: VideoKit, options: SelfHostedOptions
       ),
   };
 }
+
+const redoOf = ({ redoMismatch }: VideoKit) => ({
+  waits: true,
+  ...(redoMismatch ? { mismatch: redoMismatch } : {}),
+});
 
 /** 编号要拼进地址里，所以只收这些字符。 */
 const readId = (value: unknown): string | null =>

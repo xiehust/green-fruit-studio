@@ -4,13 +4,16 @@ import { join } from 'node:path';
 import {
   extractSound,
   findRespoken,
+  findSpoken,
   findTalking,
   findVoices,
   inspectAudioVideo,
+  keepOnlyField,
+  prepareBed,
   StorageFullError,
   type VoicePlace,
 } from '@green-fruit/media';
-import type { SpeechInput, VideoInput } from '@green-fruit/models';
+import { keptSpans, type SoundInput, type SpeechInput, type VideoInput } from '@green-fruit/models';
 import { type HeardLine, heardAs } from '@green-fruit/shared';
 import { type Context, isDatabaseError, messageOf } from './context.ts';
 
@@ -58,8 +61,8 @@ async function checkNext(context: Checked): Promise<void> {
       join.onRef('file.job_id', '=', 'jobs.id').on('file.role', '=', 'result'),
     )
     .leftJoin('heard_voices as heard', 'heard.job_id', 'jobs.id')
-    .select(['jobs.id', 'jobs.work_id', 'jobs.input', 'file.media_id'])
-    .where('jobs.kind', '=', 'video')
+    .select(['jobs.id', 'jobs.work_id', 'jobs.kind', 'jobs.input', 'file.media_id'])
+    .where('jobs.kind', 'in', ['video', 'sound'])
     .where('jobs.status', '=', 'succeeded')
     // 模拟的画面里没有口型，声音又正好是我们放进去的，比了也没有意义。
     .where('jobs.simulated', '=', false)
@@ -70,11 +73,16 @@ async function checkNext(context: Checked): Promise<void> {
     .executeTakeFirst();
   if (!job || signal.aborted) return;
 
-  const { snapshot } = job.input as VideoInput;
-  const lines = snapshot.shots.flatMap((shot) => shot.lines);
+  const isSound = job.kind === 'sound';
+  const lines = isSound
+    ? []
+    : (job.input as VideoInput).snapshot.shots.flatMap((shot) => shot.lines);
   let found: Heard & { problem: string };
   try {
-    found = { ...(await listen(context, job, lines)), problem: '' };
+    found = {
+      ...(await (isSound ? listenToSound(context, job) : listen(context, job, lines))),
+      problem: '',
+    };
   } catch (error) {
     // 停止了、数据库断了、磁盘满了，以后再来。别的再试也一样，记下原因，不要一直重复。
     if (signal.aborted || isDatabaseError(error) || error instanceof StorageFullError) throw error;
@@ -170,6 +178,34 @@ async function listen(
   }
 }
 
+/**
+ * 补出来的现场声和环境声，见 ADR 0030：取出声音，去掉原来的人声，或者统一响度，再听一遍里面有没有人说话。存下来的
+ * 是处理好的那一份，成片直接放它。
+ */
+async function listenToSound(
+  context: Checked,
+  job: { work_id: string; media_id: string; input: object },
+): Promise<Heard> {
+  const { media, signal } = context;
+  const { source } = job.input as SoundInput;
+  const directory = await media.createTemporary();
+  try {
+    const [made, ready] = [join(directory, 'made.wav'), join(directory, 'ready.wav')];
+    if (!(await extractSound(media.localPath(job.media_id), made, signal))) return nothing([]);
+    if (source) {
+      const spoken = await findSpoken(media.localPath(source.mediaId), signal);
+      await keepOnlyField(made, ready, keptSpans(spoken), signal);
+    } else if (!(await prepareBed(made, ready, signal))) {
+      return { ...nothing([]), talkMs: 0, isSilent: true };
+    }
+    const { talkMs, isSilent } = await findTalking(ready, signal);
+    const soundId = await keepSound(context, job, ready, source ? 'field-sound' : 'bed-sound');
+    return { ...nothing([]), soundId, talkMs, isSilent };
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
 /** 每句配音里另外加进去的声音各在几成的地方，例如最后笑一声是 1。视频里没有照着留下的，不能算话没有说完。 */
 async function readSounds({ db }: Checked, recorded: readonly { jobId: string }[]) {
   if (recorded.length === 0) return [];
@@ -198,13 +234,14 @@ async function keepSound(
   { db, media }: Checked,
   { work_id, media_id }: { work_id: string; media_id: string },
   path: string,
+  derivedAs = DERIVED_AS,
 ): Promise<string> {
   const find = () =>
     db
       .selectFrom('media_files')
       .select('id')
       .where('derived_from', '=', media_id)
-      .where('derived_as', '=', DERIVED_AS)
+      .where('derived_as', '=', derivedAs)
       .executeTakeFirst();
   const existing = await find();
   if (existing) return existing.id;
@@ -221,7 +258,7 @@ async function keepSound(
       byte_size: (await stat(path)).size,
       duration_ms: durationMs,
       derived_from: media_id,
-      derived_as: DERIVED_AS,
+      derived_as: derivedAs,
     })
     .execute();
   return id;

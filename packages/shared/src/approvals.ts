@@ -4,6 +4,7 @@ import { type Allowance, allowanceInputSchema } from './allowances.ts';
 import { batchQuoteSchema } from './batch.ts';
 import { fingerprintSchema, type JobStatus } from './jobs.ts';
 import type { Previz } from './previz.ts';
+import { soundQuoteSchema } from './sounds.ts';
 import { textSchema } from './text.ts';
 import type { AspectRatio } from './works.ts';
 
@@ -27,6 +28,8 @@ export const proposalSchema = z.discriminatedUnion('kind', [
     kind: z.literal('submit'),
     /** 给镜头做的。videoModel 和 mode 只在这一份里有效，不改作品和每段的设置。 */
     shots: batchQuoteSchema.optional(),
+    /** 补现场声，做地点的环境声。 */
+    sounds: soundQuoteSchema.optional(),
     images: z
       .array(
         z.strictObject({
@@ -72,7 +75,7 @@ export interface ApprovalItem {
   /** 供应商的控制台，在那里核对有没有花过钱。模拟的、自己部署的没有。 */
   consoleUrl: string | null;
   /** 做几个什么。job 是再试、接着交或取消的一个任务。 */
-  makes: { kind: 'video' | 'speech' | 'image' | 'job'; count: number };
+  makes: { kind: 'video' | 'speech' | 'image' | 'sound' | 'job'; count: number };
   /** 这一项一共多少分。 */
   cents: number;
   /** 有一部分的单价没有填，cents 里没有算上。 */

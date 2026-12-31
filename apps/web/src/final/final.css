@@ -210,6 +210,37 @@
   border-color: var(--accent);
 }
 
+/* 每段的现场声、每个地点的环境声，各是什么样。 */
+.final-sounds {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.final-sounds > li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.final-sound-name {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+}
+
+.final-sounds .hint {
+  flex-basis: 100%;
+}
+
 /* 导出过的，新的在上面。 */
 .final-exports {
   margin: 0;

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { layBeds } from './bed.ts';
 import {
   breakCaption,
   CAPTION_PLACES,
@@ -7,10 +8,12 @@ import {
   type CaptionSize,
   captionWidth,
 } from './caption.ts';
+import { levelAt } from './level.ts';
 import { LINE_TEXT_MAX_LENGTH } from './shots.ts';
 import { saveIdSchema, textSchema, versionSchema } from './text.ts';
 import {
   type EpisodeTimeline,
+  type LevelPoint,
   layOutShots,
   placeSpoken,
   playsVideo,
@@ -47,22 +50,33 @@ const ms = z
   .int()
   .min(0)
   .max(24 * 60 * 60_000);
-const shotCutSchema = z.strictObject({
-  shotId: z.uuid(),
-  /** 是看着哪个候选裁的。换了候选，画面不一样，就不再用；换回来还在。 */
-  jobId: z.uuid(),
-  headMs: ms.multipleOf(TRIM_STEP_MS),
-  tailMs: ms.multipleOf(TRIM_STEP_MS),
-  /**
-   * 放不放视频自己的声音，例如雨声、打斗声。有台词的，配音照放，再叠上它。null 是照平常的：没有台词、里面也没有人说
-   * 话的才放，见 Ambience。
-   */
-  ownSound: z.boolean().nullable(),
-});
+const shotCutSchema = z
+  .strictObject({
+    shotId: z.uuid(),
+    /** 是看着哪个候选裁的。换了候选，画面不一样，就不再用；换回来还在。 */
+    jobId: z.uuid(),
+    headMs: ms.multipleOf(TRIM_STEP_MS),
+    tailMs: ms.multipleOf(TRIM_STEP_MS),
+    /**
+     * 放不放视频自己的声音，例如雨声、打斗声。有台词的，配音照放，再叠上它。null 是照平常的：没有台词、里面也没有人说
+     * 话的才放，见 Ambience。
+     */
+    ownSound: z.boolean().nullable(),
+    /**
+     * 放不放补的现场声，和看着的是哪一条声音（picture.fieldId）。重新补了一条，就不再用，要重新听过。不写是照平常的：里面
+     * 没有人说话的才放。
+     */
+    fieldSound: z.boolean().optional(),
+    fieldId: z.uuid().optional(),
+  })
+  .refine(
+    ({ fieldSound, fieldId }) => (fieldSound === undefined) === (fieldId === undefined),
+    '选现场声放不放时，要写明是哪一条',
+  );
 export type ShotCut = z.infer<typeof shotCutSchema>;
 /** 什么都没有改过，不用记。 */
-export const isPlainCut = ({ headMs, tailMs, ownSound }: ShotCut) =>
-  headMs === 0 && tailMs === 0 && ownSound === null;
+export const isPlainCut = ({ headMs, tailMs, ownSound, fieldSound }: ShotCut) =>
+  headMs === 0 && tailMs === 0 && ownSound === null && fieldSound === undefined;
 
 const voiceChoiceSchema = z.strictObject({
   /** 哪个视频。合成一段的几个镜头用同一个，声音是连着的，所以一起选。换了候选就不再用；换回来还在。 */
@@ -118,6 +132,9 @@ const finalFields = {
     .nullable(),
   /** 视频自己的声音放多响，0 到 100。0 是都不放。台词就是视频里说的那些，不归它管。 */
   ownSoundVolume: z.int().min(0).max(100),
+  /** 补的现场声和地点的环境声各放多响，0 到 100。0 是都不放。 */
+  fieldSoundVolume: z.int().min(0).max(100),
+  bedVolume: z.int().min(0).max(100),
   /** 开头从黑渐渐出来，结尾渐渐变黑。 */
   fadesIn: z.boolean(),
   fadesOut: z.boolean(),
@@ -138,6 +155,8 @@ export interface FinalSettings {
     fadesOut: boolean;
   } | null;
   ownSoundVolume: number;
+  fieldSoundVolume: number;
+  bedVolume: number;
   fadesIn: boolean;
   fadesOut: boolean;
   labeled: boolean;
@@ -149,6 +168,9 @@ export const DEFAULT_FINAL_SETTINGS: FinalSettings = {
   music: null,
   // 打斗声和配音差不多一样响，压低四分贝多，不会比说话还响。
   ownSoundVolume: 60,
+  // 环境声存的时候已经统一成很轻的，照原样放；现场声比配音低一点点就好。
+  fieldSoundVolume: 90,
+  bedVolume: 100,
   fadesIn: false,
   fadesOut: false,
   labeled: true,
@@ -397,14 +419,20 @@ export function unusedCutOf(cuts: readonly ShotCut[], shot: TimelineShot): ShotC
 /** 照主人的设置换声音，再裁掉开头结尾。 */
 export const applyFinal = (
   timeline: EpisodeTimeline,
-  { voices, shots, ownSoundVolume }: Pick<FinalSettings, 'voices' | 'shots' | 'ownSoundVolume'>,
-) => applyCuts(applyVoices(timeline, voices), shots, ownSoundVolume);
+  { voices, shots, ...volumes }: Pick<FinalSettings, 'voices' | 'shots' | keyof SoundVolumes>,
+): EpisodeTimeline => {
+  const cut = applyCuts(applyVoices(timeline, voices), shots, volumes);
+  const bedPasses = layBeds(cut, volumes.bedVolume);
+  return bedPasses.length > 0 ? { ...cut, bedPasses } : cut;
+};
+
+export type SoundVolumes = Pick<FinalSettings, 'ownSoundVolume' | 'fieldSoundVolume' | 'bedVolume'>;
 
 /** 裁掉每个镜头的开头结尾，后面的跟着往前移；要放视频自己的声音的，也在这里加上。 */
 export function applyCuts(
   timeline: EpisodeTimeline,
   cuts: readonly ShotCut[],
-  ownSoundVolume: number = DEFAULT_FINAL_SETTINGS.ownSoundVolume,
+  { ownSoundVolume, fieldSoundVolume }: Omit<SoundVolumes, 'bedVolume'> = DEFAULT_FINAL_SETTINGS,
 ): EpisodeTimeline {
   let removedMs = 0;
   const shots = timeline.shots.map((shot, index): TimelineShot => {
@@ -419,7 +447,8 @@ export function applyCuts(
     const endMs = shot.endMs - removedMs - tailMs;
     removedMs += tailMs;
     const picture = cutPicture(shot, headMs, endMs - startMs);
-    return withOwnSound({ ...shot, startMs, endMs, lines, picture }, cut, ownSoundVolume);
+    const moved = withField({ ...shot, startMs, endMs, lines, picture }, cut, fieldSoundVolume);
+    return withOwnSound(moved, cut, ownSoundVolume);
   });
   return withShots(timeline, shots);
 }
@@ -479,9 +508,56 @@ export function withOwnSound(
   return { ...shot, picture: { ...picture, soundId: picture.ownSoundId, ...level } };
 }
 
+/** 主人对现在这一条现场声选过放不放。没有选过、选的是以前那一条的为 undefined。 */
+export const fieldChoiceOf = (
+  { picture }: Pick<TimelineShot, 'picture'>,
+  cut: Pick<ShotCut, 'fieldSound' | 'fieldId'> | undefined,
+): boolean | undefined =>
+  picture.kind === 'video' && picture.fieldId && cut?.fieldId === picture.fieldId
+    ? cut.fieldSound
+    : undefined;
+
+/** 换成放或者不放。选得和平常一样的不用记。 */
+export function chooseField(
+  shot: Pick<TimelineShot, 'picture'>,
+  { fieldSound, fieldId, ...cut }: ShotCut,
+  on: boolean,
+): ShotCut {
+  const { picture } = shot;
+  if (picture.kind !== 'video' || !picture.fieldId || on === playsField(shot, undefined))
+    return cut;
+  return { ...cut, fieldSound: on, fieldId: picture.fieldId };
+}
+
+/** 主人选过的照他的，没有选过的只放里面没有人说话的。 */
+export const playsField = (
+  shot: Pick<TimelineShot, 'picture'>,
+  cut: Pick<ShotCut, 'fieldSound' | 'fieldId'> | undefined,
+): boolean =>
+  shot.picture.kind === 'video' &&
+  shot.picture.fieldId !== undefined &&
+  (fieldChoiceOf(shot, cut) ?? !shot.picture.fieldTalks);
+
+/** 补的现场声放多响。不放的去掉。 */
+function withField(shot: TimelineShot, cut: ShotCut | undefined, volume: number): TimelineShot {
+  const { picture } = shot;
+  if (picture.kind !== 'video' || !picture.fieldId) return shot;
+  const { fieldId, fieldTalks, fieldLevel, ...rest } = picture;
+  if (volume === 0 || !playsField(shot, cut)) return { ...shot, picture: rest };
+  return { ...shot, picture: { ...rest, fieldId, fieldLevel: volume / 100 } };
+}
+
 /** 有视频，放到它时却什么都听不到，只剩背景音乐。shot 是加过视频自己的声音的。模拟的另外写明，不算。 */
-export const isQuiet = ({ lines, picture }: TimelineShot): boolean =>
-  lines.length === 0 && picture.kind === 'video' && !picture.simulated && !picture.soundId;
+export const isQuiet = (
+  { shotId, lines, picture }: TimelineShot,
+  bedPasses: EpisodeTimeline['bedPasses'] = [],
+): boolean =>
+  lines.length === 0 &&
+  picture.kind === 'video' &&
+  !picture.simulated &&
+  !picture.soundId &&
+  !picture.fieldId &&
+  !bedPasses.some(({ shotIds }) => shotIds.includes(shotId));
 
 // ---- 计划 ----
 
@@ -489,13 +565,6 @@ export const isQuiet = ({ lines, picture }: TimelineShot): boolean =>
 export interface FinalCaption extends TimeSpan {
   key: string;
   lines: string[];
-}
-
-/** 音量的折线：在 atMs 时是 level，两点之间直线变化。 */
-export interface LevelPoint {
-  atMs: number;
-  /** 0 到 1。 */
-  level: number;
 }
 
 export interface FinalMusic extends TimeSpan {
@@ -646,15 +715,4 @@ function brightnessOf(
         ]
       : []),
   ];
-}
-
-/** 折线在这一刻是多少。没有点时一直是 1；头尾之外的，照最近的那个点。 */
-export function levelAt(points: readonly LevelPoint[], atMs: number): number {
-  const next = points.findIndex((one) => one.atMs > atMs);
-  const after = points[next === -1 ? points.length - 1 : next];
-  const before = points[next === -1 ? points.length - 1 : next - 1];
-  if (!after) return 1;
-  if (!before || before === after) return after.level;
-  const progress = (atMs - before.atMs) / (after.atMs - before.atMs);
-  return before.level + (after.level - before.level) * progress;
 }

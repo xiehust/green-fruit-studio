@@ -90,13 +90,31 @@ const referenceFields = { name: nameSchema, description: descriptionSchema };
 /** 新建造型或地点。 */
 export const newReferenceInputSchema = z.strictObject({ requestId: z.uuid(), ...referenceFields });
 export type NewReferenceInput = z.input<typeof newReferenceInputSchema>;
-export const referenceChangesSchema = z
-  .strictObject({
-    version: versionSchema,
-    saveId: saveIdSchema,
-    ...z.object(referenceFields).partial().shape,
-  })
-  .refine(hasChanges, '没有要修改的内容');
+const changesOf = <Shape extends z.ZodRawShape>(fields: Shape) =>
+  z
+    .strictObject({
+      version: versionSchema,
+      saveId: saveIdSchema,
+      ...z.object(fields).partial().shape,
+    })
+    .refine(hasChanges, '没有要修改的内容');
+export const referenceChangesSchema = changesOf(referenceFields);
+
+export const LOCATION_SOUND_MAX_LENGTH = 500;
+/** 地点另外多一项：听得到什么，用英文写，做环境声时用，见 ADR 0030。不参加定稿。 */
+const locationFields = {
+  ...referenceFields,
+  sound: textSchema().max(
+    LOCATION_SOUND_MAX_LENGTH,
+    `听得到什么最多 ${LOCATION_SOUND_MAX_LENGTH} 个字符`,
+  ),
+};
+export const newLocationInputSchema = z.strictObject({
+  requestId: z.uuid(),
+  ...referenceFields,
+  sound: locationFields.sound.optional(),
+});
+export const locationChangesSchema = changesOf(locationFields);
 
 /** 上传图片时放在地址里的参数，图片本身是请求的内容。 */
 export const imageUploadQuerySchema = z.strictObject({
@@ -149,7 +167,9 @@ export interface Reference extends ReferenceText {
   work: { id: string; name: string };
   /** 造型所属的角色。地点为 null。 */
   character: { id: string; version: number; disabledAt: string | null } | null;
-  /** 和 saveId 一样，只随名称和描述变化。图片用各自的编号核对。 */
+  /** 地点听得到什么，英文。造型和没有写的是空的。 */
+  sound: string;
+  /** 和 saveId 一样，只随名称、描述和听得到什么变化。图片用各自的编号核对。 */
   version: number;
   saveId: string;
   disabledAt: string | null;

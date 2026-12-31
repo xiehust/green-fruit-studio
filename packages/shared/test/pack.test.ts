@@ -91,6 +91,33 @@ test('没有图也没有视频的镜头照实写；说明里写明声音没有�
   expect(packBytes(minutes(60), 0)).toBeGreaterThan(ZIP_MAX_BYTES);
 });
 
+test('现场声和环境声合成整集一条，不一句一句地分开；配音的编号和说的话还对得上', () => {
+  const bed = { ...cue('风', 0), layer: 'bed' as const };
+  const { pack } = plan;
+  if (!pack) throw new Error('没有');
+  const [one, two] = plan.cues as [(typeof plan.cues)[number], (typeof plan.cues)[number]];
+  const other = { shots: [], speaker: '', text: '不该出现' };
+  const layered: ExportPlan = {
+    ...plan,
+    cues: [one, bed, two],
+    pack: { ...pack, voices: [pack.voices[0] ?? other, other, pack.voices[1] ?? other] },
+  };
+  const entries = packEntries(layered, new Date());
+  const names = entries.map(({ name }) => name);
+  expect(names).toContain('整集现场声.wav');
+  expect(names.filter((name) => name.startsWith('配音/'))).toEqual(
+    packEntries(plan, new Date())
+      .map(({ name }) => name)
+      .filter((name) => name.startsWith('配音/')),
+  );
+  expect(entries.flatMap(({ source }) => (source.kind === 'voice' ? source.cue : []))).toEqual([
+    0, 2,
+  ]);
+  const text = JSON.stringify(entries[0]);
+  expect(text).toContain('整集现场声.wav');
+  expect(text).not.toContain('不该出现');
+});
+
 test('没有音乐、没有台词时，包里和说明里都不提', () => {
   const { pack } = plan;
   if (!pack) throw new Error('没有');
@@ -100,7 +127,8 @@ test('没有音乐、没有台词时，包里和说明里都不提', () => {
     '说明.txt',
   ]);
   const text = JSON.stringify(entries[0]);
-  for (const word of ['字幕.srt', '整集音乐', '整集声音']) expect(text).not.toContain(word);
+  for (const word of ['字幕.srt', '整集音乐', '整集声音', '现场声'])
+    expect(text).not.toContain(word);
 });
 
 test('字幕写成 SRT，断行和画面上的一样，超过一小时也对', () => {

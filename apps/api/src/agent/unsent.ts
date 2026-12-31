@@ -46,7 +46,8 @@ export async function cancelUnsent(
   const rows = (await readUnfinishedJobs(db, workId)).filter(
     ({ status }) => status !== 'submitted',
   );
-  const isShot = ({ kind }: (typeof rows)[number]) => kind === 'video' || kind === 'speech';
+  const isShot = ({ kind }: (typeof rows)[number]) =>
+    kind === 'video' || kind === 'speech' || kind === 'sound';
   const shots = rows.filter(isShot).map(({ id }) => id);
   // 图片一个一个来：以前太忙被拒绝过的可能已经扣费，取消之后仍要占着。
   const images = rows.filter((row) => !isShot(row));

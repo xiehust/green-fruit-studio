@@ -151,6 +151,7 @@ export function TimelineTrack({
             isSelected={one.shotId === currentShotId}
             isAtHead={index === shotIndex}
             detail={detail}
+            bedPasses={timeline.bedPasses}
             aspectRatio={timeline.aspectRatio}
             style={place(one)}
           />
@@ -168,6 +169,7 @@ function Cell({
   isSelected,
   isAtHead,
   detail,
+  bedPasses,
   aspectRatio,
   style,
 }: {
@@ -176,12 +178,13 @@ function Cell({
   isSelected: boolean;
   isAtHead: boolean;
   detail: 'plain' | 'shots' | 'lines';
+  bedPasses: EpisodeTimeline['bedPasses'];
   aspectRatio: AspectRatio;
   style: { left: number; width: number };
 }) {
   const isBlank = shot.picture.kind === 'blank';
   /** 放到这里会突然安静下来，要一眼看得到。 */
-  const quiet = detail === 'lines' && isQuiet(shot);
+  const quiet = detail === 'lines' && isQuiet(shot, bedPasses);
   return (
     <div
       className="timeline-cell"

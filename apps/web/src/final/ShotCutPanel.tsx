@@ -1,7 +1,9 @@
 import {
   type Ambience,
+  chooseField,
   isPlainCut,
   limitTrim,
+  playsField,
   playsOwnSound,
   playsVideo,
   type ShotCut,
@@ -69,12 +71,12 @@ export function ShotCutPanel({
     ...limitTrim(shotCutOf(cuts, shot) ?? { headMs: 0, tailMs: 0 }, limits),
   };
   const fullMs = shot.endMs - shot.startMs;
-  const change = (changes: Partial<ShotCut>) => {
+  const save = (next: ShotCut) => {
     setNote('');
-    const next = { ...cut, ...changes };
     const rest = cuts.filter((one) => one.shotId !== shotId || one.jobId !== jobId);
     onChange(isPlainCut(next) ? rest : [...rest, next]);
   };
+  const change = (changes: Partial<ShotCut>) => save({ ...cut, ...changes });
   /** 看着裁：改开头就停在新的开头，改结尾就停在新的结尾。换上新的清单之后才移得过去。 */
   const look = (insideMs: number) => {
     requestAnimationFrame(() => player.current?.seekTo({ shotId, insideMs }));
@@ -165,15 +167,34 @@ export function ShotCutPanel({
           )}
         </div>
       )}
+      {(picture.fieldId || picture.canAddField) && hasLines && (
+        <div className="final-group">
+          <Switch
+            checked={playsField(shot, cut)}
+            disabled={!picture.fieldId}
+            onChange={(on) => save(chooseField(shot, cut, on))}
+          >
+            放补的现场声
+          </Switch>
+          <p className="hint">
+            {!picture.fieldId
+              ? '这一段还没有补，说话之外是安静的。在“现场声”里补。'
+              : picture.fieldTalks
+                ? '补出来的里面像是有人在说话，所以先不放。打开听一遍，没有的话就留着，不然在“现场声”里再补一次。'
+                : `脚步、衣服这些声音，叠在配音下面。${LOUDER}`}
+          </p>
+        </div>
+      )}
     </div>
   );
 }
 
-const describeCut = ({ headMs, tailMs, ownSound }: ShotCut) =>
+const describeCut = ({ headMs, tailMs, ownSound, fieldSound }: ShotCut) =>
   [
     headMs > 0 && `开头裁了 ${seconds(headMs)}`,
     tailMs > 0 && `结尾裁了 ${seconds(tailMs)}`,
     ownSound !== null && (ownSound ? '放着视频自己的声音' : '关掉了视频自己的声音'),
+    fieldSound !== undefined && (fieldSound ? '放着补的现场声' : '关掉了补的现场声'),
   ]
     .filter(Boolean)
     .join('、');
@@ -196,7 +217,7 @@ function soundOf({ picture }: TimelineShot): {
   return { canChoose: false, text };
 }
 
-const LOUDER = '放多响在“音乐”里调。';
+const LOUDER = '放多响在“现场声”里调。';
 const OWN_SOUNDS: Record<Exclude<Ambience, 'silent'> | 'speech', string> = {
   speech: `例如雨声、脚步声。有台词的平常只放配音。${LOUDER}`,
   clear: `没有台词，里面也没有人说话，所以平常就放。${LOUDER}`,

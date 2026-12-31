@@ -1,10 +1,13 @@
 import { CAPTION_PLACE_LABELS, CAPTION_SIZE_LABELS } from './caption.ts';
 import {
   type FinalSettings,
+  fieldChoiceOf,
   hasUnusedVoice,
   isPlainCut,
   isQuiet,
   type Music,
+  playsField,
+  type SoundVolumes,
   sharingVideo,
   shotCutOf,
   unusedCutOf,
@@ -33,7 +36,7 @@ const MISMATCHED: readonly TimelineVoice[] = [
   'recut',
 ];
 
-type Chosen = Pick<FinalSettings, 'shots' | 'voices' | 'ownSoundVolume' | 'music'>;
+type Chosen = Pick<FinalSettings, 'shots' | 'voices' | 'music' | keyof SoundVolumes>;
 
 /** 没有台词的镜头，因为这个原因没有放视频自己的声音，主人也还没有选过放不放。 */
 const isUnheard = (shot: TimelineShot, cuts: FinalSettings['shots'], why: Ambience) =>
@@ -43,12 +46,13 @@ const isUnheard = (shot: TimelineShot, cuts: FinalSettings['shots'], why: Ambien
 export const isHeldBack = (shot: TimelineShot, { shots }: Chosen): boolean =>
   isUnheard(shot, shots, 'talking');
 
-/** 还差什么。isMinor 的不影响，只是告诉主人；canPlay 的，点一下就能都放出来。 */
+/** 还差什么。isMinor 的不影响，只是告诉主人；canPlay 的，点一下就能都放出来；canFill 的，去补现场声。 */
 const KINDS: readonly {
   test: (shot: TimelineShot, settings: Chosen) => boolean;
   text: (count: number) => string;
   isMinor?: boolean | ((settings: Chosen) => boolean);
   canPlay?: true;
+  canFill?: true;
 }[] = [
   {
     test: (shot) => videoOf(shot) === null,
@@ -81,12 +85,26 @@ const KINDS: readonly {
   },
   {
     // 上面和下面已经写明没有放的，不再说一遍。
-    test: (shot, { shots, ownSoundVolume }) =>
+    test: (shot, { shots, ownSoundVolume, bedVolume }) =>
+      !(shot.hasBed && bedVolume > 0) &&
       isQuiet(withOwnSound(shot, shotCutOf(shots, shot), ownSoundVolume)) &&
       !(['talking', 'checking', 'unknown'] as const).some((why) => isUnheard(shot, shots, why)),
     text: (count) => `${count} 个没有台词的镜头没有声音`,
     // 有音乐盖着，不会突然安静下来。
     isMinor: ({ music }) => music !== null,
+  },
+  {
+    test: (shot, { shots, music, fieldSoundVolume, bedVolume }) =>
+      music === null &&
+      shot.lines.length > 0 &&
+      videoOf(shot)?.canAddField === true &&
+      // 他自己关掉的，不用再劝他补。
+      fieldChoiceOf(shot, shotCutOf(shots, shot)) !== false &&
+      !(playsField(shot, shotCutOf(shots, shot)) && fieldSoundVolume > 0) &&
+      !(shot.hasBed && bedVolume > 0),
+    text: (count) => `${count} 个有台词的镜头只有人声，说话之外是安静的，可以补现场声`,
+    isMinor: true,
+    canFill: true,
   },
   {
     test: (shot, { shots }) =>
@@ -113,11 +131,11 @@ const KINDS: readonly {
 
 /** 一集还差什么。没有的不列。shots 是没有裁过的，已经照主人选的换过声音。 */
 export const gapsOf = (shots: readonly TimelineShot[], settings: Chosen) =>
-  KINDS.flatMap(({ test, text, isMinor = false, canPlay = false }) => {
+  KINDS.flatMap(({ test, text, isMinor = false, canPlay = false, canFill = false }) => {
     const own = shots.filter((shot) => test(shot, settings));
     if (own.length === 0) return [];
     const minor = typeof isMinor === 'function' ? isMinor(settings) : isMinor;
-    return [{ text: text(own.length), shots: own, isMinor: minor, canPlay }];
+    return [{ text: text(own.length), shots: own, isMinor: minor, canPlay, canFill }];
   });
 
 /** 说到几个镜头时，最多写出这么多个编号。 */
@@ -131,6 +149,7 @@ export const describeGaps = (shots: readonly TimelineShot[], settings: Chosen): 
     })
     .join('；');
 
+const volume = (percent: number) => (percent > 0 ? `音量 ${percent}%` : '都不放');
 const onOff = (is: boolean) => (is ? '打开' : '关闭');
 /** 现在的设置，一项一句。用来说明冲突，和 agent 改了什么。shots 是没有裁过的。 */
 export function describeFinal(
@@ -144,7 +163,9 @@ export function describeFinal(
     const own = shotCutOf(cut.shots, shot);
     if (!own || isPlainCut(own)) return [];
     const sound = own.ownSound === null ? '' : `，${own.ownSound ? '' : '不'}放视频自己的声音`;
-    return `镜头 ${shot.number} 裁掉开头 ${seconds(own.headMs)}、结尾 ${seconds(own.tailMs)}${sound}`;
+    const choice = fieldChoiceOf(shot, own);
+    const field = choice === undefined ? '' : `，${choice ? '' : '不'}放补的现场声`;
+    return `镜头 ${shot.number} 裁掉开头 ${seconds(own.headMs)}、结尾 ${seconds(own.tailMs)}${sound}${field}`;
   });
   const voices = cut.voices.flatMap(({ jobId, use, lines }) => {
     const own = sharingVideo(shots, jobId);
@@ -172,8 +193,10 @@ export function describeFinal(
     },
     {
       label: '视频自己的声音',
-      value: cut.ownSoundVolume > 0 ? `音量 ${cut.ownSoundVolume}%` : '都不放',
+      value: volume(cut.ownSoundVolume),
     },
+    { label: '补的现场声', value: volume(cut.fieldSoundVolume) },
+    { label: '地点的环境声', value: volume(cut.bedVolume) },
     { label: '开头渐入', value: onOff(fadesIn) },
     { label: '结尾渐出', value: onOff(fadesOut) },
     { label: '标明“AI 生成”', value: onOff(labeled) },

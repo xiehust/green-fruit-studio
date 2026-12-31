@@ -195,7 +195,7 @@ test('没有放出来的声音一下都放出来，裁过的还是那样裁；�
     ...{ headMs: 1000, ownSound: true },
   });
   const played = planFinal({ ...timeline, shots }, after, []).timeline.shots;
-  expect(played.map(isQuiet)).toEqual([false, false, false, true]);
+  expect(played.map((shot) => isQuiet(shot))).toEqual([false, false, false, true]);
   expect(describeGaps(shots, after)).toBe('1 个没有台词的镜头没有声音（镜头 4）');
   // 都调成 0 时，每个都没有声音；有音乐时只是告诉一声。
   const mute = gapsOf(shots, { ...after, ownSoundVolume: 0 });

@@ -4,6 +4,7 @@ import {
   type BreakdownInput,
   type ImageInput,
   RECORDING_MODEL,
+  type SoundInput,
   type SpeechInput,
   snapshotHash,
   type VideoInput,
@@ -72,7 +73,16 @@ export interface NewVoiceSampleJob extends JobBase {
   kind: 'voice_sample';
   input: SpeechInput;
 }
-export type NewJob = NewShotJob | NewBreakdownJob | NewImageJob | NewVoiceSampleJob;
+/** 给一个视频补现场声，或者给一个地点做环境声，见 ADR 0030。 */
+export interface NewSoundJob extends JobBase {
+  kind: 'sound';
+  /** 现场声：哪一段的哪个视频，第一个镜头是哪个。 */
+  field: { sourceJobId: string; segmentId: string; shot: { id: string; number: number } } | null;
+  /** 环境声：哪个地点。 */
+  locationId: string | null;
+  input: SoundInput;
+}
+export type NewJob = NewShotJob | NewBreakdownJob | NewImageJob | NewVoiceSampleJob | NewSoundJob;
 
 /** 因为预算，或者刚刚又提交过，不能提交。message 可以直接显示。 */
 export class SubmissionError extends Error {
@@ -283,6 +293,15 @@ function columnsOf(job: NewJob) {
       return { shot_number: null, image_target: job.target, ...ownerColumns(job.reference) };
     case 'voice_sample':
       return { shot_number: null };
+    case 'sound':
+      return job.field
+        ? {
+            source_job_id: job.field.sourceJobId,
+            segment_id: job.field.segmentId,
+            shot_id: job.field.shot.id,
+            shot_number: job.field.shot.number,
+          }
+        : { shot_number: null, location_id: job.locationId };
     default:
       return {
         video_mode: job.videoMode ?? null,

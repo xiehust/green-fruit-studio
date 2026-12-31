@@ -42,7 +42,7 @@ export const onlyVendors =
 export function createVendors(
   { db, media, stepMs }: SimulatedOptions & { db: Kysely<Database>; media: MediaStore },
   runtime: ModelRuntime,
-): Pick<Context, 'openVideo' | 'openImage' | 'openSpeech' | 'retryMs'> {
+): Pick<Context, 'openVideo' | 'openImage' | 'openSpeech' | 'retryMs' | 'runtime'> {
   const options = { db, media, stepMs };
   return {
     openVideo: async (job) => {
@@ -57,6 +57,7 @@ export function createVendors(
         : openImageVendor(db, runtime, job),
     openSpeech: async (job) =>
       job.simulated ? createSimulatedSpeechVendor(options) : openMinimaxSpeech(db, runtime, job),
+    runtime,
     retryMs: Math.min(2000, stepMs),
   };
 }

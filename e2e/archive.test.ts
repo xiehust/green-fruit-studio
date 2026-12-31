@@ -122,7 +122,8 @@ test('打开着的窗口：别处归档了，马上写明只能看，表单改�
 });
 
 /** 只算给人看，不写的。 */
-const READS = /\/(batches\/quote|regroup\/preview|rescript\/preview|partial-quote|viewing)$/;
+const READS =
+  /\/(batches\/quote|sounds\/quote|regroup\/preview|rescript\/preview|partial-quote|viewing)$/;
 
 test('归档的作品：每一页上能点的都点一遍，没有一次要改东西；画面照样能播', async ({ page }) => {
   test.setTimeout(240_000);

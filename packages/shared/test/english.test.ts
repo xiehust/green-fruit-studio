@@ -29,6 +29,15 @@ test('写好英文之后改了景别或者运镜，算对不上：它们不再�
   expect(after({ cameraMove: '' })).toEqual([]);
 });
 
+test('可以只写声音：没有什么要对；两样都是空的不收', () => {
+  const only = { ...writtenFor(texts), text: '' };
+  expect(shotEnglishSchema.parse(only)).toEqual(only);
+  expect(
+    staleSources(only, englishSourceOf({ ...texts, action: '林晚关门' }, around), FIRST),
+  ).toEqual([]);
+  expect(shotEnglishSchema.safeParse({ ...only, sound: ' ' }).success).toBe(false);
+});
+
 test('早先写的英文没有记景别和运镜：照旧能用，读出来也不会多出两样；别的改了照样算对不上', () => {
   const english = writtenFor(texts);
   expect(completeEnglish(english)).toEqual(english);

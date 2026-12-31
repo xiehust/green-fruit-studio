@@ -56,6 +56,7 @@ export interface LineSnapshot {
 
 /** 英文的拍摄说明，见 packages/shared 的 english.ts。 */
 export interface EnglishSnapshot {
+  /** 只写了声音时是空的，拍的时候当作没有写英文。 */
   text: string;
   sound: string;
   /** 写好之后中文又改了哪几样，写的是给人看的名称。对得上时不写；写了就不能用。 */

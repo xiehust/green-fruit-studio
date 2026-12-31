@@ -5,7 +5,8 @@ import {
   type ShotCut,
   type TimelineShot,
 } from '@green-fruit/shared';
-import { CircleCheck, TriangleAlert, Volume2 } from 'lucide-react';
+import { AudioLines, CircleCheck, TriangleAlert, Volume2 } from 'lucide-react';
+import { useRef } from 'react';
 import { Link } from 'react-router';
 import { shotPagePath } from '../links.ts';
 import { Button } from '../ui/Button.tsx';
@@ -19,18 +20,28 @@ export function Gaps({
   shots,
   settings,
   onChange,
+  onFill,
 }: {
   shots: readonly TimelineShot[];
   settings: FinalSettings;
   onChange: (cuts: ShotCut[]) => void;
+  /** 去补现场声。 */
+  onFill: () => void;
 }) {
+  const list = useRef<HTMLUListElement>(null);
   const gaps = gapsOf(shots, settings);
   if (gaps.every(({ isMinor }) => isMinor)) {
-    gaps.unshift({ text: '每个镜头都选好了', shots: [], isMinor: true, canPlay: false });
+    gaps.unshift({
+      text: '每个镜头都选好了',
+      shots: [],
+      isMinor: true,
+      canPlay: false,
+      canFill: false,
+    });
   }
   return (
-    <ul className="final-gaps" aria-label="还差什么">
-      {gaps.map(({ text, shots: own, isMinor, canPlay }) => {
+    <ul ref={list} tabIndex={-1} className="final-gaps" aria-label="还差什么">
+      {gaps.map(({ text, shots: own, isMinor, canPlay, canFill }) => {
         const Icon = isMinor ? CircleCheck : TriangleAlert;
         return (
           <li key={text} className={classes(!isMinor && 'warn')}>
@@ -46,11 +57,20 @@ export function Gaps({
               ))}
               {own.length > SHOWN && ' 等'}
             </span>
+            {canFill && (
+              <Button size="small" icon={AudioLines} unlocked onClick={onFill}>
+                去补
+              </Button>
+            )}
             {canPlay && (
               <Button
                 size="small"
                 icon={Volume2}
-                onClick={() => onChange(playSounds(settings.shots, own))}
+                onClick={() => {
+                  onChange(playSounds(settings.shots, own));
+                  // 这个按钮马上就没有了。
+                  list.current?.focus();
+                }}
               >
                 {own.length > 1 ? '都放出来' : '放出来'}
               </Button>

@@ -43,6 +43,8 @@ const editableFields = {
   videoModel: videoModelSchema,
   /** 默认的生成方式，每次提交时可以改。模型没有这种方式时不起作用。 */
   videoMode: videoModeSchema,
+  /** 视频拍好之后自动补现场声，见 ADR 0030。平常是关的。 */
+  fillsSound: z.boolean(),
 };
 
 export const newWorkInputSchema = z.strictObject({
@@ -53,6 +55,7 @@ export const newWorkInputSchema = z.strictObject({
   budgetLimitCents: editableFields.budgetLimitCents.optional(),
   videoModel: editableFields.videoModel.optional(),
   videoMode: editableFields.videoMode.optional(),
+  fillsSound: editableFields.fillsSound.optional(),
 });
 export type NewWorkInput = z.input<typeof newWorkInputSchema>;
 
@@ -77,6 +80,8 @@ export interface Work {
   videoModel: string;
   /** 默认的生成方式。 */
   videoMode: VideoMode;
+  /** 视频拍好之后自动补现场声。 */
+  fillsSound: boolean;
   /** 每次修改加 1。修改时要带上读到的版本号。 */
   version: number;
   /** 产生当前版本的那次保存的编号。新建时就是 requestId。 */

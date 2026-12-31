@@ -363,6 +363,10 @@ async function readAccount(db: Kysely<Database>, jobId: string): Promise<string 
 }
 
 function explainTakenId(error: unknown): never {
+  if (violatesUnique(error, 'jobs_one_pending_sound')) {
+    const message = '同一段或者同一个地点正在做另一条，没有接着查。等那一条做完，或者先取消它';
+    throw new ApiError(409, 'not_ready', message);
+  }
   if (!violatesUnique(error, 'jobs_provider_job_unique')) throw error;
   throw new ApiError(409, 'invalid_input', '这个供应商编号已经属于另一个任务，请核对');
 }

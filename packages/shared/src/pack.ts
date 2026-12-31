@@ -86,7 +86,7 @@ export type PackSource =
   /** 第几段声音。 */
   | { kind: 'voice'; cue: number }
   /** 整集的声音，放在最前面就对得上。 */
-  | { kind: 'track'; of: 'voices' | 'music' }
+  | { kind: 'track'; of: 'voices' | 'location' | 'music' }
   | { kind: 'text'; text: string };
 export interface PackEntry {
   /** 用 / 隔开目录。原样的那些还没有扩展名，要看文件是什么。 */
@@ -103,22 +103,29 @@ const shownShots = ({ shots }: ExportPlan) =>
   shots.filter(({ startMs, endMs }) => frameAt(endMs) > frameAt(startMs));
 
 const VOICES_TRACK = '整集声音（没有音乐）.wav';
+const LOCATION_TRACK = '整集现场声.wav';
 const MUSIC_TRACK = '整集音乐.wav';
+
+/** 现场声和环境声合成整集一条，不一句一句地分开，见 LOCATION_TRACK。 */
+const voiceCues = ({ cues }: ExportPlan) =>
+  cues.flatMap((cue, index) => (cue.layer ? [] : [{ cue, index }]));
+const hasLocation = ({ cues }: ExportPlan) => cues.some(({ layer }) => layer);
 
 /** 包里有哪些文件，按放进去的先后。createdAt 写在说明里。 */
 export function packEntries(plan: ExportPlan, createdAt: Date): PackEntry[] {
-  const { pack, cues, captions, music } = plan;
+  const { pack, captions, music } = plan;
+  const cues = voiceCues(plan);
   if (!pack) throw new Error('不是素材包的计划');
   const shots = shownShots(plan);
   const clips = shots.map((shot, index): PackEntry => {
     const name = `镜头/${numbered(index, shots.length)} ${numbersOf([shot.number])}.mp4`;
     return { name, source: { kind: 'clip', piece: index } };
   });
-  const voices = cues.map((_, cue): PackEntry => {
+  const voices = cues.map(({ index: cue }, at): PackEntry => {
     const { shots: numbers, speaker, text } = pack.voices[cue] ?? unknownVoice;
     const what = toFileName([numbersOf(numbers), speaker, text].filter(Boolean).join(' '));
     return {
-      name: `配音/${numbered(cue, cues.length)} ${what}.wav`,
+      name: `配音/${numbered(at, cues.length)} ${what}.wav`,
       source: { kind: 'voice', cue },
     };
   });
@@ -127,6 +134,9 @@ export function packEntries(plan: ExportPlan, createdAt: Date): PackEntry[] {
     ...clips,
     ...(cues.length > 0
       ? [{ name: VOICES_TRACK, source: { kind: 'track', of: 'voices' } } as const]
+      : []),
+    ...(hasLocation(plan)
+      ? [{ name: LOCATION_TRACK, source: { kind: 'track', of: 'location' } } as const]
       : []),
     ...(music ? [{ name: MUSIC_TRACK, source: { kind: 'track', of: 'music' } } as const] : []),
     ...(captions.length > 0
@@ -186,12 +196,14 @@ const clock = (ms: number) =>
 const span = ({ startMs, endMs }: TimeSpan) => `${clock(startMs)}–${clock(endMs)}`;
 
 function describePack(plan: ExportPlan, pack: PackDetails, createdAt: Date): string {
-  const { aspectRatio, durationMs, cues, captions, music } = plan;
+  const { aspectRatio, durationMs, captions, music } = plan;
+  const cues = voiceCues(plan);
   const shots = shownShots(plan);
   const steps = [
     `新建草稿，比例选 ${aspectRatio}，帧率选 ${FRAME_RATE}。`,
     `把“镜头”里的视频全选，拖到时间线上，按名字的先后排。它们已经裁好了，接起来正好是整集。画面没有声音，也没有字幕和“AI 生成”的标识。`,
     ...(cues.length > 0 ? [`把“${VOICES_TRACK}”放在时间线的最前面，就和画面对上了。`] : []),
+    ...(hasLocation(plan) ? [`“${LOCATION_TRACK}”也放在最前面，它是脚步、风声这些。`] : []),
     ...(music ? [`“${MUSIC_TRACK}”也放在最前面，它的大小已经照成片调好。`] : []),
     ...(captions.length > 0 ? ['导入“字幕.srt”，时间已经对好。'] : []),
   ];
@@ -225,8 +237,8 @@ function describePack(plan: ExportPlan, pack: PackDetails, createdAt: Date): str
     ],
     cues.length > 0 && [
       '配音',
-      ...cues.map((cue, index) => {
-        const { shots: numbers, speaker, text } = pack.voices[index] ?? unknownVoice;
+      ...cues.map(({ cue, index: of }, index) => {
+        const { shots: numbers, speaker, text } = pack.voices[of] ?? unknownVoice;
         const said = speaker ? `${speaker}：${text}` : text;
         return `${numbered(index, cues.length)}  ${clock(cue.startMs)} 开始  镜头 ${numbers.join('、')}  ${said}`;
       }),

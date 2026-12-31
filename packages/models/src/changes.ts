@@ -73,6 +73,7 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
   if (isUnchanged(before, after)) return [];
   const changes: DetectedChange[] = [];
   const [old, now] = hideTogether(before.segment, after.segment);
+  const usesSound = after.segment.shots.every(({ lines }) => lines.length === 0);
   /** 比较换掉称呼之后的文字，显示时用原来的。 */
   const text = (
     key: string,
@@ -328,7 +329,7 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
         const content = {
           ...hidden,
           number: undefined,
-          english: after.readsEnglish ? englishOf(hidden) : undefined,
+          english: after.readsEnglish ? englishOf(hidden, usesSound) : undefined,
           cast: [...shot.cast].sort(),
           lines: hidden?.lines.map(({ durationMs, speech, ...line }) => line),
         };
@@ -407,13 +408,13 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
     key: string,
   ) {
     if (!after.readsEnglish || current.english?.stale) return;
-    const [was, is] = [englishOf(shot), englishOf(current)];
+    const [was, is] = [englishOf(shot, usesSound), englishOf(current, usesSound)];
     const what = '英文的拍摄说明';
     text(
       `${key}.english`,
       was && is ? `${prefix}${what}` : is ? `加上了${prefix}${what}` : `去掉了${prefix}${what}`,
       [was, is],
-      [englishOf(hidden[0]), englishOf(hidden[1])],
+      [englishOf(hidden[0], usesSound), englishOf(hidden[1], usesSound)],
       was && is ? '改了' : '',
     );
   }
@@ -619,11 +620,13 @@ function isUnchanged(before: ComparedSegment, after: ComparedSegment): boolean {
 
 /** 不属于哪一处看得见的改动，只记下来，确认之后又变了才说明。 */
 const NOT_SHOWN = 'not-shown';
-/** 用得上的英文，连同要有的声音。 */
-const englishOf = (shot: ShotSnapshot | undefined) =>
-  shot?.english && !shot.english.stale
-    ? `${shot.english.text}\n声音：${shot.english.sound || '（没有写）'}`
-    : '';
+/** 用得上的英文，连同要有的声音。锁着配音拍的用不上声音，补现场声时才用，所以不算。 */
+const englishOf = (shot: ShotSnapshot | undefined, usesSound: boolean) => {
+  // 只写了声音的，拍的时候没有用。
+  if (!shot?.english?.text.trim() || shot.english.stale) return '';
+  const { text, sound } = shot.english;
+  return usesSound ? `${text}\n声音：${sound || '（没有写）'}` : text;
+};
 const pauseOf = ({ pauseMs = SPEECH_PAUSE_MS }: LineSnapshot) => `${pauseMs / 1000} 秒`;
 const NO_SPEECH: LineSpeechState = { voice: '没有选音色', take: null };
 const describeTake = ({ voice, durationMs }: { voice: string; durationMs: number }) =>

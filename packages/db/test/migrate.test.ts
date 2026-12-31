@@ -56,6 +56,7 @@ test('同时执行和重复执行迁移都安全，已有数据保留', async ()
     '0032_archived_works',
     '0033_line_delivery',
     '0034_shot_english',
+    '0035_location_sound',
   ]);
 
   await db

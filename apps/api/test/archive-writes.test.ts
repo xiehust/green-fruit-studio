@@ -72,6 +72,7 @@ const NOT_ABOUT_A_WORK = [
 /** 只算给人看，不写。 */
 const READS = [
   'POST /api/batches/quote',
+  'POST /api/sounds/quote',
   'POST /api/segments/regroup/preview',
   'POST /api/episodes/:id/rescript/preview',
   'POST /api/script-episodes/:id/partial-quote',
@@ -98,8 +99,9 @@ const ALLOWED: Record<string, string> = {
   'POST /api/agent/activities/:id/undo': '照着别的接口做，那边会拦；取回来也走这里',
 };
 
-/** 要先有 agent 提的、停下来的，才发得出去，在 archive.test.ts 里查。 */
+/** 要先有 agent 提的、停下来的，才发得出去，在 archive.test.ts 里查；要真的机器拍过视频的，在 location-sound.test.ts 里。 */
 const ELSEWHERE = [
+  'POST /api/sounds',
   'POST /api/approvals/:id/approve',
   'POST /api/works/:id/held-jobs/confirm',
   'POST /api/script-episodes/:id/agent-breakdowns',
@@ -596,6 +598,7 @@ test('每一个写的接口都列在这里：要拦的，和不用拦的', () =>
     ...NOT_ABOUT_A_WORK,
     ...READS,
     ...Object.keys(ALLOWED),
+
     ...ELSEWHERE,
   ];
   // 自己加的那几条，和没有登记的一律 404 的那一条。

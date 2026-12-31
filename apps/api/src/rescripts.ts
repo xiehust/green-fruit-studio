@@ -248,6 +248,8 @@ async function readActive(
   const rows = await db
     .selectFrom('jobs')
     .select(['segment_id', 'line_id', 'status', 'provider_status'])
+    // 补现场声时视频已经有了，不算。
+    .where('kind', 'in', ['video', 'speech'])
     .where('status', 'in', [...ACTIVE_STATUSES])
     .where((eb) =>
       eb.or([eb('segment_id', '=', anyOf(segmentIds)), eb('line_id', '=', anyOf(lineIds))]),

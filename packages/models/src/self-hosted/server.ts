@@ -1,7 +1,7 @@
 import { type Answer, askServer, NoAnswerError, type SandAiRequest } from '../sand-ai/request.ts';
 import type { ModelRuntime } from '../sand-ai/settings.ts';
 import { NotConnectedError, RefusedError } from '../text/connection.ts';
-import { MachineOffError, RejectedError, UnreachableError } from '../video.ts';
+import { MachineOffError, RejectedError, RetryLaterError, UnreachableError } from '../video.ts';
 
 /** 自己部署的一台机器，上面是 vLLM-Omni。 */
 export interface Machine {
@@ -121,12 +121,16 @@ export async function readServed(
 }
 
 /**
- * 提交之前看看机器能不能用，上面是不是要用的模型。不能用时抛出的错误和 checkMachine 一样，都表示还没有交出去。
+ * 提交之前看看机器能不能用，上面是不是要用的模型。不能用时抛出的错误和 checkMachine 一样，都表示还没有交出去。waits
+ * 是模型不对时不结束，等人换好再交。
  */
 export async function checkReady(
   runtime: Pick<ModelRuntime, 'allowedHosts' | 'resolve'>,
   machine: Machine,
-  { mismatch }: { mismatch?(names: readonly string[]): string | null },
+  {
+    mismatch,
+    waits = false,
+  }: { mismatch?(names: readonly string[]): string | null; waits?: boolean },
   healthMs = HEALTH_MS,
 ): Promise<void> {
   await checkMachine(runtime, machine, healthMs);
@@ -136,7 +140,7 @@ export async function checkReady(
   });
   // 能不能用刚看过，这一项没有回答好就不拦，按选的交。
   const problem = 'names' in served ? mismatch(served.names) : null;
-  if (problem) throw new RejectedError(problem);
+  if (problem) throw waits ? new RetryLaterError(problem) : new RejectedError(problem);
 }
 
 /** 测试连接：连不连得上，准备好了没有，再由 judge 看机器上是不是要用的模型。不生成。 */

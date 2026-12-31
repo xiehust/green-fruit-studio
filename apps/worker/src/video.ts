@@ -8,16 +8,18 @@ import {
   RateLimitedError,
   RejectedError,
   RetryLaterError,
+  type SoundInput,
   UnreachableError,
   type VideoInput,
   type VideoStatus,
+  type VideoSubmission,
   type VideoUsage,
   type VideoVendor,
   videoModelOf,
 } from '@green-fruit/models';
 import type { Stall } from '@green-fruit/shared';
 import { type Context, isDatabaseError, type JobRow, messageOf, persist } from './context.ts';
-import { materialIds, prepareMaterials } from './materials.ts';
+import { materialIds, prepareMaterials, readRedo } from './materials.ts';
 import { backoff, findReceived, saveResult } from './results.ts';
 
 /** 已经结算、准备下载时，连续查询失败这么多次，就停下来等人处理。 */
@@ -60,8 +62,12 @@ export async function submitVideo(
     isRepeat ? transitions.markUnknown(db, job.id, reason) : transitions.fail(db, job, reason);
 
   let files: MaterialFile[];
+  /** 给拍好的视频重做声音时才有。 */
+  let redo: VideoSubmission['redo'];
   try {
     files = await prepareMaterials(context, job);
+    redo = await readRedo(context, job, files);
+    if (redo) files = files.filter((file) => file !== redo?.video);
   } catch (error) {
     // 停止，或数据库暂时不可用：任务还在排队，之后再来。
     if (signal.aborted || isDatabaseError(error)) throw error;
@@ -103,6 +109,7 @@ export async function submitVideo(
       aspectRatio: request.aspectRatio,
       files,
       scenario,
+      ...(redo ? { redo } : {}),
       ...(request.seed === undefined ? {} : { seed: request.seed }),
       ...(uploads ? { uploads } : {}),
       // 素材可能要传几分钟，这时不能还写着机器没开。写不进去也不影响提交。
@@ -283,6 +290,8 @@ const requestedUsage = (job: JobRow): VideoUsage => {
 /** 成片应该有多少秒。多数模型就是请求的，有的只能做某些帧数，会长一些。 */
 const outputSecondsOf = (job: JobRow) => {
   const { seconds } = requestedUsage(job);
+  // 重做声音的，画面有多少帧，出来就是多少帧。
+  if ((job.input as Partial<SoundInput>).source) return seconds;
   return videoModelOf(job)?.outputSeconds?.(seconds) ?? seconds;
 };
 

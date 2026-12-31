@@ -121,7 +121,7 @@ test('英文的拍摄说明：存下来原样读回，去掉就是没有写；�
   // 只改别的时不动它。
   expect((await me.saveShot(saved, { action: '抬头' })).english).toEqual(english);
   for (const wrong of [
-    { ...english, text: ' ' },
+    { ...english, text: ' ', sound: '' },
     { ...english, source: { action: '' } },
     { ...english, by: '主人' },
   ]) {

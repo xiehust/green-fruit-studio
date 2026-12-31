@@ -57,10 +57,8 @@ export function toShotChanges(form: ShotForm, saved: Shot) {
   if (!/^\d{1,3}(\.\d)?$/.test(form.durationSeconds.trim())) {
     return { problem: '时长请填写秒数，例如 5' };
   }
-  const english = toEnglish(form);
-  if (english === undefined) return { problem: '写了要有的声音，也要写英文的拍摄说明' };
   const next = {
-    english,
+    english: toEnglish(form),
     durationMs: Math.round(Number(form.durationSeconds) * 1000),
     size: form.size || null,
     cameraMove: form.cameraMove || null,
@@ -82,11 +80,10 @@ export function toShotChanges(form: ShotForm, saved: Shot) {
   return { changes: Object.fromEntries(changed) };
 }
 
-/** 没有写时为 null，只写了声音时为 undefined。 */
-function toEnglish({ english }: ShotForm): ShotEnglish | null | undefined {
+/** 都没有写时为 null。可以只写声音，补现场声时用。 */
+function toEnglish({ english }: ShotForm): ShotEnglish | null {
   const [text, sound] = [english.text.trim(), english.sound.trim()];
-  if (text && english.source) return { text, sound, source: english.source };
-  return sound ? undefined : null;
+  return (text || sound) && english.source ? { text, sound, source: english.source } : null;
 }
 
 /** 台词改了字之后的念法：插在里面的笑声之类，还在原来那几个字旁边。 */

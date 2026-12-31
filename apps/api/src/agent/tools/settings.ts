@@ -4,6 +4,7 @@ import {
   characterChangesSchema,
   describeDelivery,
   IMAGE_PURPOSE_LABELS,
+  locationChangesSchema,
   type Reference,
   type ReferenceSummary,
   referenceChangesSchema,
@@ -39,9 +40,11 @@ const CHARACTER_LABELS = {
   delivery: '平常怎么念',
 };
 const REFERENCE_LABELS = { name: '名称', description: '描述' };
+const LOCATION_LABELS = { ...REFERENCE_LABELS, sound: '听得到什么' };
 
 const characterFields = z.object(characterChangesSchema.shape);
 const referenceFields = z.object(referenceChangesSchema.shape);
+const locationFields = z.object(locationChangesSchema.shape);
 
 const STATUS_TEXT: Record<Reference['status'], string> = {
   none: '还没有定稿',
@@ -105,6 +108,7 @@ export const settingTools: Tool[] = [
             version: reference.version,
             name: reference.name,
             description: reference.description,
+            ...(reference.kind === 'location' ? { sound: reference.sound } : {}),
             character: reference.characterName,
             status: STATUS_TEXT[reference.status],
             images: reference.images.map(({ purpose }) => IMAGE_PURPOSE_LABELS[purpose]),
@@ -274,11 +278,12 @@ export const settingTools: Tool[] = [
       version: z.int().positive().optional().describe('修改时必填'),
       name: referenceFields.shape.name,
       description: referenceFields.shape.description,
+      sound: locationFields.shape.sound.describe('没有人时听得到什么，只写英文，做环境声用'),
     }),
     destructive: true,
     run: async ({ call }, { workId, locationId, version, ...fields }) => {
       if (!locationId) {
-        const { name, description = '' } = fields;
+        const { name, description = '', sound = '' } = fields;
         if (!workId || !name) {
           throw new ApiError(400, 'invalid_input', '新建地点要有 workId 和 name');
         }
@@ -286,6 +291,7 @@ export const settingTools: Tool[] = [
           requestId: crypto.randomUUID(),
           name,
           description,
+          ...(sound ? { sound } : {}),
         });
         return {
           text: '建好了。',
@@ -294,7 +300,7 @@ export const settingTools: Tool[] = [
             workId,
             summary: `新建了地点“${created.name}”`,
             target: { page: 'location', id: created.id },
-            changes: describeChanges(REFERENCE_LABELS, null, { name, description }),
+            changes: describeChanges(LOCATION_LABELS, null, { name, description, sound }),
             undo: [{ kind: 'create', what: 'locations', id: created.id }],
           },
         };
@@ -313,7 +319,7 @@ export const settingTools: Tool[] = [
           workId: after.work.id,
           summary: `改了地点“${after.name}”`,
           target: { page: 'location', id: locationId },
-          changes: describeChanges(REFERENCE_LABELS, { ...before }, { ...after }),
+          changes: describeChanges(LOCATION_LABELS, { ...before }, { ...after }),
           undo: [undo],
         },
       };

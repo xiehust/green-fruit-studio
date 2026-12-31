@@ -31,6 +31,7 @@ import { ApiError } from './errors.ts';
 import { readFinalCut } from './final-cuts.ts';
 import { readEpisodeProgressIn } from './progress.ts';
 import { readSegments, type SegmentContent } from './segments.ts';
+import { canAddField, readBeds, readFieldSounds } from './sounds.ts';
 import { pickCandidates } from './stages.ts';
 
 /** 整集预演要的全部内容：每个镜头用什么画面，每句台词的声音和时间，照成片里裁过的、选过声音的来。查询次数不随镜头增加。 */
@@ -66,7 +67,7 @@ export async function readTimelineIn(
   const scenes = await db
     .selectFrom('scenes')
     .innerJoin('locations', 'locations.id', 'scenes.location_id')
-    .select(['scenes.id', 'scenes.time', 'locations.name as location'])
+    .select(['scenes.id', 'scenes.time', 'locations.name as location', 'scenes.location_id'])
     .where('scenes.episode_id', '=', episodeId)
     .orderBy('scenes.position')
     .execute();
@@ -113,6 +114,15 @@ export async function readTimelineIn(
     ]),
   );
   const places = placesOf(contents, videos);
+  const beds = await readBeds(
+    db,
+    scenes.map((scene) => scene.location_id),
+  );
+  const bedded = new Set(
+    scenes
+      .filter((scene) => beds.some(({ locationId }) => locationId === scene.location_id))
+      .map(({ id }) => id),
+  );
   const timings = layOutShots(
     shots.map(({ row, shot, lines }) => ({
       durationMs: shot.durationMs,
@@ -145,6 +155,7 @@ export async function readTimelineIn(
       ),
       voice,
       hasExtraSound: hasExtra(voice, videos.get(row.segment_id)),
+      ...(bedded.has(row.scene_id) ? { hasBed: true as const } : {}),
       lines: lines.map(
         ({ line, take }, at): TimelineLine => ({
           lineId: line.id,
@@ -174,7 +185,8 @@ export async function readTimelineIn(
     label: episodeLabel(episode.order, episode.title),
     aspectRatio: episode.aspect_ratio,
     durationMs: timeline.at(-1)?.endMs ?? 0,
-    scenes: scenes.flatMap(({ id, time, location }, index) => {
+    ...(beds.length > 0 ? { beds } : {}),
+    scenes: scenes.flatMap(({ id, time, location, location_id }, index) => {
       const own = timeline.filter((shot) => shot.sceneId === id);
       const [first, last] = [own[0], own.at(-1)];
       if (!first || !last) return [];
@@ -183,6 +195,7 @@ export async function readTimelineIn(
           sceneId: id,
           label: sceneLabel(index + 1, location, time),
           location,
+          locationId: location_id,
           startMs: first.startMs,
           endMs: last.endMs,
         },
@@ -209,6 +222,9 @@ interface SegmentVideo {
   soundId: string | null;
   /** 整段没有台词时，它自己的声音怎么样。 */
   ambience: Ambience | null;
+  /** 补的现场声。没有补过的为空。 */
+  field: { fieldId?: string; fieldTalks?: true };
+  canAddField: boolean;
 }
 
 async function readVideos(
@@ -236,9 +252,14 @@ async function readVideos(
     ])
     // 快照里还有提示词用的全部文字，这里只要镜头的编号、时长和要有的声音。
     .select(sql<VideoInput['snapshot']['shots']>`jobs.input->'snapshot'->'shots'`.as('shots'))
+    .select(['jobs.model', sql<VideoInput['request']>`jobs.input->'request'`.as('request')])
     .where('jobs.id', '=', anyOf([...picked.values()].map(({ jobId }) => jobId)))
     .execute();
   const rowOf = new Map(rows.map((row) => [row.id, row]));
+  const fields = await readFieldSounds(
+    db,
+    rows.map(({ id }) => id),
+  );
   return new Map(
     [...picked].flatMap(([segmentId, { jobId, mediaId, isSelected, expired }]) => {
       const row = rowOf.get(jobId);
@@ -256,6 +277,8 @@ async function readVideos(
         problem: row.problem ?? '',
         extraMs: row.extra_ms ?? 0,
         soundId: row.sound_id,
+        canAddField: canAddField(row),
+        field: fields.get(jobId) ?? {},
         ambience:
           !isMute || row.simulated
             ? null
@@ -319,7 +342,11 @@ function pictureOf(
     const { jobId, mediaId, selected, simulated, expired } = video;
     const { soundId: ownSoundId, ambience } = video;
     const soundId = isHeard ? ownSoundId : null;
-    const source = { jobId, mediaId, selected, simulated, expired, soundId, ownSoundId, ambience };
+    const source = {
+      ...{ jobId, mediaId, selected, simulated, expired, soundId, ownSoundId, ambience },
+      ...video.field,
+      ...(video.canAddField ? { canAddField: true as const } : {}),
+    };
     const reach = { ownToMs: whole.toMs, videoMs: video.durationMs };
     return { kind: 'video', ...source, ...cut, ...reach };
   }

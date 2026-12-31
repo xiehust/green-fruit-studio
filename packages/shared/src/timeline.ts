@@ -403,6 +403,14 @@ export type TimelinePicture =
       ambience: Ambience | null;
       /** soundId 放多响，0 到 1。照原来那么响时不写。 */
       soundLevel?: number;
+      /** 给这个视频补的现场声，时间和视频一样，见 ADR 0030。没有补过的不写；照设置算过之后，不放的也不写。 */
+      fieldId?: string;
+      /** 补出来的里面像是有人在说话，主人听过、打开了才放。没有的不写。 */
+      fieldTalks?: true;
+      /** 锁着配音拍的，除了人声没有别的声音，现在可以补现场声。不能补的不写。 */
+      canAddField?: true;
+      /** fieldId 放多响，由成片的设置算出。 */
+      fieldLevel?: number;
       /** 这个镜头在视频里的那一截到哪里为止，不管现在放不放得到。 */
       ownToMs: number;
       /** 整个视频有多长。 */
@@ -468,6 +476,8 @@ export interface TimelineShot extends TimeSpan {
   picture: TimelinePicture;
   /** 放视频自己的声音时，里面除了配音，还有差不多一样响的别的声音。 */
   hasExtraSound: boolean;
+  /** 这个地点有做好的环境声。没有的不写。 */
+  hasBed?: true;
   /** playsVideo 时，放 picture.soundId，台词的 speech 只用来说明是哪一次配音，不再另外放。 */
   voice: TimelineVoice;
   lines: TimelineLine[];
@@ -481,12 +491,38 @@ export interface TimelineScene extends TimeSpan {
   sceneId: string;
   label: string;
   location: string;
+  locationId?: string;
+}
+
+/** 音量的折线：在 atMs 时是 level，两点之间直线变化。 */
+export interface LevelPoint {
+  atMs: number;
+  /** 0 到 1。 */
+  level: number;
+}
+
+/** 一个地点的环境声，循环着垫在它的镜头下面。 */
+export interface TimelineBed {
+  locationId: string;
+  mediaId: string;
+  durationMs: number;
+}
+
+/** 环境声的一遍。levels 是音量的折线，时间从整集的开头算起，首尾和别的一遍重叠着渐变。 */
+export interface BedPass extends TimeSpan {
+  mediaId: string;
+  levels: LevelPoint[];
+  shotIds: string[];
 }
 
 /** 整集从头到尾的清单，按先后排好。 */
 export interface EpisodeTimeline {
   episodeId: string;
   workId: string;
+  /** 做好了、能用的环境声。没有时不写。 */
+  beds?: TimelineBed[];
+  /** 照成片的设置铺好的环境声，见 bed.ts。还没有照设置算过的、不放的不写。 */
+  bedPasses?: BedPass[];
   label: string;
   aspectRatio: AspectRatio;
   durationMs: number;

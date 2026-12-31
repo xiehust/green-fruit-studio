@@ -275,7 +275,28 @@ export async function readSamples(
     ...['-ac', String(spreads ? 1 : channels), '-ar', String(rate)],
     ...['-f', 'f32le', 'pipe:1'],
   ];
-  const bytes = await new Promise<Buffer>((resolve, reject) => {
+  const bytes = await runForBytes(args, signal);
+  const samples = new Float32Array(Uint8Array.from(bytes).buffer, 0, Math.floor(bytes.length / 4));
+  if (!spreads) return samples;
+  const both = new Float32Array(samples.length * 2);
+  for (let index = 0; index < both.length; index += 1) both[index] = samples[index >> 1] ?? 0;
+  return both;
+}
+
+/** 取视频里 atMs 那一刻的画面，JPEG。 */
+export const takeFrame = (path: string, atMs: number, signal?: AbortSignal): Promise<Buffer> =>
+  runForBytes(
+    [
+      ...['-hide_banner', '-nostdin', '-v', 'error', '-protocol_whitelist', 'file'],
+      ...['-ss', String(atMs / 1000), '-i', path, '-map', '0:v:0', '-frames:v', '1'],
+      ...['-c:v', 'mjpeg', '-q:v', '3', '-f', 'image2pipe', 'pipe:1'],
+    ],
+    signal,
+  );
+
+/** FFmpeg 写到标准输出的内容。 */
+const runForBytes = (args: readonly string[], signal: AbortSignal | undefined): Promise<Buffer> =>
+  new Promise<Buffer>((resolve, reject) => {
     const options = {
       timeout: TIMEOUT_MS,
       maxBuffer: 64 * 1024 * 1024,
@@ -283,18 +304,12 @@ export async function readSamples(
       encoding: 'buffer' as const,
       ...(signal ? { signal } : {}),
     };
-    execFile('ffmpeg', args, options, (error, stdout, stderr) => {
+    execFile('ffmpeg', [...args], options, (error, stdout, stderr) => {
       if (!error) return resolve(stdout);
       const reason = stderr.toString().trim().slice(-500);
       reject(new Error(`ffmpeg 失败：${reason}`, { cause: error }));
     });
   });
-  const samples = new Float32Array(Uint8Array.from(bytes).buffer, 0, Math.floor(bytes.length / 4));
-  if (!spreads) return samples;
-  const both = new Float32Array(samples.length * 2);
-  for (let index = 0; index < both.length; index += 1) both[index] = samples[index >> 1] ?? 0;
-  return both;
-}
 
 /** 只有一个声道。 */
 async function isMono(path: string): Promise<boolean> {

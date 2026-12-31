@@ -34,6 +34,7 @@ import * as previz from './migrations/0031_previz.ts';
 import * as archivedWorks from './migrations/0032_archived_works.ts';
 import * as lineDelivery from './migrations/0033_line_delivery.ts';
 import * as shotEnglish from './migrations/0034_shot_english.ts';
+import * as locationSound from './migrations/0035_location_sound.ts';
 import type { Database } from './schema.ts';
 
 // 只能追加。已经合并的迁移不要改，要调整就写新的一条。几个分支同时在做时，编号先分好，合并的先后不一定
@@ -73,6 +74,7 @@ const migrations: Record<string, Migration> = {
   '0032_archived_works': archivedWorks,
   '0033_line_delivery': lineDelivery,
   '0034_shot_english': shotEnglish,
+  '0035_location_sound': locationSound,
 };
 
 /**

@@ -53,6 +53,7 @@ import { scriptRoutes } from './routes/scripts.ts';
 import { sessionRoutes } from './routes/session.ts';
 import { settingRoutes } from './routes/settings.ts';
 import { shotRoutes } from './routes/shots.ts';
+import { soundRoutes } from './routes/sounds.ts';
 import { timelineRoutes } from './routes/timeline.ts';
 import { videoModelRoutes } from './routes/video-models.ts';
 import { voiceRoutes } from './routes/voices.ts';
@@ -261,6 +262,7 @@ function addRoutes(app: FastifyInstance, { db, pool, media, config }: RouteOptio
   rescriptRoutes(app, { db, runtime });
   jobRoutes(app, { db, media, runtime });
   batchRoutes(app, { db, runtime });
+  soundRoutes(app, { db, runtime });
   regroupRoutes(app, { db });
   heldJobRoutes(app, { db });
   voiceRoutes(app, { db, runtime });

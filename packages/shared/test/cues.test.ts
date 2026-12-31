@@ -125,3 +125,26 @@ test('接着放的几个镜头，有一个关掉了视频自己的声音：别�
   expect(made.map(({ level }) => level)).toEqual([0.6, 0.6]);
   expect(new Set(made.map(({ key }) => key)).size).toBe(2);
 });
+
+/** 开头裁掉半秒，两个镜头接着放同一个视频。 */
+const FIELD_SHOTS = [
+  shot('甲', 0, 2500, video(500, 3000, '声音'), line('一', 700, 2000)),
+  shot('乙', 2500, 6500, video(3000, 7000, '声音'), line('二', 3500, 5500)),
+];
+
+test('补的现场声和画面用同一截：裁掉开头，声音也从那里开始；接着放的几个镜头连着；配音照样放', () => {
+  const field = { fieldId: '现场声', fieldLevel: 0.9 };
+  const withField = (shot: TimelineShot): TimelineShot =>
+    shot.picture.kind === 'video' ? { ...shot, picture: { ...shot.picture, ...field } } : shot;
+  const shots = FIELD_SHOTS.map(withField);
+  const cues = cuesOf(shots, clipsOf(shots)).filter(({ layer }) => layer === 'field');
+  expect(cues).toHaveLength(1);
+  const [first, last] = [shots[0]?.picture, shots.at(-1)?.picture];
+  if (first?.kind !== 'video' || last?.kind !== 'video') throw new Error('没有视频');
+  expect(cues[0]).toMatchObject({
+    ...{ mediaId: '现场声', offsetMs: first.fromMs, lengthMs: last.toMs - first.fromMs },
+    ...{ level: 0.9, isCut: true, lineIds: [], startMs: shots[0]?.startMs },
+  });
+  const plain = cuesOf(FIELD_SHOTS, clipsOf(FIELD_SHOTS));
+  expect(cuesOf(shots, clipsOf(shots)).filter(({ layer }) => !layer)).toEqual(plain);
+});
