@@ -15,6 +15,7 @@ import {
 } from '@green-fruit/shared';
 import { Clapperboard, Scissors } from 'lucide-react';
 import { type RefObject, useState } from 'react';
+import { Link } from 'react-router';
 import { shotPagePath } from '../links.ts';
 import type { PreviewPlayer } from '../preview/player.ts';
 import { shotName } from '../preview/words.ts';
@@ -71,6 +72,8 @@ export function ShotCutPanel({
     ...limitTrim(shotCutOf(cuts, shot) ?? { headMs: 0, tailMs: 0 }, limits),
   };
   const fullMs = shot.endMs - shot.startMs;
+  /** 视频后面还有多少没有用上。 */
+  const spareMs = picture.videoMs - fullMs;
   const save = (next: ShotCut) => {
     setNote('');
     const rest = cuts.filter((one) => one.shotId !== shotId || one.jobId !== jobId);
@@ -115,6 +118,13 @@ export function ShotCutPanel({
         裁完 {seconds(fullMs - cut.headMs - cut.tailMs)}，原来 {seconds(fullMs)}
         {hasLines && '。不能裁到台词'}
       </p>
+      {picture.isOpened && spareMs >= SPARE_MIN_MS && (
+        <p className="hint">
+          拍出来的有 {seconds(picture.videoMs)}，这里只用了前 {seconds(fullMs)}。想用后面的，
+          <Link to={shotPagePath(shotId)}>去把镜头的时长改长</Link>
+          （最长 {Math.floor(picture.videoMs / 100) / 10} 秒，不用重拍），再回来裁掉不要的。
+        </p>
+      )}
       {unused && (
         <p className="hint" role="status">
           换过候选。原来那个{describeCut(unused)}
@@ -188,6 +198,9 @@ export function ShotCutPanel({
     </div>
   );
 }
+
+/** 剩下不到这么多的不用说。 */
+const SPARE_MIN_MS = 300;
 
 const describeCut = ({ headMs, tailMs, ownSound, fieldSound }: ShotCut) =>
   [

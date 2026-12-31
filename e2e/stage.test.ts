@@ -276,7 +276,7 @@ test('镜头页上拖好的站位不换；后来加的镜头提醒一声，点�
     shotId,
     "person('阿栀', { at: [0, 0] }); camera(1, { look: [0, 1, 0], distance: 4 })",
   );
-  await expect(page.getByText('这个镜头有白模，拍的时候照白模')).toBeVisible();
+  await expect(page.getByText('这个镜头有白模，照老办法拍的时候照白模')).toBeVisible();
 });
 
 test('窄的窗口：拖俯视图的时候，站位图一直看得见', async ({ page }) => {

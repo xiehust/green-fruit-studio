@@ -8,6 +8,7 @@ import {
   isIdle,
   type Job,
 } from './jobs.ts';
+import type { ShotSize } from './shots.ts';
 import type { PlateCrop, StagePose } from './stage.ts';
 import { textSchema } from './text.ts';
 import type { AspectRatio } from './works.ts';
@@ -115,6 +116,44 @@ export function compareOpenings(old: OpeningSnapshot, now: OpeningSnapshot | nul
   ];
 }
 
+// ---- 从选好的开场图开始拍，见 ADR 0035 ----
+
+/** 选好开场图的镜头怎么拍。withPlate 为 null 是照景别自动。 */
+const openingUse = { fromOpening: z.boolean(), withPlate: z.boolean().nullable() };
+export const openingUseSchema = z.strictObject({
+  ...openingUse,
+  replaces: z.strictObject(openingUse),
+});
+export type OpeningUse = z.input<typeof openingUseSchema>['replaces'];
+
+/** 中景和更远的带着空景，地方更稳。近的不带：带了镜头会自己往后拉，回到空景的样子，人还会不见。 */
+const WITH_PLATE: readonly ShotSize[] = ['extreme_wide', 'wide', 'medium'];
+/** 没有写景别的看机位：画面的短边拍得到这么多米，就算中景。 */
+const MEDIUM_METERS = 1.3;
+export function bringsPlate(size: ShotSize | null, { camera }: Pick<OpeningSnapshot, 'camera'>) {
+  if (size) return WITH_PLATE.includes(size);
+  const far = Math.hypot(...camera.at.map((value, axis) => value - (camera.aim[axis] ?? 0)));
+  return (far * 20.25) / camera.lens >= MEDIUM_METERS;
+}
+
+/** 这一段会从哪张开场图开始拍。没有镜头选过开场图的，没有这一份。 */
+export interface OpeningPreview {
+  sceneId: string;
+  shotId: string;
+  jobId: string;
+  /** 舞台上的编号，第几张。 */
+  number: number;
+  mediaId: string;
+  use: OpeningUse;
+  /** 这一次真的从它开始。 */
+  isUsed: boolean;
+  /** 想从它开始，却不能的原因。主人自己选了老办法的为空。 */
+  why: string;
+  plate: { mediaId: string; isSent: boolean };
+  /** 选了之后变了什么，见 compareOpenings。没有用它的不看。 */
+  changes: string[];
+}
+
 export const PICTURES_AT_ONCE_MAX = 4;
 export const PICTURE_NOTE_MAX_LENGTH = 500;
 /** 一次给几个镜头出。 */
@@ -220,6 +259,8 @@ export interface ShotOpening extends PictureSlot {
 export interface ScenePictures {
   sceneId: string;
   workId: string;
+  /** 照着舞台的第几版看的。比页面上的舞台旧时，指纹对不上，先不能出。 */
+  stageVersion: number;
   /** 用哪台机器。没有接上出图的机器时为 null，原因在 problem 里。 */
   model: { id: string; label: string; where: string } | null;
   problem: string | null;

@@ -137,10 +137,11 @@ async function readVideoStarts(
 function countSpeech(content: SegmentContent | undefined, shotId: string): ShotProgress['speech'] {
   const lines = content?.snapshot.shots.find(({ id }) => id === shotId)?.lines ?? [];
   // 照标准音说的不用配音，不能写成还没有配好。
-  const ready = content?.speaking.isUsed ? lines : lines.filter(({ speech }) => speech !== null);
+  const isSpoken = content?.speaking.isUsed || content?.opening?.isUsed;
+  const ready = isSpoken ? lines : lines.filter(({ speech }) => speech !== null);
   return {
     ...{ lines: lines.length, ready: ready.length },
-    ...(lines.length > 0 && content?.speaking.isUsed ? { isSpoken: true as const } : {}),
+    ...(lines.length > 0 && isSpoken ? { isSpoken: true as const } : {}),
   };
 }
 

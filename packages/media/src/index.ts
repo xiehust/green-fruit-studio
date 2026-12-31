@@ -6,6 +6,7 @@ export {
   DURATION_TOLERANCE_MS,
   describeAudioVideo,
   extractSound,
+  holdImage,
   inspectAudioVideo,
   mixSpeech,
   probeFrames,

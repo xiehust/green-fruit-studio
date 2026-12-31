@@ -93,6 +93,19 @@ export interface PrevizSnapshot {
   trackId: string;
 }
 
+/** 从哪一张开场图开始拍，见 ADR 0035。 */
+export interface FilmedOpening {
+  /** 出这张图的任务。 */
+  jobId: string;
+  /** 网页上的编号，给人看的。 */
+  number: number;
+  mediaId: string;
+  /** 图里的人的编号，从左到右。提示词靠先后说清谁是谁。 */
+  people: string[];
+  /** 一起带着的空景，让地方更稳。不带的为 null。 */
+  plate: string | null;
+}
+
 /** 生成一段视频所依据的全部内容，不依赖具体供应商。只取自定稿和已保存的镜头。 */
 export interface SegmentSnapshot {
   aspectRatio: AspectRatio;
@@ -110,6 +123,10 @@ export interface SegmentSnapshot {
   voice?: SnapshotVoice;
   /** 没有白模时不写，所以以前的快照和现在的一样。 */
   previz?: PrevizSnapshot;
+  /**
+   * 从开场图开始拍的才有，所以别的快照不变。有它时不带白模，也不带定稿的图：人和地方都照开场图里的样子。
+   */
+  opening?: FilmedOpening;
   /** 作品里全部角色的称呼，包括没有出场的，以及定稿时用过的旧名。 */
   names: NameEntry[];
 }

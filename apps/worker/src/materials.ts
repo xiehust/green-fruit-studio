@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import {
   findSpoken,
   fitImage,
+  holdImage,
   inspectAudioVideo,
   inspectImage,
   mixSpeech,
@@ -12,6 +13,7 @@ import {
   takeFrame,
 } from '@green-fruit/media';
 import {
+  filmedFrames,
   GAPS_MIN_MS,
   gapsMs,
   keptSpans,
@@ -23,6 +25,7 @@ import {
   type VideoSubmission,
   videoModelOf,
 } from '@green-fruit/models';
+import { PREVIZ_SIZES } from '@green-fruit/shared';
 import type { Context, JobRow } from './context.ts';
 import { renderPreviz } from './previzes.ts';
 
@@ -47,6 +50,12 @@ export async function prepareMaterials(context: Context, job: JobRow): Promise<M
   if (voice) mediaIds.push(voice.mediaId);
   for (const id of request.imageIds) {
     mediaIds.push(await fitForModel(context, job.work_id, id, image));
+  }
+  if (request.openingId) {
+    const { frames } = filmedFrames(request.durationSeconds);
+    mediaIds.push(
+      await holdOpening(context, job.work_id, request, { fps: model.frameRate, frames }),
+    );
   }
   if (request.previzId) mediaIds.push(await renderPreviz(context, request.previzId));
   for (const clips of request.voices ?? []) {
@@ -83,12 +92,15 @@ async function readMaterials({ db }: Context, job: JobRow): Promise<MaterialFile
     .where('file.role', '=', 'material')
     .orderBy('file.position')
     .execute();
-  const { locked } = (job.input as VideoInput).request;
+  const { locked, openingId } = (job.input as VideoInput).request;
   return rows.map((row) => ({
     role: row.content_type.startsWith('image/')
       ? 'reference_image'
       : row.content_type.startsWith('video/')
-        ? 'reference_video'
+        ? // 从开场图开始拍的不带白模，视频只有那张图做成的。
+          openingId
+          ? 'source_video'
+          : 'reference_video'
         : locked
           ? 'source_audio'
           : 'reference_audio',
@@ -212,30 +224,53 @@ async function mix(
   }
 }
 
+/** 开场图做成静止的视频，第一帧照它。同一张图、同样长的只做一次。 */
+const holdOpening = (
+  context: Context,
+  workId: string,
+  { openingId = '', aspectRatio }: VideoInput['request'],
+  { fps, frames }: { fps: number; frames: number },
+): Promise<string> =>
+  deriveVideo(context, workId, openingId, `still-${frames}`, async (path) => {
+    const size = { ...PREVIZ_SIZES[aspectRatio], fps, frames };
+    await holdImage(context.media.localPath(openingId), path, size, context.signal);
+    return true;
+  });
+
 /**
  * 要传给机器重做声音的视频，画面压小：只给它看动作和口型，成片用的还是原来的，传的时间省一大半。声音原样留着。压了不
  * 比原来小的用原来的。同一个视频只压一次。
  */
-async function shrink(
-  { db, media, signal }: Context,
+const shrink = (context: Context, workId: string, mediaId: string): Promise<string> =>
+  deriveVideo(context, workId, mediaId, 'small', async (path) => {
+    const from = context.media.localPath(mediaId);
+    await shrinkVideo(from, path, context.signal);
+    return (await stat(path)).size < (await stat(from)).size;
+  });
+
+/**
+ * 从一个文件做出一段视频，另存为新文件。同一种只做一次。make 写到给它的地方，返回 false 是做出来的不如原来的，就用原来的。
+ */
+async function deriveVideo(
+  { db, media }: Context,
   workId: string,
   mediaId: string,
+  derivedAs: string,
+  make: (path: string) => Promise<boolean>,
 ): Promise<string> {
   const find = () =>
     db
       .selectFrom('media_files')
       .select('id')
       .where('derived_from', '=', mediaId)
-      .where('derived_as', '=', 'small')
+      .where('derived_as', '=', derivedAs)
       .executeTakeFirst();
   const existing = await find();
   if (existing) return existing.id;
   const directory = await media.createTemporary();
   try {
-    const [from, path] = [media.localPath(mediaId), join(directory, 'small.mp4')];
-    await shrinkVideo(from, path, signal);
-    const { size } = await stat(path);
-    if (size >= (await stat(from)).size) return mediaId;
+    const path = join(directory, 'made.mp4');
+    if (!(await make(path))) return mediaId;
     const { contentType, durationMs, width, height } = await inspectAudioVideo(path);
     const id = crypto.randomUUID();
     await media.write(id, createReadStream(path));
@@ -243,8 +278,8 @@ async function shrink(
       .insertInto('media_files')
       .values({
         ...{ id, request_id: crypto.randomUUID(), work_id: workId, content_type: contentType },
-        ...{ byte_size: size, duration_ms: durationMs, width, height },
-        ...{ derived_from: mediaId, derived_as: 'small' },
+        ...{ byte_size: (await stat(path)).size, duration_ms: durationMs, width, height },
+        ...{ derived_from: mediaId, derived_as: derivedAs },
       })
       .onConflict((conflict) => conflict.constraint('media_files_derived_unique').doNothing())
       .execute();

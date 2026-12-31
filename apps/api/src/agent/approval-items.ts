@@ -162,6 +162,10 @@ export function describePreviz({
   return `照着白模第 ${previz} 版${previzCents > 0 ? `（${each}另收 ${yuan(previzCents)}）` : ''}`;
 }
 
+/** 从哪张开场图开始拍，见 ADR 0035。不是这样拍的为空。 */
+export const describeStart = ({ opening }: NonNullable<BatchItem['video']>): string =>
+  opening ? `从开场图第 ${opening.number} 张开始` : '';
+
 function videoEntry(
   base: Base,
   { segmentId }: BatchItem,
@@ -179,8 +183,10 @@ function videoEntry(
         `${seconds} 秒`,
         images > 0 && `参考图 ${images} 张`,
         describePreviz(video),
+        describeStart(video),
         `${candidates} 个候选`,
-        video.remake && '原来的可能过期，重做',
+        // 照着新选的开场图再拍的，原来的不一定过期。
+        video.remake && (video.opening ? '已经有候选，再拍' : '原来的可能过期，重做'),
       ]
         .filter(Boolean)
         .join(' · '),
@@ -196,7 +202,14 @@ function videoEntry(
 function videoDetails({ snapshot, request }: VideoInput): ApprovalDetails {
   const nameOf = (id: string) =>
     snapshot.characters.find(({ characterId }) => characterId === id)?.name ?? '';
-  const known = [
+  const { opening } = snapshot;
+  const own = opening
+    ? [
+        { mediaId: opening.mediaId, label: `开场图第 ${opening.number} 张，视频从它开始` },
+        ...(opening.plate ? [{ mediaId: opening.plate, label: '同一处的空景' }] : []),
+      ]
+    : [];
+  const approved = [
     { name: snapshot.location.name, images: snapshot.location.images },
     ...snapshot.characters.flatMap(({ name, look }) =>
       look ? [{ name: `${name} · ${look.name}`, images: look.images }] : [],
@@ -209,7 +222,11 @@ function videoDetails({ snapshot, request }: VideoInput): ApprovalDetails {
   );
   return {
     references: request.imageIds.map(
-      (id) => known.find(({ mediaId }) => mediaId === id) ?? { mediaId: id, label: '参考图' },
+      (id) =>
+        [...own, ...approved].find(({ mediaId }) => mediaId === id) ?? {
+          mediaId: id,
+          label: '参考图',
+        },
     ),
     lines: snapshot.shots.flatMap(({ lines }) =>
       lines.map(({ characterId, text }) => ({ speaker: nameOf(characterId), text })),

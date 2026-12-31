@@ -10,7 +10,8 @@ export const shotsLabel = (shots: readonly { number: number }[]) =>
 export function describeWork({ speech, video, videoLater }: BatchItem): string {
   const parts = [
     speech && `配 ${speech.lines} 句台词${describeVoices(speech.real.voices)}`,
-    video && `${video.remake ? '再出' : '出'} ${video.candidates} 个视频候选`,
+    video &&
+      `${video.opening ? `从开场图第 ${video.opening.number} 张开始，` : ''}${video.remake ? '再出' : '出'} ${video.candidates} 个视频候选`,
   ].filter(Boolean);
   const later = videoLater ? '。配音好了之后再出视频，到时要另外确认' : '';
   return `${parts.join('，')}${later}`;

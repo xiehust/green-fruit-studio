@@ -6,13 +6,7 @@ import {
   readSpendingByShot,
   readSpendingOfShots,
 } from '@green-fruit/jobs';
-import {
-  modeOf,
-  type SpeechModel,
-  snapshotHash,
-  usageOf,
-  type VideoModel,
-} from '@green-fruit/models';
+import { modeOf, type SpeechModel, usageOf, type VideoModel } from '@green-fruit/models';
 import {
   ACTIVE_STATUSES,
   applyRescript,
@@ -60,7 +54,13 @@ import {
   whyNotUndo,
 } from './rescript-undo.ts';
 import { type Written, writeTarget } from './rescript-write.ts';
-import { type Joining, readJoining, readSegments, type SegmentContent } from './segments.ts';
+import {
+  isSameContent,
+  type Joining,
+  readJoining,
+  readSegments,
+  type SegmentContent,
+} from './segments.ts';
 import { readSpeechModels } from './voices.ts';
 
 const noSpending = (): SpendingByMode => ({
@@ -211,9 +211,8 @@ async function readFresh(db: Kysely<Database>, segmentIds: readonly string[]): P
     if (!content) continue;
     if (selection) selected.add(selection.jobId);
     // 哈希一样，就一定没有过期，不用细看。
-    const hash = snapshotHash(content.snapshot);
     for (const jobId of jobIds) {
-      if (hashes.get(jobId) === hash) candidates.set(jobId, id);
+      if (isSameContent(content, hashes.get(jobId))) candidates.set(jobId, id);
       else unsure.push(jobId);
     }
   }

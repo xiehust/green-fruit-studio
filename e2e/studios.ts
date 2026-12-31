@@ -26,6 +26,9 @@ export const SPLITTING_PROVIDER_PORT = port + 30;
 export const HOME = studioAt('home', 40);
 /** 用 MiniMax 出图，和配音用同一个假的供应商，见 images.test.ts。 */
 export const IMAGES = studioAt('images', 60);
+/** 同一套里接上自己的两台机器：一台出开场图，一台从它开始拍，见 first-frame.test.ts。 */
+export const OPENING_IMAGE_PORT = port + 61;
+export const OPENING_VIDEO_PORT = port + 62;
 /** 从还没有选图片模型开始，在网页里选好再出图，见 minimax-images.test.ts。 */
 export const PICKING = studioAt('picking', 70);
 /** 用自己部署的视频模型，假的 vLLM-Omni 在测试进程里，见 self-hosted.test.ts。 */

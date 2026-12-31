@@ -2,6 +2,7 @@ import type { Database } from '@green-fruit/db';
 import { isStuck, type NewJob, readBudget, readPendingVideosOf } from '@green-fruit/jobs';
 import {
   findVideoModel,
+  isEnglishProblem,
   isLateStartNote,
   isPrevizProblem,
   isPrevizWarning,
@@ -39,17 +40,20 @@ import {
 import { type Kysely, sql } from 'kysely';
 import type { z } from 'zod';
 import { anyOf } from './any-of.ts';
+import { compareCandidates } from './candidates.ts';
 import { ApiError } from './errors.ts';
 import { fingerprintOf } from './freshness.ts';
 import {
   assembleQuote,
+  isOpeningWarning,
   isSoundNote,
   quoteLines,
+  readOpeningChanges,
   type SpeechQuote,
   summarizePending,
   type VideoQuote,
 } from './quotes.ts';
-import { readSegments, type SegmentContent } from './segments.ts';
+import { openedOf, readSegments, type SegmentContent } from './segments.ts';
 import { readMadeStages, type SegmentStage } from './stages.ts';
 
 type Options = z.output<typeof batchQuoteSchema>;
@@ -103,7 +107,11 @@ export async function planBatch(
     accesses.set(model, await checkVideoModel(db, runtime, model));
   }
 
+  const openingChanges = await readOpeningChanges(db, runtime, contents.values());
+  const filmed = await readFilmed(db, contents);
+
   const planner = new Planner(options, runtime, {
+    ...{ openingChanges, filmed },
     lines: new Map(lines.map((line) => [line.lineId, line])),
     stages,
     pending,
@@ -263,6 +271,10 @@ interface Unfinished {
   isFree: boolean;
 }
 interface Known {
+  /** 选好的开场图之后变了什么，按镜头。 */
+  openingChanges: ReadonlyMap<string, string[]>;
+  /** 已经照现在选的那张开场图拍过的段，拍好的里面有没有还没过期的。 */
+  filmed: ReadonlyMap<string, 'fresh' | 'expired'>;
   workId: string;
   lines: ReadonlyMap<string, SpeechQuote>;
   stages: ReadonlyMap<string, SegmentStage>;
@@ -367,28 +379,44 @@ class Planner {
     );
     const stage = this.#known.stages.get(content.id)?.stage;
     const isDone = (stage && stage !== 'expired') || this.#whyWait(content.id);
-    if (isDone) return [lines, null];
+    const { opening } = content;
+    const filmed = this.#known.filmed.get(content.id) ?? null;
+    // 有候选了，只拍开场图时仍然可能要拍，所以这时也要算。
+    if (isDone && (!opening || filmed === 'fresh')) return [lines, null];
     const isSpoken = content.speechProblems.length === 0;
-    const contentKey = fingerprintOf(content.snapshot);
+    const contentKey = fingerprintOf([content.snapshot, ...(opening ? [opening] : [])]);
+    const canOpen = opening?.use.fromOpening === true && content.shots.length === 1;
     const offers = VIDEO_MODELS.map((model) => {
       const access = this.#known.accesses.get(model);
       if (!content.ready || !access || 'problem' in access) return null;
-      const size = sizeOf(model, content.snapshot, contentKey);
+      const size =
+        opening && canOpen && model.opensFrom
+          ? sizeOf(
+              model,
+              openedOf(content.spoken ?? content.snapshot, opening),
+              `${contentKey} 开场图`,
+            )
+          : sizeOf(model, content.snapshot, contentKey);
       if (!size) return null;
       return [size.seconds, model.modes.map((spec) => [spec.mode, spec.cents(size)])];
     });
     // 照标准音说的不用配音。和用哪个模型有没有关系，由上面的报价说。
     const { own, workDefault, missing } = content.speaking;
     const canSpeak = (own ?? workDefault) === 'own' && missing.length === 0;
-    return [lines, [stage === 'expired', isSpoken, offers, ...(canSpeak ? ['own'] : [])]];
+    return [
+      lines,
+      [stage === 'expired', isSpoken, offers, ...(canSpeak ? ['own'] : [])],
+      ...(opening ? [[canOpen, filmed, Boolean(isDone)]] : []),
+    ];
   }
 
   /** 没有能用的配音的台词：能配的，和不能配的原因。 */
-  #planSpeech({ shots, speaking }: SegmentContent) {
+  #planSpeech({ shots, speaking, opening }: SegmentContent) {
     const todo: SpeechQuote[] = [];
     const reasons: BatchReason[] = [];
     // 照标准音说的用不到配音，不替主人花这份钱；还差东西的，由视频那边说差什么。
-    if (!this.#options.speech || speaking.isUsed || speaking.isStuck) {
+    const isLater = this.#options.fromOpenings || opening?.isUsed;
+    if (!this.#options.speech || speaking.isUsed || speaking.isStuck || isLater) {
       return { todo, reasons, warnings: [] };
     }
     let replaced = 0;
@@ -464,8 +492,21 @@ class Planner {
     };
     if (!this.#options.video) return nothing;
     const stage = this.#known.stages.get(content.id)?.stage;
-    if (stage && stage !== 'expired') return nothing;
-    if (stage === 'expired' && !this.#options.remakeExpired) return { ...nothing, isExpired: true };
+    const { opening } = content;
+    const { fromOpenings, remakeExpired } = this.#options;
+    if (fromOpenings) {
+      if (!opening) return nothing;
+      if (!opening.isUsed) {
+        const text = opening.why || '选的是照老办法拍，不从开场图开始';
+        const place: BatchPlace = { kind: 'shot', id: null };
+        return { ...nothing, reasons: [{ text, place, shotId: opening.shotId }] };
+      }
+    }
+    // 只看照现在这张拍的：照别的图、照老办法拍的过没过期，都不算。
+    const filmed = this.#known.filmed.get(content.id);
+    const isExpired = fromOpenings ? filmed === 'expired' : stage === 'expired';
+    if (isExpired ? !remakeExpired : fromOpenings ? filmed : stage)
+      return { ...nothing, isExpired };
 
     const going = this.#whyWait(content.id);
     if (going) return { ...nothing, reasons: [going] };
@@ -476,17 +517,21 @@ class Planner {
     const quote = assembleQuote(
       this.#runtime,
       { ...content, videoMode: this.#options.mode ?? content.videoMode },
-      { access, pending: summarizePending(pending) },
+      {
+        ...{ access, pending: summarizePending(pending) },
+        openingChanges: this.#known.openingChanges,
+      },
     );
     const { preview, unfilled, unspoken } = quote;
     const toReason = (text: string): Reason => {
       const link = content.links.find((one) => one.text === text);
+      // 平常用的模型不看英文时，写英文的那一块藏着，所以要直接到那里，不能只到镜头页。
+      if (link?.kind === 'english' || isEnglishProblem(text)) {
+        return { text, place: { kind: 'english', id: null }, ...(link ? { shotId: link.id } : {}) };
+      }
       if (isPrevizProblem(text)) return { text, place: { kind: 'previz', id: null } };
       if (!link) return { text, place: { kind: 'shot', id: null } };
       // 台词在哪个镜头，就去哪个镜头，不一定是这一段的第一个。
-      if (link.kind === 'english') {
-        return { text, place: { kind: 'shot', id: null }, shotId: link.id };
-      }
       return link.kind === 'speech'
         ? { text, place: { kind: 'speech', id: null }, shotId: link.id }
         : { text, place: { kind: link.kind, id: link.id } };
@@ -518,7 +563,13 @@ class Planner {
           ? [plainly('配音是模拟的提示音，不是人在说话。现在生成要花钱，但对白和口型都不能用')]
           : []),
         ...preview.notes
-          .filter((note) => isSoundNote(note) || isLateStartNote(note) || isPrevizWarning(note))
+          .filter(
+            (note) =>
+              isSoundNote(note) ||
+              isLateStartNote(note) ||
+              isPrevizWarning(note) ||
+              isOpeningWarning(note),
+          )
           .map(plainly),
         ...describeUnrecorded(preview),
         ...(preview.quietSpeech && !videoModel.simulated
@@ -535,13 +586,16 @@ class Planner {
         seconds,
         images,
         previz: previzOf(materials).previzId ? (content.snapshot.previz?.number ?? null) : null,
+        opening: preview.opening?.isUsed
+          ? { number: preview.opening.number, changes: preview.opening.changes }
+          : null,
         candidates: this.#options.candidates,
         cents: offer.cents,
         lengthCents,
         previzCents,
         imageCents: offer.cents - lengthCents - previzCents,
         priceNote: offer.priceNote,
-        remake: stage === 'expired',
+        remake: stage !== undefined,
       },
     };
   }
@@ -607,6 +661,40 @@ function sizeOf(
   if (sizes.size >= SIZES_MAX) sizes.clear();
   sizes.set(key, size);
   return size;
+}
+
+/** 哪几段已经照现在选好的那张开场图拍过，拍好的还对不对得上现在的内容。 */
+async function readFilmed(
+  db: Kysely<Database>,
+  contents: ReadonlyMap<string, SegmentContent>,
+): Promise<Map<string, 'fresh' | 'expired'>> {
+  const wanted = new Map(
+    [...contents].flatMap(([id, { opening }]) => (opening ? [[id, opening.mediaId]] : [])),
+  );
+  if (wanted.size === 0) return new Map();
+  const rows = await db
+    .selectFrom('jobs')
+    .select(['id', 'segment_id'])
+    .select(sql<string | null>`input #>> '{request,openingId}'`.as('opening_id'))
+    .where('kind', '=', 'video')
+    .where('status', '=', 'succeeded')
+    .where('segment_id', '=', anyOf([...wanted.keys()]))
+    .execute();
+  const own = rows.flatMap(({ id, segment_id, opening_id }) =>
+    segment_id && opening_id === wanted.get(segment_id) ? [{ id, segmentId: segment_id }] : [],
+  );
+  const compared = await compareCandidates(
+    db,
+    contents,
+    own.map(({ id }) => id),
+  );
+  const isFresh = ({ id }: { id: string }) => compared.get(id)?.candidate.expired === false;
+  return new Map(
+    [...Map.groupBy(own, ({ segmentId }) => segmentId)].map(([segmentId, made]) => [
+      segmentId,
+      made.some(isFresh) ? 'fresh' : 'expired',
+    ]),
+  );
 }
 
 const UNFINISHED = [

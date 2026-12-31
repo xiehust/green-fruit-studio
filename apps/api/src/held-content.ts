@@ -47,14 +47,12 @@ const DELETED = 'deleted';
 
 function keyNow(job: JobRow, content: SegmentContent | undefined): string {
   const model = videoModelOf(job);
-  if (
-    !model ||
-    !content?.ready ||
-    (!content.speaking.isUsed && content.speechProblems.length > 0)
-  ) {
-    return UNAVAILABLE;
-  }
-  const snapshot = snapshotToFilm(content);
+  if (!model || !content?.ready) return UNAVAILABLE;
+  // 这一段后来可能换了模型：停着的是给原来的那个的，它不能从开场图开始。
+  const opening = model.opensFrom ? content.opening : null;
+  const needsSpeech = !content.speaking.isUsed && !opening?.isUsed;
+  if (needsSpeech && content.speechProblems.length > 0) return UNAVAILABLE;
+  const snapshot = snapshotToFilm({ ...content, opening });
   const { prompt, durationSeconds, materials } = model.prepare(snapshot).request;
   const imageIds = materials.flatMap((one) => (one.kind === 'image' ? [one.mediaId] : []));
   const audio = materials.some((one) => one.kind === 'audio');

@@ -10,11 +10,16 @@ import {
   toPrevizShots,
   type VideoRequest,
 } from '@green-fruit/shared';
-import { findForeign, pickEnglish, remindOfAbsent, withoutEnglish } from './english.ts';
+import { findForeign, NO_SOUND, pickEnglish, remindOfAbsent, withoutEnglish } from './english.ts';
 import { findNames, hideNames, mapTexts } from './names.ts';
 import { type ScheduledShot, scheduleLines } from './schedule.ts';
-import type { ApprovedSnapshot, PrevizSnapshot, SegmentSnapshot } from './snapshot.ts';
-import type { VoiceInput } from './sound.ts';
+import type {
+  ApprovedSnapshot,
+  FilmedOpening,
+  PrevizSnapshot,
+  SegmentSnapshot,
+} from './snapshot.ts';
+import { isEnglish, type VoiceInput } from './sound.ts';
 import {
   checkMaterials,
   type PreparedVideo,
@@ -102,9 +107,19 @@ export interface PromptSpec {
    */
   shotTime: RegExp | ((process: string) => { start: number; end: number }[]);
   write(content: PromptContent): string;
+  /** 能从开场图开始拍的才有，见 ADR 0035。 */
+  opening?: OpeningSpec;
   /** 台词写进提示词时的样子。不写就是加引号，见 quote。 */
   quote?(text: string): string;
 }
+
+/** 从开场图开始拍时的写法。 */
+export interface OpeningSpec {
+  write(content: OpeningContent): string;
+}
+export type OpeningContent = Pick<PromptContent, 'segment' | 'timeline' | 'isSpoken'> & {
+  opening: FilmedOpening;
+};
 
 /** 把生成段翻译成一次请求。提示词全部由程序拼出，拼好后逐项检查。problems 不为空时不能提交。 */
 export function prepareVideo(
@@ -112,6 +127,7 @@ export function prepareVideo(
   written: SegmentSnapshot,
   { withoutSpeech = false }: PrepareOptions = {},
 ): PreparedVideo {
+  if (written.opening) return prepareFromOpening(spec, written, written.opening);
   const english = spec.readsEnglish ? pickEnglish(written) : null;
   const segment = english?.segment ?? withoutEnglish(written);
   const { segment: hidden, replacements, ...names } = hideNames(segment);
@@ -197,6 +213,125 @@ export function prepareVideo(
     ownSound: english && !hasLines ? { isHeard, missing: english.missing } : null,
     inEnglish: segment.shots.flatMap((shot) => (shot.english ? shot.id : [])),
   };
+}
+
+// ---- 从开场图开始拍，见 ADR 0035 ----
+
+/** 4 秒是 107 帧，再短的没有试过；6 秒是 158 帧，最长只试到这里。 */
+export const OPENING_SECONDS = { minSeconds: 4, maxSeconds: 6 };
+/** 这个镜头实际拍多久。短的照最短的拍，成片只用前面。 */
+export const filmedSeconds = (durationMs: number) =>
+  Math.max(OPENING_SECONDS.minSeconds, Math.ceil(durationMs / 1000));
+
+/**
+ * 第一帧就是开场图，后面由模型接着画。人和地方都照图，所以不带定稿的图：背景不一样的角色图，镜头一动背景就跟着变。声音也一次
+ * 拍出来，提示词里除了台词不能有中文，所以英文的拍摄说明一定要有。
+ */
+function prepareFromOpening(
+  spec: PromptSpec,
+  written: SegmentSnapshot,
+  opening: FilmedOpening,
+): PreparedVideo {
+  const [only, ...others] = written.shots;
+  if (!spec.opening || !only || others.length > 0) {
+    throw new Error('只有一个镜头、模型又能从开场图开始的才能这样拍');
+  }
+  const english = pickEnglish(written);
+  const isSpoken = only.lines.length > 0;
+  // 有台词的，没有写要有什么声音也能拍，由模型自己来。
+  const missing = english.missing.filter((text) => !isSpoken || !text.endsWith(NO_SOUND));
+  const { segment: hidden, replacements, ...names } = hideNames(english.segment);
+  const durationSeconds = filmedSeconds(only.durationMs);
+  const filmed = {
+    ...hidden,
+    shots: hidden.shots.map((shot) => ({ ...shot, durationMs: durationSeconds * 1000 })),
+  };
+  const request: VideoRequest = {
+    durationSeconds,
+    prompt: spec.opening.write({
+      ...{ segment: filmed, opening, isSpoken },
+      timeline: scheduleLines(filmed.shots),
+    }),
+    materials: [
+      {
+        kind: 'image',
+        mediaId: opening.mediaId,
+        label: `开场图第 ${opening.number} 张，视频从它开始`,
+        opening: true,
+      },
+      ...(opening.plate
+        ? [{ kind: 'image' as const, mediaId: opening.plate, label: '同一处的空景' }]
+        : []),
+      ...(isSpoken
+        ? [
+            {
+              kind: 'audio' as const,
+              label: `${nameOfVoice(written)} 的标准音，只照它的音色说`,
+              voice: true as const,
+            },
+          ]
+        : []),
+    ],
+  };
+  // 英文还没有写好的，提示词本来就不完整，不再检查一遍。
+  const isWritten = missing.length === 0 && only.lines.every(({ tone }) => isEnglish(tone));
+  return {
+    request,
+    problems: [
+      ...checkContent(written),
+      ...missing,
+      ...names.problems,
+      ...checkSpeakers(written),
+      ...checkOpeningLength(spec, only.durationMs),
+      ...checkLinesFit(
+        { ...spec, capabilities: { ...spec.capabilities, ...OPENING_SECONDS, minSeconds: 1 } },
+        scheduleLines(written.shots),
+      ),
+      ...(isWritten ? checkPromptLength(spec, request.prompt) : []),
+      ...(isWritten ? checkPrompt(spec, written, request) : []),
+    ],
+    notes: [
+      ...names.notes,
+      ...remindOfAbsent(written),
+      ...remindOfQuotesInEnglish(written),
+      ...remindOfSpeechInAction(written),
+      ...remindOfUnseen(written, opening),
+    ],
+    replacements,
+    ownSound: null,
+    inEnglish: english.segment.shots.flatMap((shot) => (shot.english ? shot.id : [])),
+  };
+}
+
+function checkOpeningLength({ label }: PromptSpec, durationMs: number): string[] {
+  const { maxSeconds } = OPENING_SECONDS;
+  if (durationMs <= maxSeconds * 1000) return [];
+  return [
+    `${label} 从开场图开始拍，最长只试到 ${maxSeconds} 秒，这个镜头是 ${seconds(durationMs)} 秒。请改短，或者拆成几个镜头，或者改成照老办法拍`,
+  ];
+}
+
+/** 写了出场、开场图里却没有的，模型不知道他长什么样。只在画外说话的不算。 */
+function remindOfUnseen(
+  { shots, characters }: SegmentSnapshot,
+  { people }: FilmedOpening,
+): string[] {
+  const unseen = characters.filter(
+    ({ characterId }) =>
+      shots.some(({ cast }) => cast.includes(characterId)) && !people.includes(characterId),
+  );
+  if (unseen.length === 0) return [];
+  const names = unseen.map(({ name }) => name).join('、');
+  return [
+    `${UNSEEN}${names}，模型不知道是什么样子，中途走进画面的会是别人。请先在舞台上让人露出来，再出一张`,
+  ];
+}
+const UNSEEN = '开场图里没有';
+
+/** 从哪张开场图开始，写进任务里。不是这样拍的什么都不写，别的报价才不会因此变。 */
+export function openingOf(materials: readonly RequestMaterial[]): { openingId?: string } {
+  const first = materials.find((one) => one.kind === 'image' && one.opening);
+  return first?.kind === 'image' ? { openingId: first.mediaId } : {};
 }
 
 // ---- 参考图 ----
@@ -414,14 +549,10 @@ function checkLimits(
   request: VideoRequest,
   voices: readonly VoiceSample[],
 ): string[] {
-  const { minSeconds, maxSeconds, maxPromptLength, image } = capabilities;
+  const { minSeconds, maxSeconds, image } = capabilities;
   const problems: string[] = [];
   const { durationSeconds, prompt, materials } = request;
-  if (prompt.length > maxPromptLength) {
-    problems.push(
-      `提示词有 ${prompt.length} 个字符，${label} 最多 ${maxPromptLength} 个。请缩短描述`,
-    );
-  }
+  problems.push(...checkPromptLength({ label, capabilities }, prompt));
   // 整段配音和视频等长。时长不合适由 checkDuration 说明，这里不重复。
   const audioSeconds = Math.min(maxSeconds, Math.max(minSeconds, durationSeconds));
   const roles = [
@@ -463,6 +594,14 @@ function checkLimits(
   }
   return problems;
 }
+
+const checkPromptLength = (
+  { label, capabilities: { maxPromptLength } }: Pick<PromptSpec, 'label' | 'capabilities'>,
+  { length }: string,
+): string[] =>
+  length > maxPromptLength
+    ? [`提示词有 ${length} 个字符，${label} 最多 ${maxPromptLength} 个。请缩短描述`]
+    : [];
 
 function checkSpeakers({ shots, characters }: SegmentSnapshot): string[] {
   return shots.flatMap(({ number, lines, cast }) =>

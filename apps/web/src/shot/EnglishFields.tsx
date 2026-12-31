@@ -68,14 +68,15 @@ export function EnglishFields() {
   const { editor, preview } = useShot();
   const { form, edit } = editor;
   const { english, now, isFirst, stale } = useEnglish();
-  /** 从成片页的“声音”过来写声音。 */
+  /** 从别处的“去写英文”“去处理”过来的。 */
   const isWanted = useLocation().hash === `#${ENGLISH_ID}`;
   const tones = english.tones ?? [];
   const way = preview?.speaking;
   const isOwn = way != null && (way.own ?? way.workDefault) === 'own';
   const isWritten = english.text !== '' || english.sound !== '' || tones.length > 0;
-  // 只有认得它的模型才用得上。写过的总要看得到。
-  if (!preview?.readsEnglish && !isWritten && !isWanted) return null;
+  // 只有认得它的模型才用得上。写过的总要看得到；选好了开场图的，换成能从它开始拍的模型就要用，也先放着。
+  const isNeeded = preview?.readsEnglish || preview?.opening?.use.fromOpening;
+  if (!isNeeded && !isWritten && !isWanted) return null;
   const change = (changes: Partial<ShotForm['english']>) =>
     edit({ ...form, english: { ...english, ...changes } });
   const originals = (Object.keys(now) as EnglishSourceField[]).filter(

@@ -28,7 +28,9 @@ export interface OmniRequest {
   audioMask: unknown;
   /** H3 重做声音时交来的视频，和一共几帧。拍新的没有。 */
   redo?: { video: Buffer; frames: number; videoMask: unknown };
-  /** 整条声音都重做时，照着说的那一段标准音。 */
+  /** H3 锁住第一帧：交来的静止视频、一共几帧，和哪里保留。别的没有。 */
+  start?: { video: Buffer; frames: number; mask: number[][][] };
+  /** 整条声音都重做、或者照标准音拍时，照着说的那一段标准音。 */
   voice?: Buffer;
 }
 export type OmniStatus = 'queued' | 'in_progress' | 'completed' | 'failed';
@@ -152,7 +154,10 @@ export async function startOmni({
       return value instanceof File ? value : null;
     };
     const prompt = text('prompt');
-    if (serves === 'h3') return file('source_video') ? parseRedo(form, text) : parseH3(form, text);
+    // 重做声音的有两份遮罩，锁第一帧的只有画面的那一份。
+    if (serves === 'h3') {
+      return file('audio_noise_mask') ? parseRedo(form, text) : parseH3(form, text);
+    }
     const seconds = text('seconds') ?? '4';
     if (!prompt) return invalid('prompt');
     if (!/^[1-9]\d*$/.test(seconds)) return { status: 422, body: detail('seconds') };
@@ -252,8 +257,13 @@ export async function startOmni({
       if ((text(name)?.length ?? 0) > TEXT_FIELD_MAX) return invalid('Part exceeded maximum size');
     }
     const extra = JSON.parse(text('extra_params') ?? '{}') as OmniRequest['extra'];
-    const { task, duration = 0, audio_mode: mode, audio_flow_shift: shift } = extra;
+    const { task, audio_mode: mode, audio_flow_shift: shift } = extra;
     if (task !== 'ref2va') return invalid('task');
+    const start = form.has('source_video') ? await readStart(form, text) : undefined;
+    if (start && 'status' in start) return start;
+    // 交了视频的写帧数，和视频一样多；没有的写秒数。
+    if (start && extra.duration !== undefined) return invalid('duration');
+    const duration = start ? start.frames / 24 : (extra.duration ?? 0);
     if (!(duration >= 4 && duration <= 15)) return invalid('duration');
     if (!['1344x768', '768x1344'].includes(text('size') ?? '')) return invalid('size');
     if (text('fps') !== '24') return invalid('fps');
@@ -278,6 +288,7 @@ export async function startOmni({
     if (mode !== undefined && (mode !== 'lock_source' || sound === null))
       return invalid('audio_mode');
     if (sound && mode === undefined && isFast) return invalid('audio_reference');
+    if (start && mode !== undefined) return invalid('audio_mode');
     const url = sound && (JSON.parse(sound) as { audio_url?: string }).audio_url;
     const [, encoded] = /^data:audio\/wav;base64,(.+)$/.exec(url || '') ?? [];
     if (sound && !encoded) return invalid('audio_reference');
@@ -286,7 +297,36 @@ export async function startOmni({
       ...{ seed: text('seed'), extra, references, audioMask: null },
       sourceAudio: encoded && mode ? Buffer.from(encoded, 'base64') : null,
       ...(encoded && !mode ? { voice: Buffer.from(encoded, 'base64') } : {}),
+      ...(start ? { start } : {}),
     };
+  }
+
+  /**
+   * 锁住第一帧：视频的帧数要和请求的一样，是 17 的倍数加 5；遮罩是两片，第一片全是 0，第二片全是 1，每片是画面的几行几格，
+   * 一格 64 个像素。只有原版试过，也不和锁录音一起用。
+   */
+  async function readStart(
+    form: Awaited<ReturnType<Response['formData']>>,
+    text: (name: string) => string | null,
+  ): Promise<NonNullable<OmniRequest['start']> | Reply> {
+    const [source, held] = REDO_FILES.map((name) => form.get(name));
+    if (!(source instanceof File && held instanceof File)) return invalid('video_noise_mask');
+    if (state.models.some((name) => /fasth3/i.test(name))) return invalid('source_video');
+    const video = Buffer.from(await source.arrayBuffer());
+    const frames = Number(text('num_frames'));
+    if (frames % 17 !== 5 || (await measure(video, probeFrames)) !== frames) {
+      return invalid('num_frames');
+    }
+    const [width = 0, height = 0] = (text('size') ?? '').split('x').map(Number);
+    const mask = JSON.parse(await held.text()) as number[][][];
+    const isRight =
+      mask.length === 2 &&
+      mask.every(
+        (slice, index) =>
+          slice.length === height / 64 &&
+          slice.every((row) => row.length === width / 64 && row.every((one) => one === index)),
+      );
+    return isRight ? { video, frames, mask } : invalid('video_noise_mask');
   }
 
   /** 锁住的录音原样留在成片里。成片比请求的长两帧，H3 的按它的帧数。 */

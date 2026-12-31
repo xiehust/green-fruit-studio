@@ -342,6 +342,10 @@ export interface ShotsTable {
   focus: Generated<string>;
   /** 给模型看的英文。没有写时为 null。 */
   english: ColumnType<ShotEnglish | null, string | null | undefined, string | null>;
+  /** 选好开场图的，从它开始拍。 */
+  from_opening: Generated<boolean>;
+  /** 一起带不带空景。null 是照景别自动。 */
+  opening_plate: ColumnType<boolean | null, boolean | null | undefined, boolean | null>;
   version: Generated<number>;
   save_id: string;
   created_at: CreatedAt;

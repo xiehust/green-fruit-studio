@@ -1,9 +1,17 @@
-import type { CameraMove, ImagePurpose, ShotSize, StyleType } from '@green-fruit/shared';
+import {
+  type CameraMove,
+  FIRST_FRAME_MODEL,
+  type ImagePurpose,
+  type ShotSize,
+  type StyleType,
+} from '@green-fruit/shared';
 import { identitiesOf } from './names.ts';
+import { placeOf } from './opening-prompt.ts';
 import { viewsInEnglish } from './previz-words.ts';
 import type { ScheduledLine, ScheduledShot } from './schedule.ts';
 import {
   beatsIn,
+  type OpeningContent,
   type PromptContent,
   type PromptSpec,
   prepareVideo,
@@ -45,6 +53,12 @@ export function outputSeconds(requested: number): number {
   return (Math.ceil((frames - 5) / 17) * 17 + 5) / FRAME_RATE;
 }
 
+/** 请求这么多秒，做出来有几帧、多少秒。 */
+export function filmedFrames(requested: number): { frames: number; seconds: number } {
+  const seconds = outputSeconds(requested);
+  return { frames: Math.round(seconds * FRAME_RATE), seconds };
+}
+
 /** 录音写成 Base64 放在表单的一个文字字段里，服务器的表单一个字段最多收 1 MB，留一些余量。 */
 const AUDIO_FIELD_MAX = 1_000_000;
 /** 成片的声音就是 32 kHz，装得下就用它。每个采样 2 字节，Base64 之后大三分之一。 */
@@ -60,10 +74,13 @@ const sampleRate = (seconds: number) =>
  */
 const h3 = (
   model: string,
-  { label, waitNote }: { label: string; waitNote: string },
+  {
+    waitNote,
+    ...own
+  }: { waitNote: string } & Pick<VideoModel, 'label' | 'opensFrom' | 'whyNoOpenings'>,
 ): Omit<VideoModel, 'simulated'> => ({
   model,
-  label,
+  ...own,
   protocol: 'self_hosted_h3',
   capabilities: CAPABILITIES,
   resolution: '768P',
@@ -92,6 +109,7 @@ const h3 = (
 });
 export const SELF_HOSTED_FASTH3 = h3('self-hosted-fasth3', {
   label: '自部署 H3（草稿）',
+  whyNoOpenings: '只走 8 步，锁住第一帧还没有试过',
   waitNote: '用 FastH3，只走 8 步，适合出草稿，5 秒的一两分钟；一次只做一条，多的排队',
 });
 
@@ -185,6 +203,51 @@ function describePreviz(
   };
 }
 
+/** 说话的先后决定编号。 */
+function numberSpeakers(timeline: readonly ScheduledShot[]): Map<string, string> {
+  const ids = new Set(timeline.flatMap(({ lines }) => lines.map(({ characterId }) => characterId)));
+  return new Map([...ids].map((id, index) => [id, `(S${index + 1})`]));
+}
+
+/** 一句台词怎么写：几时说、谁说、什么语气，画外的写明画面里的人不开口。 */
+function lineWriter({
+  labelOf,
+  speakers,
+  leadId,
+  isSpoken,
+  isSeen,
+  own,
+}: {
+  labelOf: (id: string) => string;
+  speakers: ReadonlyMap<string, string>;
+  /** 带着谁的标准音。 */
+  leadId: string | undefined;
+  isSpoken: boolean;
+  isSeen: (id: string) => boolean;
+  own: (text: string) => string;
+}) {
+  return (line: ScheduledLine, peopleInFrame: number) => {
+    const who = `${labelOf(line.characterId)} ${speakers.get(line.characterId)}`;
+    const when = `From ${clock(line.startMs)} to ${clock(line.endMs)},`;
+    const delivery = isSpoken ? line.tone.trim().replace(/[.,;\s]+$/, '') : own(line.tone);
+    const tone = delivery ? ` (delivery: ${delivery.replace(/。$/, '')})` : '';
+    const voice = !isSpoken
+      ? ''
+      : line.characterId === leadId
+        ? ', using the voice timbre of <Audio 1>'
+        : ', in a clearly different voice of their own';
+    if (line.offscreen) {
+      const how = isSeen(line.characterId)
+        ? 'is heard as an off-screen voice-over'
+        : 'is heard off-screen';
+      const closed = peopleInFrame > 0 ? ' Everyone in frame keeps their mouth closed.' : '';
+      return `${when} ${who} ${how}${tone}${voice}, ${speak(line.text)}${closed}`;
+    }
+    const others = peopleInFrame > 1 ? ' The others listen with their mouths closed.' : '';
+    return `${when} ${who} says${tone}${voice}, ${speak(line.text)} The mouth is unobstructed and matches every word.${others}`;
+  };
+}
+
 function writePrompt({
   segment,
   timeline,
@@ -223,11 +286,7 @@ function writePrompt({
       .filter((image) => image.characterId === owner)
       .map(({ mark, purpose }) => `${mark} (${PURPOSES[purpose]})`)
       .join(', ');
-  // 说话的先后决定编号。
-  const speakers = new Map<string, string>();
-  for (const { characterId } of timeline.flatMap(({ lines }) => lines)) {
-    if (!speakers.has(characterId)) speakers.set(characterId, `(S${speakers.size + 1})`);
-  }
+  const speakers = numberSpeakers(timeline);
 
   const { ref, roleOf, replaced, ...staging } = describePreviz(previz, (id) => subjects.get(id));
   const definitions = [
@@ -290,26 +349,7 @@ function writePrompt({
     'No subtitles, captions, on-screen text or watermarks, and no people who are not described.',
   ];
 
-  const describeLine = (line: ScheduledLine, peopleInFrame: number) => {
-    const who = `${labelOf(line.characterId)} ${speakers.get(line.characterId)}`;
-    const when = `From ${clock(line.startMs)} to ${clock(line.endMs)},`;
-    const delivery = isSpoken ? line.tone.trim().replace(/[.,;\s]+$/, '') : own(line.tone);
-    const tone = delivery ? ` (delivery: ${delivery.replace(/。$/, '')})` : '';
-    const voice = !isSpoken
-      ? ''
-      : line.characterId === leadId
-        ? ', using the voice timbre of <Audio 1>'
-        : ', in a clearly different voice of their own';
-    if (line.offscreen) {
-      const how = isSeen(line.characterId)
-        ? 'is heard as an off-screen voice-over'
-        : 'is heard off-screen';
-      const closed = peopleInFrame > 0 ? ' Everyone in frame keeps their mouth closed.' : '';
-      return `${when} ${who} ${how}${tone}${voice}, ${speak(line.text)}${closed}`;
-    }
-    const others = peopleInFrame > 1 ? ' The others listen with their mouths closed.' : '';
-    return `${when} ${who} says${tone}${voice}, ${speak(line.text)} The mouth is unobstructed and matches every word.${others}`;
-  };
+  const describeLine = lineWriter({ labelOf, speakers, leadId, isSpoken, isSeen, own });
   const describeShot = ({ shot, startMs, endMs, lines }: ScheduledShot, index: number) => {
     const cast = people.filter(({ characterId }) => shot.cast.includes(characterId));
     const views = ref ? previz?.shots[index]?.views : undefined;
@@ -388,6 +428,110 @@ function writePrompt({
     '',
     'non_diegetic_music:',
     isHeard ? 'None.' : isSpoken ? 'None. No music, no score, no instruments.' : 'N/A',
+  ].join('\n');
+}
+
+/** 这几种景别里，镜头一推就容易只剩下巴。更近的本来就只拍一部分。 */
+const WHOLE_FACE: (ShotSize | null)[] = ['medium_close', 'close'];
+
+/**
+ * 从开场图开始拍，真的试过的写法，见 ADR 0035。人只说是图里从左边数第几个，长什么样都看图。画面里没有写到的都要写明不变，
+ * 不然会跟着一起变，例如只让一盏灯灭，别的也灭了。
+ */
+function writeFromOpening({ segment, timeline, opening, isSpoken }: OpeningContent): string {
+  const [scheduled] = timeline;
+  if (!scheduled) throw new Error('没有镜头');
+  const { shot, lines } = scheduled;
+  const cast = segment.characters.map(({ characterId }) => characterId);
+  // 图里的人先编号，写了出场、图里没有的排在后面，只有声音的不编。
+  const seen = [...opening.people, ...shot.cast.filter((id) => !opening.people.includes(id))];
+  const labelOf = (id: string) => {
+    const at = seen.indexOf(id);
+    if (at >= 0) return `<Subject ${at + 2}>`;
+    const unseen = cast.filter((one) => !seen.includes(one));
+    return `the unseen speaker ${unseen.indexOf(id) + 1}`;
+  };
+  const labels = new Map(
+    [...identitiesOf(segment)].map(([id, identity]) => [identity, labelOf(id)]),
+  );
+  const labeled = (text: string) =>
+    text.replace(/人物\d+/g, (identity) => labels.get(identity) ?? identity);
+  const speakers = numberSpeakers(timeline);
+  const leadId = segment.voice?.characterId;
+  const isLed = isSpoken && leadId !== undefined;
+  const heard = lines.flatMap(({ characterId }) => (seen.includes(characterId) ? [] : characterId));
+  const describeLine = lineWriter({
+    ...{ labelOf, speakers, leadId, isSpoken },
+    ...{ isSeen: (id: string) => seen.includes(id), own: labeled },
+  });
+  const count = opening.people.length;
+  const orientation = segment.aspectRatio === '9:16' ? 'vertical' : 'horizontal';
+  const isJoined = seen.length > count;
+  const present = seen.map(labelOf).join(', ');
+  return [
+    'subject_definitions:',
+    `<Subject 1> is the place, the light and the staging shown in <Picture 1>, the exact first frame of the video${opening.plate ? '; <Picture 2> shows the same place empty' : ''}.`,
+    ...seen.map((id, index) =>
+      index < count
+        ? `${labelOf(id)} is the ${count === 1 ? 'only person' : 'person'}${placeOf(index, count)} in <Picture 1>.`
+        : `${labelOf(id)} is not in <Picture 1> and only enters later.`,
+    ),
+    ...[...new Set(heard)].map((id) => `${labelOf(id)} is only heard and never appears.`),
+    ...(isLed
+      ? [
+          `<Audio 1> is the voice-timbre reference for ${labelOf(leadId)} ${speakers.get(leadId)}, containing a spoken vocal layer.`,
+        ]
+      : []),
+    '',
+    'summary:',
+    `[reference generation${isLed ? ' + audio reference' : ''}] A ${orientation} ${segment.aspectRatio} video that begins with <Picture 1> and continues it as one unbroken shot.`,
+    '',
+    'retention_analysis:',
+    '<Subject 1> (appears in [Shot 1]): fully_preserved - the same place and everything in it throughout, except what is described as changing.',
+    ...seen.map(
+      (id) =>
+        `${labelOf(id)} (appears in [Shot 1]): fully_preserved - the same face, hair, clothes and belongings throughout.`,
+    ),
+    ...(isLed
+      ? [
+          '<Audio 1>: reference - the speaker keeps exactly the vocal timbre and pitch range of <Audio 1> without copying its words.',
+        ]
+      : []),
+    '',
+    PROCESS_HEADING,
+    [
+      `The target video is ${STYLES[segment.style.type]}, with cinematic, natural motion.`,
+      'The soundtrack is natural production sound recorded on location.',
+      `The video runs for exactly ${secondsOf(scheduled.endMs)} seconds.`,
+      'No subtitles, captions, on-screen text or watermarks.',
+    ].join(' '),
+    [
+      '[Shot 1] The video starts exactly from <Picture 1>.',
+      end(labeled(shot.english?.text ?? '')),
+      // 图里有、出场里没有写的人也在画面里，一样要闭着嘴。
+      ...lines.map((line) => describeLine(line, seen.length)),
+      lines.length > 0 ? 'Nothing else is spoken.' : 'Nobody speaks.',
+      seen.length === 0
+        ? 'Nobody ever appears in the picture.'
+        : isJoined
+          ? `Nobody other than ${present} ever appears.`
+          : `${count === 1 ? 'Exactly one person is' : `Exactly ${count} people are`} in the picture and nobody else ever appears.`,
+      'Everything not described as changing stays exactly as it is in <Picture 1> from the first to the last frame: the place, the light, every lamp, the weather, every object, and who is on the left and who is on the right.',
+      WHOLE_FACE.includes(shot.size) &&
+        seen.length > 0 &&
+        'The whole face always stays completely inside the frame.',
+      'Realistic weight, natural motion blur, nobody stands frozen.',
+    ]
+      .filter(Boolean)
+      .join(' '),
+    '',
+    'overall_soundscape:',
+    isSpoken
+      ? spokenSoundOf([labeled(shot.english?.sound ?? '')])
+      : soundOf([labeled(shot.english?.sound ?? '')]),
+    '',
+    'non_diegetic_music:',
+    'None. No music, no score, no instruments.',
   ].join('\n');
 }
 
@@ -470,6 +614,7 @@ export const SELF_HOSTED_H3_PROMPT: PromptSpec = {
   processHeading: PROCESS_HEADING,
   shotTime: readShotTimes,
   write: writePrompt,
+  opening: { write: writeFromOpening },
   quote: speak,
 };
 
@@ -582,10 +727,11 @@ const SOUND: SoundSpec = {
     ].join('\n'),
 };
 export const SELF_HOSTED_H3: Omit<VideoModel, 'simulated'> = {
-  ...h3('self-hosted-h3', {
+  ...h3(FIRST_FRAME_MODEL, {
     label: '自部署 H3（定稿）',
     waitNote: '用原版 H3，走 50 步，适合出定稿，5 秒的要七八分钟；一次只做一条，多的排队',
   }),
   speaks: true,
+  opensFrom: true,
   sound: SOUND,
 };

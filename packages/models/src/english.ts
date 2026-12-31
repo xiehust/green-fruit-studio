@@ -64,6 +64,10 @@ export interface UsableEnglish {
   missing: string[];
 }
 
+/** 说的是英文的拍摄说明的问题，要去写英文那里处理。 */
+export const isEnglishProblem = (problem: string) =>
+  /英文的?拍摄说明/.test(problem) || problem.endsWith(NO_SOUND);
+
 /** 缺的只是要有什么声音时，那一条的结尾。照标准音说的不算缺。 */
 export const NO_SOUND = '没有写要有什么声音';
 

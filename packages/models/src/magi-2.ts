@@ -59,6 +59,7 @@ export const MAGI_2: Omit<VideoModel, 'simulated'> = {
   submitsPerMinute: 20,
   consoleUrl: 'https://platform.sandai.cn',
   free: false,
+  whyNoOpenings: '官方接口的首帧不能和参考图、标准音一起用',
   withoutVoice: 'sent',
   prepare: (segment) => prepareVideo(MAGI_2_PROMPT, segment),
   modes: [

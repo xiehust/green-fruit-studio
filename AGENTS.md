@@ -106,6 +106,12 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 过期靠 `OpeningSnapshot` 和 `compareOpenings`。开场图用到了新的东西，要加进这两处，说得出是哪样变了。选用（`picture_choices`）只增不改，记着选的时候是什么样。
   - 从数据库读出来的 JSON，字段的先后会变：要比较、要算指纹的先用 `toStable`。
   - 背景取哪一块用 `framePlate`，用到空景的地方都带着 `view`。提示词在 `packages/models/src/opening-prompt.ts`，骨架的英文是试出来的，改了要拿真的机器重新看。
+- 从选好的开场图开始拍（[ADR 0035](docs/adr/0035-videos-start-from-the-opening.md)）：
+  - 能不能、为什么不能、带不带空景，只由 `segments.ts` 的 `planOpening` 算（`content.opening`）。真的要这样拍看 `isUsed`，这时台词只能照标准音说：看缺不缺配音之前先看它，不能催人配音。主人选的记在 `shots` 的 `from_opening` 和 `opening_plate`，不改 `version`。
+  - 要发出去的照旧用 `snapshotToFilm`；和存着的哈希比，用 `isSameContent`，不要只比 `snapshot`。快照里有 `opening` 的，比较过没过期时照 `openedOf` 拼现在的那一份。
+  - 舞台后来变了什么要一场一场地读，只在报价和批量里用 `readOpeningChanges`；首页、画布这种只看做到哪一步的不读。
+  - 请求怎么拼在 `segment-video.ts` 的 `prepareFromOpening`，提示词在 `self-hosted-h3.ts` 的 `writeFromOpening`，说法是在真的机器上试出来的。静止视频由后台的 `holdOpening` 做，帧数和请求的要一样，用 `filmedFrames`。
+  - 再有模型能这样拍，写 `opensFrom` 和 `PromptSpec.opening`；不能的写 `whyNoOpenings`。
 - 界面读取数据用 `useLoad` 和 `LoadedView`，分开显示“没有数据”和“读取失败”，读取失败时不显示表单。
 - 属于某部作品的表都带 `work_id`，并放进外键：`foreign key (work_id, xxx_id)`，由数据库拒绝跨作品引用。照着 `0002_characters_and_locations.ts` 写。
 - 归档和删除作品（[ADR 0029](docs/adr/0029-archived-works-are-guarded-by-the-database.md)）：

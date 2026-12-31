@@ -12,15 +12,21 @@ import {
   pickEnglish,
   type SegmentSnapshot,
   type ShotSnapshot,
+  snapshotHash,
+  VIDEO_MODELS,
   type VideoModel,
 } from '@green-fruit/models';
 import {
+  bringsPlate,
   completeEnglish,
   completeLineDelivery,
   ENGLISH_SOURCE_LABELS,
   englishSourceOf,
   estimateSpeechMs,
   isShortLine,
+  type OpeningPreview,
+  type OpeningSnapshot,
+  type OpeningUse,
   type ProblemLink,
   type Reference,
   type Segment,
@@ -31,7 +37,7 @@ import {
   staleSources,
   type VideoMode,
 } from '@green-fruit/shared';
-import type { Kysely } from 'kysely';
+import { type Kysely, sql } from 'kysely';
 import { anyOf } from './any-of.ts';
 import { readConsistently } from './consistent-read.ts';
 import { ApiError } from './errors.ts';
@@ -87,6 +93,7 @@ export interface SegmentContent {
   workId: string;
   /** 作品默认的生成方式。模型可能没有这种方式。 */
   videoMode: VideoMode;
+  sceneId: string;
   /** 会用哪个模型：单独选的，或者作品默认的。 */
   videoModel: VideoModel;
   /** 这一段单独选的，没有另选时为 null；以及作品默认的。 */
@@ -101,6 +108,7 @@ export interface SegmentContent {
   /** 照标准音说时用的那一份，见 SpokenPlan。没有台词的为 null。 */
   spoken: SegmentSnapshot | null;
   speaking: SpokenPlan;
+  opening: OpeningPlan | null;
   ready: boolean;
   location: Origin;
   looks: Map<string, Origin>;
@@ -126,16 +134,49 @@ export interface SpokenPlan {
    * 想照标准音说还差什么。和用哪个模型无关。写齐了的、没有台词的是空的。
    */
   missing: ProblemLink[];
-  /** 选了照标准音说，还差东西，配音又没有配齐：两样都拍不了。 */
+  /** 选了照标准音说，还差东西，配音又没有配齐：两样都拍不了。从开场图开始拍的只能照标准音说，还差东西也算。 */
   isStuck: boolean;
+  /** 两样都拍不了时，差什么。 */
+  stuck: string[];
 }
+
+/** 选好的开场图怎么用，见 ADR 0035。 */
+export type OpeningPlan = Omit<OpeningPreview, 'changes'> & {
+  /** 一开始画面里的人，从左到右。 */
+  people: string[];
+};
+
+/** 从开场图开始拍的那一份：不带白模，别的照原来的。 */
+export function openedOf(
+  { previz, names, ...rest }: SegmentSnapshot,
+  { jobId, number, mediaId, people, plate }: OpeningPlan,
+): SegmentSnapshot {
+  const opening = { jobId, number, mediaId, people, plate: plate.isSent ? plate.mediaId : null };
+  return { ...rest, opening, names };
+}
+type Filmable = Pick<SegmentContent, 'snapshot' | 'spoken' | 'speaking' | 'opening'>;
 /** 这一次拍真正要用的那一份。 */
 export const snapshotToFilm = ({
   snapshot,
   spoken,
   speaking,
-}: Pick<SegmentContent, 'snapshot' | 'spoken' | 'speaking'>): SegmentSnapshot =>
-  speaking.isUsed && spoken ? spoken : snapshot;
+  opening,
+}: Filmable): SegmentSnapshot =>
+  // 从开场图开始拍的只能照标准音说，还差东西时也照那一份去看差什么。
+  opening?.isUsed
+    ? openedOf(spoken ?? snapshot, opening)
+    : speaking.isUsed && spoken
+      ? spoken
+      : snapshot;
+
+/** 做的时候的内容和现在的是不是一模一样，不管当时是照哪一种拍的。 */
+export const isSameContent = (
+  { snapshot, spoken, opening }: Omit<Filmable, 'speaking'>,
+  hash: string | null | undefined,
+): boolean =>
+  [snapshot, ...(spoken ? [spoken] : [])]
+    .flatMap((one) => (opening ? [one, openedOf(one, opening)] : [one]))
+    .some((one) => snapshotHash(one) === hash);
 
 export const readSegment = (db: Kysely<Database>, segmentId: string) =>
   readConsistently(db, (snapshot) => readSegmentIn(snapshot, segmentId));
@@ -257,6 +298,7 @@ async function loadSegments(
     .selectFrom('shots')
     .select(['id', 'scene_id', 'segment_id', 'number', 'duration_ms', 'size', 'camera_move'])
     .select(['action', 'camera_position', 'lens', 'composition', 'eyeline', 'focus', 'english'])
+    .select(['from_opening', 'opening_plate'])
     .where('scene_id', '=', anyOf(unique(sources.map((source) => source.scene_id))))
     .orderBy('position')
     .execute();
@@ -322,6 +364,7 @@ async function loadSegments(
     .where('in_use', '=', true)
     .execute();
   const rows: SegmentRows = {
+    openings: await readChosenOpenings(db, sceneShots, shotIds),
     previzes: new Map(
       previzes.map(({ segment_id, ...previz }) => [segment_id ?? '', previz] as const),
     ),
@@ -352,6 +395,8 @@ async function loadSegments(
 
 /** 各段共用的内容，按编号取。 */
 interface SegmentRows {
+  /** 各个镜头选好的开场图。 */
+  openings: ReadonlyMap<string, ChosenOpening>;
   /** 用着的白模，按段。假如换一种分法时，新的那一段还没有。 */
   previzes: ReadonlyMap<string, PrevizSnapshot>;
   characters: ReadonlyMap<string, CharacterRow>;
@@ -372,6 +417,7 @@ interface CharacterRow {
 }
 interface SegmentSource {
   id: string;
+  scene_id: string;
   work_id: string;
   own_video_model: string | null;
   own_speaking: Speaking | null;
@@ -549,20 +595,30 @@ function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentConte
   };
   const spoken = lines.length > 0 ? toSpoken(snapshot, shots, rows.voices) : null;
   const missing = spoken ? findMissing(spoken, rows.voices) : [];
+  const opening = planOpening(source, rows.openings, videoModel);
   const wantsOwn =
     lines.length > 0 &&
     videoModel.speaks === true &&
     (source.own_speaking ?? source.speaking) === 'own';
+  const stuck = wantsOwn
+    ? missing.length > 0 && (speechProblems.length > 0 || opening?.isUsed)
+      ? missing.map(({ text }) => text)
+      : []
+    : opening?.isUsed && lines.length > 0
+      ? [ONLY_OWN]
+      : [];
   const speaking: SpokenPlan = {
     ...{ own: source.own_speaking, workDefault: source.speaking, missing },
     isUsed: wantsOwn && missing.length === 0,
-    isStuck: wantsOwn && missing.length > 0 && speechProblems.length > 0,
+    isStuck: stuck.length > 0,
+    stuck,
   };
   if (wantsOwn) links.push(...missing);
 
   return {
     id: source.id,
     workId: source.work_id,
+    sceneId: source.scene_id,
     videoMode: source.video_mode,
     videoModel,
     modelChoice: { own: source.own_video_model, workDefault: source.video_model },
@@ -592,8 +648,91 @@ function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentConte
     snapshot,
     spoken,
     speaking,
+    opening,
   };
 }
+const ONLY_OWN =
+  '从开场图开始拍，台词只能照标准音说，这一段选的是照配音拍。请在“台词怎么拍”里换过来，或者改成照老办法拍';
+
+/** 一个镜头选好的那一张。 */
+interface ChosenOpening extends Pick<OpeningPlan, 'jobId' | 'number' | 'mediaId' | 'people'> {
+  use: OpeningUse;
+  drawn: OpeningSnapshot;
+}
+
+/** 各个镜头现在选好的开场图，和主人选的怎么用。没有选的不在里面。 */
+async function readChosenOpenings(
+  db: Kysely<Database>,
+  shots: readonly { id: string; from_opening: boolean; opening_plate: boolean | null }[],
+  shotIds: readonly string[],
+): Promise<Map<string, ChosenOpening>> {
+  const choices = await db
+    .selectFrom('picture_choices')
+    .distinctOn('shot_id')
+    .select(['shot_id', 'job_id'])
+    .where('shot_id', '=', anyOf(shotIds))
+    .orderBy('shot_id')
+    .orderBy('created_at', 'desc')
+    .orderBy('id', 'desc')
+    .execute();
+  const chosen = new Map(choices.map((row) => [row.job_id, row.shot_id]));
+  // 编号按出好的先后，和舞台上的一样，所以没有选的也要数。
+  const made = await db
+    .selectFrom('jobs')
+    .innerJoin('job_files as file', (join) =>
+      join.onRef('file.job_id', '=', 'jobs.id').on('file.role', '=', 'result'),
+    )
+    .select(['jobs.id', 'jobs.opening_shot_id as shot_id', 'file.media_id'])
+    .select(sql<OpeningSnapshot | null>`jobs.input -> 'opening'`.as('drawn'))
+    .where('jobs.opening_shot_id', '=', anyOf(choices.flatMap((row) => row.shot_id ?? [])))
+    .where('jobs.status', '=', 'succeeded')
+    .orderBy('jobs.created_at')
+    .orderBy('jobs.id')
+    .execute();
+  const found = new Map<string, ChosenOpening>();
+  for (const [shotId, own] of Map.groupBy(made, (row) => row.shot_id ?? '')) {
+    const index = own.findIndex((row) => chosen.get(row.id) === shotId);
+    const [row, shot] = [own[index], shots.find(({ id }) => id === shotId)];
+    if (!row?.drawn || !shot) continue;
+    found.set(shotId, {
+      ...{ jobId: row.id, number: index + 1, mediaId: row.media_id, drawn: row.drawn },
+      people: row.drawn.people.map(({ characterId }) => characterId),
+      use: { fromOpening: shot.from_opening, withPlate: shot.opening_plate },
+    });
+  }
+  return found;
+}
+
+/** 选好的开场图能不能用、怎么用。能不能还看用哪个模型。 */
+function planOpening(
+  { shots, scene_id: sceneId }: Pick<SegmentSource, 'shots' | 'scene_id'>,
+  openings: SegmentRows['openings'],
+  videoModel: VideoModel,
+): OpeningPlan | null {
+  const own = shots.find(({ id }) => openings.has(id));
+  const chosen = own && openings.get(own.id);
+  if (!own || !chosen) return null;
+  const { drawn, use, ...rest } = chosen;
+  const why = !use.fromOpening
+    ? ''
+    : shots.length > 1
+      ? `镜头 ${own.number} 选好了开场图，可是它和别的镜头合成了一段：锁住第一帧只管得住第一个镜头。要从它开始拍，请先拆开`
+      : videoModel.opensFrom
+        ? ''
+        : `选好了开场图，可是${videoModel.label} 不能从它开始拍${videoModel.whyNoOpenings ? `：${videoModel.whyNoOpenings}` : ''}。要从它开始，请把视频模型换成“${OPENS_FROM}”`;
+  return {
+    ...rest,
+    ...{ sceneId, shotId: own.id, use, why, isUsed: use.fromOpening && why === '' },
+    plate: {
+      mediaId: drawn.plate.mediaId,
+      isSent: use.withPlate ?? bringsPlate(own.size, drawn),
+    },
+  };
+}
+/** 哪几个模型能从开场图开始拍，给人看的名称。 */
+const OPENS_FROM = VIDEO_MODELS.flatMap(({ opensFrom, label }) => (opensFrom ? label : [])).join(
+  '”或“',
+);
 
 /**
  * 照标准音说的那一份：配音都不看，时长按字数估，语气换成英文的那一句。带谁的标准音：话最多的那个人，一样多的先说话的。一次

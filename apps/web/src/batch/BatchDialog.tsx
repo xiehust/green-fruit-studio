@@ -6,6 +6,7 @@ import {
   type BatchOptions,
   type BatchQuote,
   type BatchScope,
+  FIRST_FRAME_MODEL,
   VIDEO_MODE_LABELS,
   VIDEO_MODES,
   type VideoMode,
@@ -73,6 +74,7 @@ export function BatchDialog(props: BatchDialogProps) {
 }
 
 const DEFAULTS: BatchChoice = {
+  fromOpenings: false,
   speech: true,
   video: true,
   remakeExpired: false,
@@ -318,17 +320,28 @@ function Choices({
   onChange: (choice: BatchChoice) => void;
 }) {
   const set = (changes: Partial<BatchChoice>) => onChange({ ...choice, ...changes });
+  /** 从开场图开始拍的，别的模型选了也用不上。 */
+  const usable = choice.fromOpenings ? models.filter(({ id }) => id === FIRST_FRAME_MODEL) : models;
   return (
     <div className="batch-choices">
+      {choice.fromOpenings && (
+        <p className="muted batch-about">
+          从各自选好的开场图开始拍，照别的图、照老办法拍过的也再拍一个；照现在这张拍过的不拍。
+        </p>
+      )}
       <fieldset className="field">
-        <legend>补齐什么</legend>
+        <legend>{choice.fromOpenings ? '要不要重拍' : '补齐什么'}</legend>
         <div className="batch-checks">
-          <Checkbox checked={choice.speech} onChange={(speech) => set({ speech })}>
-            还没有的配音
-          </Checkbox>
-          <Checkbox checked={choice.video} onChange={(video) => set({ video })}>
-            还没有的视频
-          </Checkbox>
+          {!choice.fromOpenings && (
+            <>
+              <Checkbox checked={choice.speech} onChange={(speech) => set({ speech })}>
+                还没有的配音
+              </Checkbox>
+              <Checkbox checked={choice.video} onChange={(video) => set({ video })}>
+                还没有的视频
+              </Checkbox>
+            </>
+          )}
           <Checkbox
             checked={choice.remakeExpired}
             onChange={(remakeExpired) => set({ remakeExpired })}
@@ -354,7 +367,7 @@ function Choices({
             value={choice.videoModel ?? ''}
             options={[
               { value: '', label: '按每段现在选的' },
-              ...models.map(({ id, label, available }) => ({
+              ...usable.map(({ id, label, available }) => ({
                 value: id,
                 label: available ? label : `${label}（现在不能选）`,
                 disabled: !available,
@@ -363,17 +376,19 @@ function Choices({
             onChange={(value) => set({ videoModel: value || null })}
             hint="只管这一次，不改每段自己的选择"
           />
-          <Select
-            label="生成方式"
-            value={choice.mode ?? ''}
-            options={[
-              { value: '', label: '按作品默认的' },
-              ...VIDEO_MODES.map((mode) => ({ value: mode, label: VIDEO_MODE_LABELS[mode] })),
-            ]}
-            onChange={(value: VideoMode | '') => set({ mode: value || null })}
-            hint="模型没有这种方式时，用它自己的"
-          />
-          <UnavailableModels models={models} />
+          {!choice.fromOpenings && (
+            <Select
+              label="生成方式"
+              value={choice.mode ?? ''}
+              options={[
+                { value: '', label: '按作品默认的' },
+                ...VIDEO_MODES.map((mode) => ({ value: mode, label: VIDEO_MODE_LABELS[mode] })),
+              ]}
+              onChange={(value: VideoMode | '') => set({ mode: value || null })}
+              hint="模型没有这种方式时，用它自己的"
+            />
+          )}
+          <UnavailableModels models={usable} />
         </>
       )}
     </div>

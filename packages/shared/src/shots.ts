@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { AUTO_LINE, type LineDelivery, lineDeliverySchema } from './delivery.ts';
 import { type ShotEnglish, shotEnglishSchema } from './english.ts';
 import type { SpendingByMode } from './jobs.ts';
+import type { OpeningPreview } from './openings.ts';
 import type { ApprovalStatus, ReferenceImage } from './settings.ts';
 import {
   BLOCKING_MAX_LENGTH,
@@ -322,7 +323,8 @@ export const seconds = (ms: number) => String(Math.round(ms / 100) / 10);
 
 /** 发给视频模型的一份参考素材，按发送的顺序。整段配音在提交时才合成，所以没有编号。 */
 export type RequestMaterial =
-  | { kind: 'image'; mediaId: string; label: string }
+  /** opening：视频从这一张开始，见 ADR 0035。 */
+  | { kind: 'image'; mediaId: string; label: string; opening?: true }
   /** 白模画成的视频。提交之后才画好也不要紧，所以写的是哪一版。 */
   | { kind: 'video'; previzId: string; label: string }
   /**
@@ -460,6 +462,8 @@ export interface SegmentPreview {
     isUsed: boolean;
     missing: string[];
   } | null;
+  /** 选好了开场图的才有。 */
+  opening: OpeningPreview | null;
   /** 用着的录音里，有几乎听不到声音的，可能没有录上。 */
   quietSpeech: boolean;
   /** 没有问题时，每种生成方式的报价，默认的在前。quote 是其中默认的那个。 */

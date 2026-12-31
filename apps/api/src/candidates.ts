@@ -32,7 +32,7 @@ import {
 import { type Kysely, sql } from 'kysely';
 import { anyOf } from './any-of.ts';
 import { readAcceptances, readSelections, toFreshness } from './freshness.ts';
-import type { SegmentContent } from './segments.ts';
+import { openedOf, type SegmentContent } from './segments.ts';
 import { isTrue, voiceOf } from './takes.ts';
 
 export interface SegmentCandidates {
@@ -162,7 +162,7 @@ export async function compareCandidates(
           look ? [[characterId, origins.get(look.approvedId) ?? UNKNOWN]] : [],
         ),
       ),
-      imageIds: new Set(request.imageIds),
+      imageIds: then.opening ? approvedImages(then) : new Set(request.imageIds),
       readsEnglish: videoModelOf(row)?.readsEnglish === true,
       followsPreviz: request.previzId !== undefined,
       speech: new Map(
@@ -178,7 +178,10 @@ export async function compareCandidates(
     };
     const model = videoModelOf(row);
     // 当时怎么拍的，就拿现在的那一份来比：只换了拍的方式，不算过期。
-    const now = nowFor(content, model ?? content.videoModel, then.voice !== undefined);
+    const now = nowFor(content, model ?? content.videoModel, {
+      isSpoken: then.voice !== undefined,
+      isOpened: then.opening !== undefined,
+    });
     const changes = compareSegments(before, now);
     const candidate: Candidate = {
       jobId: row.id,
@@ -249,23 +252,48 @@ function describeSpoken({ shots }: SegmentSnapshot, speech: SpeechCheck | null):
 /** 同一段、同一个模型、同一种拍法只算一次。 */
 function memoizeNow() {
   const nows = new Map<SegmentContent, Map<string, ComparedSegment>>();
-  return (content: SegmentContent, model: VideoModel, isSpoken: boolean): ComparedSegment => {
+  return (content: SegmentContent, model: VideoModel, way: FilmedWay): ComparedSegment => {
     const own = nows.get(content) ?? new Map<string, ComparedSegment>();
     nows.set(content, own);
-    const key = `${videoModelId(model)} ${isSpoken}`;
-    const now = own.get(key) ?? toCompared(content, model, isSpoken);
+    const key = `${videoModelId(model)} ${way.isSpoken} ${way.isOpened}`;
+    const now = own.get(key) ?? toCompared(content, model, way);
     own.set(key, now);
     return now;
   };
 }
 
+/** 当时是怎么拍的：照不照标准音说，是不是从开场图开始。 */
+interface FilmedWay {
+  isSpoken: boolean;
+  isOpened: boolean;
+}
+
+/** 从开场图开始拍的不带定稿的图，可是开场图是照它们画的，所以全都算发过：重新定稿换了图，人就不是原来的样子了。 */
+const approvedImages = ({ characters, location }: SegmentSnapshot) =>
+  new Set(
+    [location, ...characters.flatMap(({ look }) => look ?? [])].flatMap(({ images }) =>
+      images.map(({ id }) => id),
+    ),
+  );
+
 /** 现在的内容，写成可以和生成时比较的样子。 */
 function toCompared(
-  { snapshot: dubbed, spoken, location, looks, speech }: SegmentContent,
+  { snapshot: dubbed, spoken, location, looks, speech, opening }: SegmentContent,
   model: VideoModel,
-  isSpoken: boolean,
+  { isSpoken, isOpened }: FilmedWay,
 ): ComparedSegment {
-  const snapshot = (isSpoken && spoken) || dubbed;
+  const own = (isSpoken && spoken) || dubbed;
+  if (isOpened) {
+    // 选好的那张不管现在用不用：改成照老办法拍，不会让拍好的过期。白模没有带过。
+    const { previz, ...plain } = own;
+    const segment = opening ? openedOf(own, opening) : plain;
+    return {
+      ...{ segment, location, looks, speech, followsPreviz: false },
+      readsEnglish: model.readsEnglish === true,
+      imageIds: approvedImages(segment),
+    };
+  }
+  const snapshot = own;
   let materials: RequestMaterial[] | undefined;
   // 要拼一次提示词才知道会发送什么。内容没变时用不到，所以用到才算。
   const sent = () => {
@@ -343,6 +371,7 @@ function describeApprovals({ segment, location, looks }: ComparedSegment): strin
     ),
     version(segment.location.name, location),
     ...(segment.previz ? [`白模 第 ${segment.previz.number} 版`] : []),
+    ...(segment.opening ? [`从开场图第 ${segment.opening.number} 张开始`] : []),
   ];
 }
 

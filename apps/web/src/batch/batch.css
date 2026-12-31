@@ -15,6 +15,10 @@
   align-items: start;
 }
 
+.batch-about {
+  grid-column: 1 / -1;
+}
+
 /* 不能选的模型各写一句原因，占满一行，不挤在一栏里把下面往下推。 */
 .batch-choices > .plain-list {
   grid-column: 1 / -1;

@@ -537,6 +537,25 @@ test('agent：报价、提一份、主人批准才出；对照着看；主人说
   expect(back.text).toContain('反方向的空景，每样 1 张');
 });
 
+test('不在画面里的人动了，等主人批准的那一份照样能批准；看得到的人动了才作废', async () => {
+  const story = await tell();
+  await connect();
+  const stage = await readStage(story);
+  const [, close] = stage.shots;
+  const seen = (await read(story)).openings[1]?.people.map(({ characterId }) => characterId);
+  expect(seen).toHaveLength(1);
+  // 先把机位定住，不跟着人重新排。
+  await arrange(story, { shots: [close] });
+  const before = (await read(story)).openings[1]?.fingerprint;
+  const [own, other] = [true, false].map((isSeen) =>
+    stage.people.find(({ characterId }) => seen?.includes(characterId) === isSeen),
+  );
+  await arrange(story, { people: [{ ...other, x: (other?.x ?? 0) + 0.4, color: 'red' }] });
+  expect((await read(story)).openings[1]?.fingerprint).toBe(before);
+  await arrange(story, { people: [{ ...own, facing: 200 }] });
+  expect((await read(story)).openings[1]?.fingerprint).not.toBe(before);
+});
+
 test('没有接上机器时，agent 得到同样的说明；写错编号、两样一起写的都不做', async () => {
   const story = await tell();
   const agent = await connectAgent(studio);

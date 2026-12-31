@@ -60,8 +60,8 @@ export interface OpeningFigure {
 }
 
 const ORDER = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth'];
-/** 从左边数第几个。 */
-function placeOf(index: number, count: number): string {
+/** 从左边数第几个。接在前面的话后面写，只有一个人时是空的。 */
+export function placeOf(index: number, count: number): string {
   if (count === 1) return '';
   if (count === 2) return index === 0 ? ' on the left' : ' on the right';
   return `, ${ORDER[index] ?? `number ${index + 1}`} from the left`;

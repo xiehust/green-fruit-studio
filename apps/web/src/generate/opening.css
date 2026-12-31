@@ -1,0 +1,14 @@
+/* 从开场图开始拍：左边是那张图，右边选怎么用。窄的时候图在上面。 */
+.start-choices {
+  display: grid;
+  gap: 10px;
+}
+
+.start-choices > img {
+  max-width: 100%;
+  max-height: 180px;
+  object-fit: contain;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+  justify-self: start;
+}

@@ -234,6 +234,24 @@ export async function extractSound(
   return true;
 }
 
+/** 把一张图做成静止的视频，正好这么多帧。给模型当第一帧用，所以几乎不压。 */
+export const holdImage = (
+  image: string,
+  output: string,
+  { width, height, fps, frames }: { width: number; height: number; fps: number; frames: number },
+  signal?: AbortSignal,
+): Promise<void> =>
+  runFfmpeg(
+    [
+      ...['-protocol_whitelist', 'file', '-loop', '1', '-framerate', String(fps), '-i', image],
+      ...['-frames:v', String(frames), '-vf', `scale=${width}:${height}:flags=lanczos,setsar=1`],
+      ...['-an', '-c:v', 'libx264', '-preset', 'fast', '-crf', '10', '-pix_fmt', 'yuv420p'],
+      ...['-map_metadata', '-1', '-movflags', '+faststart', '-f', 'mp4'],
+    ],
+    output,
+    signal,
+  );
+
 /** 画面压小，声音一点不动，帧数也一样。 */
 export const shrinkVideo = (video: string, output: string, signal?: AbortSignal): Promise<void> =>
   runFfmpeg(

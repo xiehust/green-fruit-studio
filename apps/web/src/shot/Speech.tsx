@@ -176,7 +176,8 @@ export function SpeechFooter({ speech }: { speech: Speech }) {
   const jobs = useJobs();
   const { rows, busy, problem, unconfirmed, noBudget } = speech;
   // 照标准音说的用不上配音，不请他花这份钱。
-  const isSpoken = preview?.speaking?.isUsed === true;
+  const isOpened = preview?.opening?.isUsed === true;
+  const isSpoken = preview?.speaking?.isUsed === true || isOpened;
   const ready = rows.filter((row) => !row.speech.pending && !row.speech.problem);
   const missing = ready.filter((row) => row.speech.takes.length === 0);
   // 过期的在各自的提示里重做。有好几句时，才多给一个一起重做的。
@@ -189,7 +190,9 @@ export function SpeechFooter({ speech }: { speech: Speech }) {
     <div className="speech-footer">
       {isSpoken && (
         <p className="hint">
-          这一段照标准音说，不用配音，配了也用不上。要照配音拍，在“生成”的“台词怎么拍”里换。
+          这一段{isOpened && '从开场图开始拍，'}
+          照标准音说，不用配音，配了也用不上。要照配音拍，在“生成”的
+          {isOpened ? '“从哪里开始拍”里改成照老办法拍，再换“台词怎么拍”' : '“台词怎么拍”里换'}。
         </p>
       )}
       {noBudget && <BudgetMissing workId={shot.work.id} />}
