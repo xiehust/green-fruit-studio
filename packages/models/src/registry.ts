@@ -1,7 +1,7 @@
 import { randomInt } from 'node:crypto';
 import type { KnownSettings, MinimaxSite, Scenario, SpokenDelivery } from '@green-fruit/shared';
 import type { StoredTextRequest } from './breakdown-prompt.ts';
-import { MAGI_2 } from './magi-2.ts';
+import { MAGI_2, MAGI_2_5 } from './magi-2.ts';
 import { MINIMAX_H3 } from './minimax-h3.ts';
 import { SELF_HOSTED_FASTH3, SELF_HOSTED_H3 } from './self-hosted-h3.ts';
 import { SELF_HOSTED_MAGI_2 } from './self-hosted-magi-2.ts';
@@ -9,7 +9,7 @@ import { SIMULATED_FRAME_RATE } from './simulated/frame-rate.ts';
 import type { SegmentSnapshot } from './snapshot.ts';
 import type { VoiceInput } from './sound.ts';
 import type { TextPrice } from './text-price.ts';
-import type { VendorIdentity, VideoModel, VideoSubmission } from './video.ts';
+import type { VendorIdentity, VideoModel, VideoSubmission, VideoUsage } from './video.ts';
 
 /** 模拟的一份：能力、提示词和单价用官方的，但不联网、不花钱，也不用密钥。 */
 const simulated = (model: Omit<VideoModel, 'simulated'>): VideoModel => ({
@@ -28,6 +28,7 @@ export const VIDEO_MODELS: readonly VideoModel[] = [
   simulated(MINIMAX_H3),
   simulated(MAGI_2),
   { ...MAGI_2, simulated: false },
+  { ...MAGI_2_5, simulated: false },
   { ...SELF_HOSTED_MAGI_2, simulated: false },
   { ...SELF_HOSTED_FASTH3, simulated: false },
   { ...SELF_HOSTED_H3, simulated: false },
@@ -69,6 +70,17 @@ export interface VideoInput {
   };
   scenario: Scenario;
 }
+
+/** 照提交时写定的请求，该有多少用量。白模和视频等长。 */
+export const requestedUsage = ({
+  durationSeconds,
+  imageIds,
+  previzId,
+}: Pick<VideoInput['request'], 'durationSeconds' | 'imageIds' | 'previzId'>): VideoUsage => ({
+  seconds: durationSeconds,
+  images: imageIds.length,
+  videoSeconds: previzId ? durationSeconds : 0,
+});
 
 /**
  * 自己选种子的模型，提交时给每个候选换一个新的。同一个种子会画出同一个样子，参考图又是同一个种子画的时，画面还会

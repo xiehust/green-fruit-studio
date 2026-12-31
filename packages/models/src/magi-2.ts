@@ -18,7 +18,7 @@ import {
   quote,
   say,
 } from './segment-video.ts';
-import type { VideoCapabilities, VideoModel } from './video.ts';
+import type { VideoCapabilities, VideoModel, VideoModeSpec } from './video.ts';
 
 /** 数字和写法的依据见 docs/research/magi-2-api.md。 */
 const CAPABILITIES: VideoCapabilities = {
@@ -44,7 +44,7 @@ const CAPABILITIES: VideoCapabilities = {
   },
 };
 
-/** 1080p 每秒多少分，参考素材都不另外收费。 */
+/** 1080p 每秒多少分。MAGI-2 的参考素材都不另外收费。 */
 const CENTS_PER_SECOND = { batch: 30, realtime: 50 };
 
 export const MAGI_2: Omit<VideoModel, 'simulated'> = {
@@ -258,4 +258,58 @@ export const MAGI_2_PROMPT: PromptSpec = {
   processHeading: PROCESS_HEADING,
   shotTime: SHOT_TIME,
   write: writePrompt,
+};
+
+// ---- MAGI-2.5 ----
+
+/** 2026-12-31 上线，接口和 MAGI-2 相同，能带的素材更多。依据见 docs/research/magi-2-api.md 的“MAGI-2.5”。 */
+const CAPABILITIES_2_5: VideoCapabilities = {
+  ...CAPABILITIES,
+  maxPromptLength: 20_000,
+  maxImages: 50,
+  maxVideos: 10,
+  maxAudios: 10,
+  maxFiles: 70,
+};
+
+/** 官方还没有单独的提示词指南，写法照 MAGI-2 的。 */
+const MAGI_2_5_PROMPT: PromptSpec = {
+  ...MAGI_2_PROMPT,
+  label: 'MAGI-2.5',
+  capabilities: CAPABILITIES_2_5,
+  freeImages: CAPABILITIES_2_5.maxImages,
+};
+
+/** 参考视频另外收费，每秒多少分。我们只有带着白模时才发参考视频。 */
+const REFERENCE_VIDEO_CENTS = { batch: 18, realtime: 30 };
+
+const [BATCH, REALTIME] = MAGI_2.modes as readonly [VideoModeSpec, VideoModeSpec];
+/** 供应商给的秒数最多 3 位小数。先去掉小数相乘的误差，免得多算一分。 */
+const centsOf =
+  (mode: 'batch' | 'realtime'): VideoModeSpec['cents'] =>
+  ({ seconds: length, videoSeconds = 0 }) =>
+    Math.ceil(
+      Number(
+        (length * CENTS_PER_SECOND[mode] + videoSeconds * REFERENCE_VIDEO_CENTS[mode]).toFixed(3),
+      ),
+    );
+
+export const MAGI_2_5: Omit<VideoModel, 'simulated'> = {
+  ...MAGI_2,
+  model: 'magi-2-5',
+  label: 'MAGI-2.5',
+  capabilities: CAPABILITIES_2_5,
+  prepare: (segment) => prepareVideo(MAGI_2_5_PROMPT, segment),
+  modes: [
+    {
+      ...BATCH,
+      priceNote: '每秒 0.3 元；带着白模时，白模每秒另收 0.18 元；参考图限时免费',
+      cents: centsOf('batch'),
+    },
+    {
+      ...REALTIME,
+      priceNote: '每秒 0.5 元；带着白模时，白模每秒另收 0.3 元；参考图限时免费',
+      cents: centsOf('realtime'),
+    },
+  ],
 };

@@ -39,7 +39,10 @@ async function addSandAi(page: Page) {
   await expect(panel.getByRole('status').filter({ hasText: '账户余额' })).toContainText(
     '110.50 元',
   );
-  await expect(panel.getByRole('row', { name: /MAGI-2/ })).toContainText('每秒 0.3 元');
+  await expect(panel.getByRole('row', { name: /MAGI-2 / })).toContainText('每秒 0.3 元');
+  await expect(panel.getByRole('row', { name: /MAGI-2\.5 / })).toContainText(
+    '白模每秒另收 0.18 元',
+  );
   expect(await page.content()).not.toContain(SAND_AI_KEY);
   // 已经加过，不能再加一个，直接用已有的。
   await page.getByRole('link', { name: '添加供应商' }).click();

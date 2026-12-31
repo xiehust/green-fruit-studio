@@ -6,6 +6,7 @@ import {
   findVideoModel,
   modeOf,
   resumesOnTopUp,
+  usageOf,
   type VideoModel,
 } from '@green-fruit/models';
 import {
@@ -370,11 +371,10 @@ function toPart({ shots, videoModel, videoMode, snapshot }: SegmentContent): Reg
     shots.reduce((sum, shot) => sum + shot.durationMs, 0),
   );
   const { materials } = videoModel.prepare(snapshot).request;
-  const images = materials.filter(({ kind }) => kind === 'image').length;
   return {
     shots: shots.map(({ id, number }) => ({ id, number })),
     seconds: length,
-    cents: modeOf(videoModel, videoMode).cents({ seconds: length, images }),
+    cents: modeOf(videoModel, videoMode).cents(usageOf(length, materials)),
     modelLabel: videoModel.label,
     simulated: videoModel.simulated,
     free: videoModel.free,

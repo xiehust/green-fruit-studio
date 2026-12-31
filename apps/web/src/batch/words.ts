@@ -40,10 +40,12 @@ export function describePrice({ speech, video }: BatchItem): string {
     parts.push(`配音 ${characters} 个计费字符，${own}`);
   }
   if (video) {
-    const { seconds, images, candidates, lengthCents, imageCents, cents, free } = video;
+    const { seconds, images, candidates, lengthCents, previzCents, imageCents, cents, free } =
+      video;
     if (free) return [...parts, `${seconds} 秒，不另外计费`].join('；');
+    const previz = previzCents > 0 ? `，带着的白模另加 ${formatYuan(previzCents)}` : '';
     const extra = imageCents > 0 ? `，${images} 张参考图另加 ${formatYuan(imageCents)}` : '';
-    const each = `${seconds} 秒 ${formatYuan(lengthCents)}${extra}`;
+    const each = `${seconds} 秒 ${formatYuan(lengthCents)}${previz}${extra}`;
     parts.push(candidates > 1 ? `${each}，每个 ${formatYuan(cents)} × ${candidates} 个` : each);
   }
   return parts.join('；');

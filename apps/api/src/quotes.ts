@@ -9,6 +9,7 @@ import {
   type SegmentSnapshot,
   type SpeechInput,
   speechModelOf,
+  usageOf,
   type VideoInput,
   videoModelId,
   videoModelOf,
@@ -189,7 +190,7 @@ export function assembleQuote(
   // 称呼和别名只影响提示词，提示词已经算在里面。只改了别名、提示词没有变时，报价仍然有效。
   const { names, ...filmed } = snapshot;
   const offers = [usual, ...videoModel.modes.filter((mode) => mode !== usual)].map((spec) => {
-    const cents = spec.cents({ seconds: durationSeconds, images: imageIds.length });
+    const cents = spec.cents(usageOf(durationSeconds, materials));
     const { model: name } = videoModel;
     return {
       ...describeMode(spec, runtime),

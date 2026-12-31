@@ -200,8 +200,10 @@ test('还没有预算时，在框里当场填好就能提交；别人正好设�
 test('不能选的模型写在选项下面，占满一行，不把列表往下推', async ({ page }) => {
   const problem =
     '还不能用 MAGI-2：没有密钥。请管理员在“模型”页添加供应商“Sand.ai（视频生成）”并填写密钥';
-  await changeAnswer(page, '**/api/video-models', (models: { simulated: boolean }[]) =>
-    models.map((model) => (model.simulated ? model : { ...model, available: false, problem })),
+  await changeAnswer(page, '**/api/video-models', (models: { id: string; simulated: boolean }[]) =>
+    models.map((model) =>
+      model.simulated ? model : { ...model, available: model.id !== 'magi-2', problem },
+    ),
   );
   await openBatch(page, '不能选的模型');
   const reason = dialog(page).getByRole('listitem').filter({ hasText: '还不能用 MAGI-2' });

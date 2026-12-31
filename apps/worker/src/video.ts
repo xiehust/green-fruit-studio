@@ -8,6 +8,7 @@ import {
   RateLimitedError,
   RejectedError,
   RetryLaterError,
+  requestedUsage,
   type SoundInput,
   UnreachableError,
   type VideoInput,
@@ -218,7 +219,8 @@ export async function pollVideo(context: Context, job: JobRow, vendor: VideoVend
         return;
       }
       // 没有给用量时，视频也已经在了，不能因此丢掉它：按请求的时长结算，并写明。
-      const usage = isKnown ? status.usage : requestedUsage(job);
+      const requested = requestedUsageOf(job);
+      const usage = isKnown ? { ...requested, ...status.usage } : requested;
       const cents = modeOf(model, job.video_mode).cents(usage);
       const basis = isKnown
         ? undefined
@@ -279,17 +281,14 @@ const download = (
     describe: isUsage(job, usage)
       ? undefined
       : (durationMs) =>
-          `。文件实际 ${durationMs / 1000} 秒，之前按请求的 ${requestedUsage(job).seconds} 秒结算`,
+          `。文件实际 ${durationMs / 1000} 秒，之前按请求的 ${requestedUsageOf(job).seconds} 秒结算`,
   });
 
-const requestedUsage = (job: JobRow): VideoUsage => {
-  const { durationSeconds, imageIds } = (job.input as VideoInput).request;
-  return { seconds: durationSeconds, images: imageIds.length };
-};
+const requestedUsageOf = (job: JobRow) => requestedUsage((job.input as VideoInput).request);
 
 /** 成片应该有多少秒。多数模型就是请求的，有的只能做某些帧数，会长一些。 */
 const outputSecondsOf = (job: JobRow) => {
-  const { seconds } = requestedUsage(job);
+  const { seconds } = requestedUsageOf(job);
   // 重做声音的，画面有多少帧，出来就是多少帧。
   if ((job.input as Partial<SoundInput>).source) return seconds;
   return videoModelOf(job)?.outputSeconds?.(seconds) ?? seconds;
@@ -309,7 +308,16 @@ const USAGE_TOLERANCE_SECONDS = DURATION_TOLERANCE_MS / 1000;
  * 30 秒算，会平白占掉预算；太大时还存不进数据库，任务就一直卡在那里。缺了也不能当成 0。
  */
 const isUsage = (job: JobRow, usage: Partial<VideoUsage> | undefined): usage is VideoUsage =>
-  isLengthAsRequested(job, usage) && Number.isInteger(usage?.images) && Number(usage?.images) >= 0;
+  isLengthAsRequested(job, usage) &&
+  Number.isInteger(usage?.images) &&
+  Number(usage?.images) >= 0 &&
+  isVideoAsRequested(job, usage);
+
+/** 参考视频是我们发的，知道有多长。没有给时按我们发的算，不影响别的用量。 */
+const isVideoAsRequested = (job: JobRow, usage: Partial<VideoUsage> | undefined) =>
+  usage?.videoSeconds === undefined ||
+  Math.abs(usage.videoSeconds - (requestedUsageOf(job).videoSeconds ?? 0)) <=
+    USAGE_TOLERANCE_SECONDS;
 
 const isLengthAsRequested = (job: JobRow, usage: Partial<VideoUsage> | undefined) =>
   Number(usage?.seconds) > 0 &&
@@ -320,6 +328,9 @@ function doubtOf(job: JobRow, usage: Partial<VideoUsage> | undefined): string {
   const seconds = Number(usage?.seconds);
   if (!(seconds > 0)) return '供应商没有给时长';
   if (!isLengthAsRequested(job, usage)) return `供应商说有 ${seconds} 秒，和请求的差太多`;
+  if (!isVideoAsRequested(job, usage)) {
+    return `供应商说参考视频有 ${usage?.videoSeconds} 秒，和发出去的差太多`;
+  }
   return '供应商没有给全用量';
 }
 
@@ -484,7 +495,8 @@ async function pollIntervalOf(
     .selectFrom('jobs')
     .select((eb) => eb.fn.countAll<string>().as('count'))
     .where('status', '=', 'submitted')
-    .where('model', '=', job.model)
+    // 上限按账户算，同一家的几个模型合在一起。
+    .where('provider_id', 'is not distinct from', job.provider_id)
     .where('simulated', '=', job.simulated)
     .where('video_mode', '=', job.video_mode)
     .executeTakeFirstOrThrow();

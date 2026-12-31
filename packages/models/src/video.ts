@@ -1,5 +1,11 @@
 import type { Readable } from 'node:stream';
-import type { SegmentPreview, VideoMode, VideoProtocol, VideoRequest } from '@green-fruit/shared';
+import type {
+  RequestMaterial,
+  SegmentPreview,
+  VideoMode,
+  VideoProtocol,
+  VideoRequest,
+} from '@green-fruit/shared';
 import type { SegmentSnapshot } from './snapshot.ts';
 import type { SoundSpec } from './sound.ts';
 
@@ -98,7 +104,19 @@ export function checkMaterials(
 export interface VideoUsage {
   seconds: number;
   images: number;
+  /** 参考视频一共多少秒。没有带，或者供应商没有说时不写。 */
+  videoSeconds?: number;
 }
+
+/** 要发这些素材时，该有多少用量，报价用。参考视频只有白模，和视频等长。 */
+export const usageOf = (
+  seconds: number,
+  materials: readonly Pick<RequestMaterial, 'kind'>[],
+): VideoUsage => ({
+  seconds,
+  images: materials.filter(({ kind }) => kind === 'image').length,
+  videoSeconds: materials.some(({ kind }) => kind === 'video') ? seconds : 0,
+});
 
 /** 一个视频模型的静态资料：能力、价格和提示词写法。不联网，接口服务也能用。 */
 export interface VideoModel {

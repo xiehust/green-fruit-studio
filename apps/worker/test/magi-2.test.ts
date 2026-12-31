@@ -57,6 +57,34 @@ test('带着白模：先上传视频，再写成 reference_video，价格不变'
   await expectRecordsHaveFiles(context.studio);
 }, 90_000);
 
+test('MAGI-2.5 带着白模：报价、占用和结算都算上白模的钱；用同一把密钥', async () => {
+  await choose(context.shot, 'magi-2-5');
+  expect((await context.me.preview(context.shot)).quote?.cents).toBe(CENTS);
+  await context.me.post(`/api/segments/${context.shot.segment.id}/previz`, {
+    requestId: crypto.randomUUID(),
+    code: "camera(1, { look: [0, 1, 0] })\nbeat([0, 2], '起风')",
+    replaces: null,
+  });
+  // 5 秒：出视频每秒 0.5 元，白模每秒 0.3 元。
+  expect((await context.me.preview(context.shot)).quote?.cents).toBe(400);
+  await start();
+  const job = await context.me.submitVideo(context.shot);
+  expect(job).toMatchObject({ simulated: false, modelLabel: 'MAGI-2.5', estimatedCents: 400 });
+  const done = await wait(job, 'succeeded', 60_000);
+  expect(costOf(done)).toEqual({ costCents: 400, costState: 'settled' });
+  const [generation] = [...context.fake.generations.values()];
+  expect(generation?.body).toMatchObject({ model: 'magi-2-5' });
+}, 90_000);
+
+test('没有开通 MAGI-2.5：任务失败，写明怎么办，不花钱', async () => {
+  context.fake.state.closedModels = ['magi-2-5'];
+  await choose(context.shot, 'magi-2-5');
+  await start();
+  const failed = await wait(await context.me.submitVideo(context.shot), 'failed');
+  expect(messages(failed)).toContain('还没有开通这个视频模型');
+  expect(costOf(failed)).toEqual({ costCents: 0, costState: 'released' });
+});
+
 test('模拟的和真实的任务同时进行，各找各的供应商', async () => {
   const real = await context.me.submitVideo(context.shot);
   await choose(context.shot, 'simulated:magi-2');

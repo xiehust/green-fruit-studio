@@ -2,7 +2,6 @@ import { openAsBlob } from 'node:fs';
 import type { MediaStore } from '@green-fruit/media';
 import type { VideoMode } from '@green-fruit/shared';
 import { FormData } from 'undici';
-import { MAGI_2 } from '../magi-2.ts';
 import { NotConnectedError, RefusedError } from '../text/connection.ts';
 import {
   type Download,
@@ -54,6 +53,8 @@ const LIMITS: SandAiLimits = {
 
 export interface SandAiOptions {
   runtime: ModelRuntime;
+  /** 官方的模型编号。几个模型的接口和密钥都一样。 */
+  model: string;
   key: string;
   /** 密钥属于哪个账户。换了密钥就要变。 */
   account: string;
@@ -72,9 +73,9 @@ const EXTENSIONS: Record<string, string> = {
   'video/mp4': 'mp4',
 };
 
-/** MAGI-2 官方接口。依据见 docs/research/magi-2-api.md。 */
+/** MAGI-2 和 MAGI-2.5 的官方接口。依据见 docs/research/magi-2-api.md。 */
 export function createSandAiVendor(options: SandAiOptions): VideoVendor {
-  const { runtime, key, media, assets } = options;
+  const { runtime, model, key, media, assets } = options;
   const limits = { ...LIMITS, ...options.limits };
   const ask: Ask = (request) =>
     askSandAi(runtime, key, request).catch((error) => {
@@ -108,10 +109,10 @@ export function createSandAiVendor(options: SandAiOptions): VideoVendor {
   const isBatch = options.mode === 'batch';
   const { pollIntervalMs, batchHours } = runtime.sandAi;
   const calls = isBatch
-    ? createBatchCalls(ask, { ...limits, hours: batchHours })
-    : createRealtimeCalls(ask, assets, limits);
+    ? createBatchCalls(ask, { ...limits, model, hours: batchHours })
+    : createRealtimeCalls(ask, model, assets, limits);
   return {
-    model: MAGI_2.model,
+    model,
     simulated: false,
     account: options.account,
     ...(isBatch
@@ -138,7 +139,7 @@ export function createSandAiVendor(options: SandAiOptions): VideoVendor {
     ...calls,
 
     async cancel() {
-      throw new RejectedError('MAGI-2 没有取消接口，提交之后不能取消');
+      throw new RejectedError('Sand.ai 没有取消接口，提交之后不能取消');
     },
 
     download: (resultUrl, signal) => download(resultUrl, signal, options.runtime, limits),
@@ -148,6 +149,7 @@ export function createSandAiVendor(options: SandAiOptions): VideoVendor {
 /** 实时接口：马上排队。没有防重复，也查不到没有编号的任务。 */
 function createRealtimeCalls(
   ask: Ask,
+  model: string,
   assets: AssetCache,
   limits: SandAiLimits,
 ): Pick<VideoVendor, 'submit' | 'query'> {
@@ -156,7 +158,7 @@ function createRealtimeCalls(
       const answer = await ask({
         method: 'POST',
         path: '/v2/generations',
-        body: toBody(submission),
+        body: toBody(model, submission),
         timeoutMs: limits.submitMs,
       });
       // 出错时也可能已经建好了任务，错误里带着编号，要接着查。

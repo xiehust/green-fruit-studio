@@ -97,10 +97,12 @@ export interface BatchVideo {
   /** 照着第几版白模拍。不带的为 null。 */
   previz: number | null;
   candidates: number;
-  /** 一个候选的钱，等于 lengthCents 加 imageCents。 */
+  /** 一个候选的钱，等于 lengthCents、previzCents 和 imageCents 相加。 */
   cents: number;
   /** 按时长算的部分。 */
   lengthCents: number;
+  /** 带着的白模另外收的部分。 */
+  previzCents: number;
   /** 参考图另外收的部分。 */
   imageCents: number;
   priceNote: string;
