@@ -12,15 +12,40 @@
 - 几个挨着的短镜头可以用 `arrange_shots` 合成一段，一起生成更连贯，但一处不满意要整段重做。先问主人。
 - 删除只能由主人在网页上做。
 
+## 把镜头写活
+
+写成固定机位、站着说话的镜头，拍出来人就站着不动。`action` 和 `english` 都照下面写。例子是 `english`，前一句是呆的，后一句是改好的。
+
+- **第一次出场要有设计**：先露局部，从遮挡后面出来，或者镜头追上去，最后才给脸。
+  - `林晚 stands in the doorway.`
+  - `Close on wet boots stepping over the threshold; the camera rises past a dripping coat hem and stops on 林晚's face as she pushes back her hood.`
+- **说话时手上有事**：做的事和情绪有关，开口前后都在动，嘴不要挡住。台词的字不写进来。
+  - `周野 stands and talks to 林晚.`
+  - `周野 wrings out his soaked sleeve, leans across the counter toward 林晚 while he talks, then slaps the wet cloth down.`
+- **听的人有反应**：写清哪一下让她变了，变成什么样。
+  - `林晚 listens.`
+  - `林晚 keeps wiping the glass; halfway through his words her hand stops, her eyes lift to him and her jaw tightens.`
+- **相邻镜头要换**：机位、景别、镜头怎样动，至少换两样；不要连着两个固定机位。左右站位不换。
+  - `Medium shot of 林晚. / Medium shot of 周野.`
+  - `Over 周野's shoulder, the camera pushes in on 林晚 as she backs away. / Low angle from the floor: 周野 strides past the lens and the camera whips round after him.`
+- **打斗写全四步，镜头跟着力走**：为什么动手，从哪里发力，碰到哪里，之后人和东西怎样了。
+  - `林晚 and 周野 fight.`
+  - `周野 grabs for the bag; 林晚 plants her back foot, twists her hips and drives her elbow into his ribs. He folds, crashes backwards through a stack of crates and splinters fly. The camera lunges in with the elbow, shakes on impact and drops with him to the floor.`
+- **一段里有先后**：用 `then`、`as`、`At 2 seconds` 接起来，从特写拉开也写在里面。不写 `Static`、`locked off`、`stands still`；要安静，就写镜头慢慢推近，人还有小动作。
+  - `Static shot. 林晚 sits by the window.`
+  - `Extreme close-up of a trembling cup; the camera pulls back to 林晚 by the window. At 3 seconds a car horn sounds and she turns, tea spilling over her fingers.`
+
+一个镜头只放一两件大的，5 秒里放不下就拆成两个镜头。写了 `english`，景别和镜头怎样动就只照它，`size` 和 `cameraMove` 不会再加进去，所以都要写进 `text`，两边写成一样。用别家的视频模型时，选了 `cameraMove` 会自动写成“缓慢”：要快的就把它设成 null，写在 `action` 里。
+
 ## 打斗和环境声（自部署的 H3）
 
 `read_shot` 里有 `english` 这一项时，用的就是它。中文是给主人看的，也以中文为准；`english` 是给模型看的同一个镜头。
 
-- 打斗先写好中文动作，主人认可之后，再写 `english`：`text` 按秒写谁做什么，连同站位、机位和光线；`sound` 写听得到什么，例如脚步、兵器相碰、碎石、风声。除了角色的称呼，一个中文字都不能有，会被念出来；也不要写引号和对白。
+- 打斗先写好中文动作，主人认可之后，再写 `english`：`text` 按秒写谁做什么，连同站位、景别、镜头怎样动和光线；`sound` 写听得到什么，例如脚步、兵器相碰、碎石、风声。除了角色的称呼，一个中文字都不能有，会被念出来；也不要写引号和对白。
 - **整段没有台词、每个镜头都写齐了 `english`**，做出来才有打斗声和环境声。缺一样就没有声音，`notes` 会写明缺什么。
 - 有台词的段只有配音，没有打斗声；`english` 在那里只让画面更准。所以有台词的和纯打斗的不要合成一段：用 `arrange_shots` 的 `split` 拆开，或者先把台词挪到前后的镜头。
 - 和白模一起用时，画面、站位和运镜照白模，动作的说明和声音照 `english`，白模里的按秒动作就不发了。所以先定好白模，再照着它写 `english`；白模改了动作，`english` 也跟着改，程序看不出这两样对不对得上。
-- 改了中文，`english` 就对不上了，不会拿去拍。跟着重写，不要只改一半。
+- 改了中文、景别或者运镜，`english` 就对不上了，不会拿去拍。跟着重写，不要只改一半。
 - 成片里，没有台词的镜头平常就放视频自己的声音。`read_final` 说像是有人在说话的，先不放：请主人听一遍，他说没有，再用 `edit_final` 的 `ownSound` 打开，不然重新生成。放多响是 `ownSoundVolume`。
 
 ## 生成

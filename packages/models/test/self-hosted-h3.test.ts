@@ -72,7 +72,7 @@ test('照官方的六段写：说明用英文，主人写的照原样；人和�
   expect(opening).toContain('<Subject 1>在左，<Subject 2>在右。');
   expect(opening).toContain('The video runs for exactly 11 seconds.');
   expect(shots).toEqual([
-    '[Shot 1] A medium close-up shows <Subject 1> and <Subject 2> in <Subject 3>. Action: <Subject 1>看着<Subject 2>。 The camera slowly pushes in a little. From 00:00.300 to 00:01.800, <Subject 1> (S1) says (delivery: 克制), <d>[Chinese] 陆沉，你说过会等我的！</d> The mouth is unobstructed and matches every word. The others listen with their mouths closed.',
+    '[Shot 1] A medium close-up shows <Subject 1> and <Subject 2> in <Subject 3>. Action: <Subject 1>看着<Subject 2>。 The camera pushes in. From 00:00.300 to 00:01.800, <Subject 1> (S1) says (delivery: 克制), <d>[Chinese] 陆沉，你说过会等我的！</d> The mouth is unobstructed and matches every word. The others listen with their mouths closed.',
     '[Shot 2] At 00:04.000, the shot cuts to a shot of <Subject 2> in <Subject 3>. Action: 起风。 From 00:04.300 to 00:05.800, <Subject 2> (S2) is heard as an off-screen voice-over, <d>[Chinese] 我等了，整整三年。</d> Everyone in frame keeps their mouth closed.',
     '[Shot 3] At 00:08.500, the shot cuts to a shot of <Subject 3> with no people in frame. Action: 起风。',
   ]);

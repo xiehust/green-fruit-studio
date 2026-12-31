@@ -252,6 +252,24 @@ test('加、挪、合、拆都能改回去；一次几件，有一件不行就�
   expect((await me.readEpisode(episode.id)).scenes).toHaveLength(1);
 });
 
+test('agent 写了英文之后只改运镜：说英文对不上了；一起重写就对得上', async () => {
+  const { shot } = await me.newReadyShot();
+  const edit = async (changes: object) =>
+    agent.use('edit_shot', {
+      ...{ shotId: shot.id, version: (await shotOf(shot.id)).version },
+      ...changes,
+    });
+  const english = { text: '阿栀 spins round.', sound: 'rain' };
+  const written = await edit({ cameraMove: 'static', english });
+  expect(written.text).not.toContain('对不上');
+  const moved = await edit({ cameraMove: 'tracking' });
+  expect(moved.text).toContain('英文的拍摄说明和现在的中文对不上了');
+  const { data } = await agent.use('read_shot', { shotId: shot.id });
+  expect(data.englishStale).toContain('运镜');
+  const again = await edit({ cameraMove: 'push_in', size: 'close', english });
+  expect(again.text).not.toContain('对不上');
+});
+
 test('台词的字要主人说过才能改；有录音的台词不能去掉；改回去之后台词还是原来那几句', async () => {
   const { work, character, shot } = await me.newReadyShot({ texts: ['走吧。', '好。'] });
   const { data } = await agent.use('read_shot', { shotId: shot.id });

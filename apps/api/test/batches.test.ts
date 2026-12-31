@@ -582,6 +582,16 @@ test('自部署 H3：没有台词的镜头，单个和补齐都写明做出来�
     ...{ single: [heard], batch: [[{ text: heard, speechShotId: null }], []] },
     spoken: [],
   });
+  // 早先写的英文没有记运镜，改了也照旧用；记了的，改了就要重写。
+  const { english } = await me.saveShot(await me.readShot(silent.id), { cameraMove: 'push_in' });
+  expect((await said()).single).toEqual([heard]);
+  const known = { ...english?.source, size: '', cameraMove: 'push_in' };
+  await me.saveShot(await me.readShot(silent.id), { english: { ...english, source: known } });
+  expect((await said()).single).toEqual([heard]);
+  await me.saveShot(await me.readShot(silent.id), { cameraMove: 'pan_left' });
+  expect((await said()).single).toEqual([
+    expect.stringContaining('镜头 1 的运镜改过，英文的拍摄说明对不上了'),
+  ]);
   await me.post(`/api/segments/${silent.segment.id}/video-model`, {
     ...{ videoModel: 'self-hosted-magi-2', replaces: 'self-hosted-fasth3' },
   });
