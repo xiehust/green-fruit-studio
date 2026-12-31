@@ -98,6 +98,11 @@ export const AGENT_ROUTES: ReadonlyMap<string, Guard> = new Map([
   ['GET /api/scenes/:id/stage', ANY],
   ['PATCH /api/scenes/:id/stage', ANY],
   ['GET /api/scenes/:id/stage/contact-sheet', ANY],
+  // 出图都用主人自己的机器，和别的真实任务一样，没有批准交不出去。
+  ['GET /api/scenes/:id/pictures', ANY],
+  ['POST /api/scenes/:id/pictures', ANY],
+  ['POST /api/scenes/:id/pictures/choice', ANY],
+  ['GET /api/scenes/:id/pictures/contact-sheet', ANY],
   // 分好之后会从模拟变成真的花钱的，接口里再拦。
   ['POST /api/segments/regroup/preview', ANY],
   ['POST /api/segments/regroup', ANY],
@@ -151,6 +156,8 @@ export const UNDO_ROUTES: ReadonlyMap<string, Guard> = new Map([
   ['PATCH /api/segments/:id', ANY],
   ['POST /api/segments/:id/previz/choice', ANY],
   ['PATCH /api/scenes/:id/stage', ANY],
+  ['GET /api/scenes/:id/pictures', ANY],
+  ['POST /api/scenes/:id/pictures/choice', ANY],
   ['PATCH /api/episodes/:id/final-cut', ANY],
   ['GET /api/shots/:id/jobs', ANY],
   ['POST /api/scenes/:id/move', ANY],
@@ -169,6 +176,7 @@ export const APPROVAL_ROUTES: ReadonlyMap<string, Guard> = new Map([
   ['POST /api/sounds', ANY],
   ['POST /api/looks/:id/generated-images', ANY],
   ['POST /api/locations/:id/generated-images', ANY],
+  ['POST /api/scenes/:id/pictures', ANY],
   ['POST /api/jobs/:id/cancel', ANY],
   ['POST /api/works/:id/held-jobs/confirm', ANY],
 ]);

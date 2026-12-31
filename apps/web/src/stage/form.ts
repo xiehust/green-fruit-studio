@@ -1,3 +1,4 @@
+import { completeStage } from '@green-fruit/previz';
 import {
   STAGE_ITEM_LABELS,
   STAGE_POSE_LABELS,
@@ -22,14 +23,23 @@ export const toForm = ({ note, people, shots }: StageContent): StageForm => ({
 
 /**
  * 页面上显示的：改过的照表单，没有改的照最新的。出场的人和镜头会在别处变，这时舞台的版本不变，所以每次都照最新的来列。
+ * 没有自己摆过机位的镜头照现在的人重新排，和存好之后看到的一样。
  */
 export function contentOf(form: StageForm, saved: StageContent, newest: Stage): StageContent {
-  const merged = mergeForm(form, toForm(saved), toForm(newest));
-  return {
-    note: merged.note,
-    people: newest.people.map((one) => merged[`person:${one.characterId}`] ?? one),
-    shots: newest.shots.map((one) => merged[`shot:${one.shotId}`] ?? one),
-  };
+  const old = toForm(saved);
+  const merged = mergeForm(form, old, toForm(newest));
+  const people = newest.people.map((one) => merged[`person:${one.characterId}`] ?? one);
+  const own = newest.shots.flatMap(({ shotId }) => {
+    const shot = merged[`shot:${shotId}`];
+    const isPlaced =
+      newest.placed.includes(shotId) || !sameContent(form[`shot:${shotId}`], old[`shot:${shotId}`]);
+    return shot && isPlaced ? shot : [];
+  });
+  const { shots } = completeStage(
+    { people, shots: own },
+    { shots: newest.infos, aspectRatio: newest.aspectRatio },
+  );
+  return { note: merged.note, people, shots };
 }
 
 /** 只交改过的，而且现在还在这一场里的。别的交了会被拒绝。 */

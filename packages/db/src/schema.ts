@@ -300,6 +300,8 @@ export interface StagesTable {
   scene_id: Fixed<string>;
   work_id: Fixed<string>;
   content: JSONColumnType<StageContent>;
+  /** 上一次给各段写的开场站位，按段的编号。 */
+  blockings: JSONColumnType<Record<string, string>>;
   version: number;
   /** 和 scene_id 一样时，算没有摆过。 */
   save_id: string;

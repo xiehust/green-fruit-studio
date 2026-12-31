@@ -59,7 +59,14 @@ export interface OpeningPerson {
   approvedId: string;
 }
 
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/** 存进数据库再读出来，字段的先后会变，所以不能直接比 JSON。 */
+export const toStable = (value: unknown): string =>
+  JSON.stringify(value, (_, one: unknown) =>
+    one !== null && typeof one === 'object' && !Array.isArray(one)
+      ? Object.fromEntries(Object.entries(one).toSorted(([a], [b]) => (a < b ? -1 : 1)))
+      : one,
+  );
+const same = (a: unknown, b: unknown) => toStable(a) === toStable(b);
 /** 出图之后变了什么，给人看的。没有变就是空的。now 为 null 是现在已经摆不出来，例如空景没有了。 */
 export function compareOpenings(old: OpeningSnapshot, now: OpeningSnapshot | null): string[] {
   if (!now) return ['现在缺空景或者定稿'];
@@ -145,7 +152,12 @@ export type PictureSubmission = z.input<typeof pictureSubmissionSchema>;
 /**
  * 选一张，或者不用了（null）。replaces 是看到的那次选择的编号，没有选过是 null。空景不用自己出的，就回到地点的定稿图。
  */
-const picked = { jobId: z.uuid().nullable(), replaces: z.uuid().nullable() };
+const picked = {
+  jobId: z.uuid().nullable(),
+  replaces: z.uuid().nullable(),
+  /** 改回去的时候用：照以前那一次选择的记，那时候就过期了的，改回去还是过期。 */
+  restores: z.uuid().optional(),
+};
 export const pictureChoiceSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('plate'), side: z.enum(PLATE_SIDES), ...picked }),
   z.strictObject({ kind: z.literal('opening'), shotId: z.uuid(), ...picked }),

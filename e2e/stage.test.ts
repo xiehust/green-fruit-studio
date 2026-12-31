@@ -1,7 +1,7 @@
 import type { Stage } from '@green-fruit/shared';
 import { expect, type Locator, type Page, test } from '@playwright/test';
 import { checkAccessibility, THEMES } from './accessibility.ts';
-import { choose, openReadyShot, save, shotList, stayBehind } from './support.ts';
+import { choose, openReadyShot, save, savePreviz, shotList, stayBehind } from './support.ts';
 
 /** 一场三个镜头，两个人：都在的，只写了阿栀的，只写了陆沉的。 */
 async function openStage(page: Page, name: string) {
@@ -189,6 +189,80 @@ test('别处摆过：没有写到一半的直接换上；写到一半的保存�
   const { people } = await read();
   expect(people.find((one) => one.characterId === characterId)?.x).toBe(-2);
   expect(people.find((one) => one.characterId === otherId)?.z).toBeCloseTo((b?.z ?? 0) - 0.1);
+});
+
+test('拖错了能一步步撤回，也能全部放弃；拖出图外停在边上', async ({ page }) => {
+  const { read } = await openStage(page, '舞台撤回');
+  const before = await read();
+  const undo = page.getByRole('button', { name: '撤回上一步' });
+  await expect(undo).toBeDisabled();
+  const person = page.getByRole('slider', { name: '阿栀的位置' });
+  const at = () => person.getAttribute('aria-valuetext');
+  const start = await at();
+  await drag(page, person, 40, 0);
+  const moved = await at();
+  expect(moved).not.toBe(start);
+  // 一直拖到图外面去。
+  await drag(page, person, 0, -900);
+  const far = Number(/前后 (-?[\d.]+)/.exec((await at()) ?? '')?.[1]);
+  expect(far).toBeGreaterThan(-4);
+  await undo.click();
+  expect(await at()).toBe(moved);
+  await page.keyboard.press('Control+z');
+  expect(await at()).toBe(start);
+  await expect(undo).toBeDisabled();
+
+  await drag(page, person, 40, 0);
+  await page.getByRole('button', { name: '放弃没保存的' }).click();
+  expect(await at()).toBe(start);
+  await expect(page.getByText('有未保存的修改')).toHaveCount(0);
+  expect((await read()).version).toBe(before.version);
+});
+
+test('镜头页上拖好的站位不换；后来加的镜头提醒一声，点一下写好；有白模的写明照白模拍', async ({
+  page,
+}) => {
+  const { read, create, change, sceneId, shotId, characterId, lookId } = await openStage(
+    page,
+    '舞台站位',
+  );
+  const shots = (await read()).infos;
+  const read_ = async (id: string) => (await page.request.get(`/api/shots/${id}`)).json();
+  const own = '阿栀在最右边，面向镜头。';
+  const { segment } = await read_(shots[1]?.shotId ?? '');
+  await change(`/api/segments/${segment.id}`, segment.version, { blocking: own });
+  await page.getByRole('slider', { name: '陆沉的位置' }).focus();
+  await page.keyboard.press('ArrowRight');
+  await save(page);
+  await expect(page.getByText('镜头 2 的“开场站位”没有换：是你自己写的')).toBeVisible();
+  expect((await read_(shots[1]?.shotId ?? '')).segment.blocking).toBe(own);
+
+  const added = await create(`/api/scenes/${sceneId}/shots`, {});
+  await change(`/api/shots/${added.id}`, 1, { cast: [{ characterId, lookId }] });
+  await expect(page.getByText('镜头 4 的“开场站位”和舞台对不上')).toBeVisible();
+  await page.getByRole('button', { name: '照舞台写好' }).click();
+  await expect(page.getByText('镜头 4 的“开场站位”和舞台对不上')).toHaveCount(0);
+  expect((await read_(added.id)).segment.blocking).toMatch(/^阿栀在/);
+
+  await expect(page.getByText('这个镜头有白模')).toHaveCount(0);
+  await savePreviz(
+    page,
+    shotId,
+    "person('阿栀', { at: [0, 0] }); camera(1, { look: [0, 1, 0], distance: 4 })",
+  );
+  await expect(page.getByText('这个镜头有白模，拍的时候照白模')).toBeVisible();
+});
+
+test('窄的窗口：拖俯视图的时候，站位图一直看得见', async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await openStage(page, '舞台窄');
+  const person = page.getByRole('slider', { name: '阿栀的位置' });
+  await person.scrollIntoViewIfNeeded();
+  await expect(still(page, 1)).toBeInViewport({ ratio: 0.95 });
+  await expect(person).toBeInViewport({ ratio: 1 });
+  const before = await drawn(still(page, 1));
+  await drag(page, person, 30, 0);
+  await expect.poll(() => drawn(still(page, 1))).toBeGreaterThan(before);
 });
 
 test('没有人、没有镜头时说明先做什么；两种颜色都看得清', async ({ page }) => {

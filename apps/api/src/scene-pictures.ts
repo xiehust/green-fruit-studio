@@ -44,6 +44,7 @@ import {
   type ShotOpening,
   type Stage,
   type StyleType,
+  toStable,
 } from '@green-fruit/shared';
 import type { Kysely, Transaction } from 'kysely';
 import type { z } from 'zod';
@@ -163,7 +164,7 @@ export async function planPictures(
         isReady
           ? [
               key,
-              recipe.input,
+              toStable(recipe.input),
               recipe.write(''),
               machine.model.id,
               machine.provider.id,
@@ -313,7 +314,9 @@ export async function planPictures(
           aspectRatio: stage.aspectRatio,
           opening: snapshot,
           still: {
-            people: stage.people.filter(({ characterId }) => visible.includes(characterId)),
+            people: visible.flatMap(
+              (id) => stage.people.find(({ characterId }) => characterId === id) ?? [],
+            ),
             shot,
           },
         },
@@ -479,8 +482,9 @@ async function readChoices(db: Kysely<Database>, sceneId: string, shotIds: reado
 // ---- 出图 ----
 
 type Submission = z.output<typeof pictureSubmissionSchema>;
-export const keyOfItem = (item: Submission['items'][number]) =>
-  item.kind === 'plate' ? item.side : item.shotId;
+export const keyOfItem = (
+  item: { kind: 'plate'; side: string } | { kind: 'opening'; shotId: string },
+) => (item.kind === 'plate' ? item.side : item.shotId);
 const slotsOf = ({ plates, openings }: Plan['view']) =>
   new Map<string, PictureSlot>([
     ...plates.map((plate) => [plate.side, plate] as const),
@@ -593,7 +597,10 @@ export async function choosePicture(
     }
     // 主人看着现在的样子选的，所以照现在的记；现在摆不出来的，照出图那时候的。
     const made = jobId ? inputs.get(jobId) : undefined;
-    const basis = jobId && (now.get(own) ?? made?.opening ?? made?.plate ?? null);
+    const basis =
+      jobId &&
+      ((choice.restores && (await readOldBasis(trx, choice.restores, jobId))) ||
+        (now.get(own) ?? made?.opening ?? made?.plate ?? null));
     await trx
       .insertInto('picture_choices')
       .values({
@@ -606,4 +613,55 @@ export async function choosePicture(
       })
       .execute();
   });
+}
+
+async function readOldBasis(
+  db: Kysely<Database>,
+  choiceId: string,
+  jobId: string,
+): Promise<object | null> {
+  const row = await db
+    .selectFrom('picture_choices')
+    .select('basis')
+    .where('id', '=', choiceId)
+    .where('job_id', '=', jobId)
+    .executeTakeFirst();
+  return row?.basis ?? null;
+}
+
+// ---- 给别处用的 ----
+
+/** 提出来的时候和现在比，变了什么。basis 是 planPictures 的 now 里的。 */
+export function describePictureChanges(old: object | null, now: object | null): string[] {
+  if (!old || !now) return now ? [] : ['现在摆不出来了'];
+  return 'people' in old
+    ? compareOpenings(old as OpeningSnapshot, now as OpeningSnapshot)
+    : comparePlates(old as PlateBasis, now as PlateBasis);
+}
+
+/** 这几场、这几个镜头上有几张空景和开场图、选过几次。删掉之前、改回去之前要看。没有时是 null。 */
+export async function countPictures(
+  db: Kysely<Database>,
+  { sceneIds, shotIds }: { sceneIds: readonly string[]; shotIds: readonly string[] },
+): Promise<{ made: number; chosen: number } | null> {
+  const made = await db
+    .selectFrom('jobs')
+    .select('id')
+    // 没有画成的不算。不收钱，也没有东西要留。
+    .where('status', 'not in', ['failed', 'cancelled'])
+    .where((eb) =>
+      eb.or([
+        eb('scene_id', '=', anyOf([...sceneIds])),
+        eb('opening_shot_id', '=', anyOf([...shotIds])),
+      ]),
+    )
+    .execute();
+  const chosen = await db
+    .selectFrom('picture_choices')
+    .select('id')
+    .where((eb) =>
+      eb.or([eb('scene_id', '=', anyOf([...sceneIds])), eb('shot_id', '=', anyOf([...shotIds]))]),
+    )
+    .execute();
+  return made.length + chosen.length > 0 ? { made: made.length, chosen: chosen.length } : null;
 }

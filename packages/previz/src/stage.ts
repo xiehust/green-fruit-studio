@@ -304,10 +304,33 @@ function fitCrop({ x, y, width }: PlateCrop, tallOf: (width: number) => number):
 
 /** 看舞台时要写明的。 */
 export interface StageNotes {
-  /** 每个镜头里看得到谁，按镜头。 */
+  /** 每个镜头里看得到谁，按镜头，先后和 shots 一样。 */
   seen: Map<string, SeenPerson[]>;
-  /** 左右反了的：a 平常在 b 的左边（在 shotId 里是这样），在 flipped 里到了右边。 */
-  flips: { a: string; b: string; shotId: string; flipped: string }[];
+  /**
+   * 左右反了的：a 平常在 b 的左边（在 shotId 里是这样），在 flipped 里到了右边。byCamera：机位过了轴线；不是的，是人在
+   * 那个镜头里换了边，机位没有错。
+   */
+  flips: { a: string; b: string; shotId: string; flipped: string; byCamera: boolean }[];
+  /** 两个人谁在左边，照最早看得清的那个镜头。写在 pairOf 里。 */
+  sides: Map<string, { left: string; shotId: string }>;
+}
+export const pairOf = (one: string, other: string) => [one, other].sort().join(' ');
+/** 从 at 看过去，a 是不是在 b 的左边。只看地上的位置。 */
+export function isLeftOf(
+  a: { x: number; z: number },
+  b: { x: number; z: number },
+  at: { x: number; z: number },
+): boolean {
+  return (b.x - a.x) * (at.z - a.z) - (b.z - a.z) * (at.x - a.x) > 0;
+}
+/** 机位在地上的哪里。 */
+export function cameraSpot(
+  camera: StageCamera,
+  standing: readonly Standing[],
+): { x: number; z: number } {
+  const [x, , z] = aimOf(camera, standing);
+  const angle = radians(camera.angle);
+  return { x: x + Math.sin(angle) * camera.distance, z: z + Math.cos(angle) * camera.distance };
 }
 /** 两个人在画面里离得这么近，分不出谁左谁右。 */
 const CLEARLY = 0.12;
@@ -320,24 +343,41 @@ export function reviewStage(
   const seen = new Map(
     shots.map((shot) => [shot.shotId, seenIn(stageTrack(people, shot, aspectRatio), people, shot)]),
   );
-  const sides = new Map<string, { shotId: string; isLeft: boolean }>();
+  const sides: StageNotes['sides'] = new Map();
   const flips: StageNotes['flips'] = [];
   for (const [shotId, own] of seen) {
-    for (const [index, one] of own.entries()) {
-      for (const other of own.slice(index + 1)) {
-        if (Math.abs(other.x - one.x) < CLEARLY) continue;
-        const [low = '', high = ''] = [one.characterId, other.characterId].sort();
-        const isLeft = low === one.characterId;
-        const known = sides.get(`${low} ${high}`);
-        if (!known) sides.set(`${low} ${high}`, { shotId, isLeft });
-        else if (known.isLeft !== isLeft) {
-          const [a, b] = known.isLeft ? [low, high] : [high, low];
-          flips.push({ a, b, shotId: known.shotId, flipped: shotId });
+    for (const [index, { characterId: left, x }] of own.entries()) {
+      for (const { characterId: right, x: other } of own.slice(index + 1)) {
+        if (Math.abs(other - x) < CLEARLY) continue;
+        const known = sides.get(pairOf(left, right));
+        if (!known) sides.set(pairOf(left, right), { left, shotId });
+        else if (known.left !== left) {
+          flips.push({
+            ...{ a: right, b: left, shotId: known.shotId, flipped: shotId },
+            byCamera: isByCamera({ people, shots }, right, left, known.shotId, shotId),
+          });
         }
       }
     }
   }
-  return { seen, flips };
+  return { seen, flips, sides };
+}
+
+/** 人要是还站在原来那个镜头里的地方，从这个机位看左右也是反的，就是机位的事。 */
+function isByCamera(
+  { people, shots }: Pick<StageContent, 'people' | 'shots'>,
+  a: string,
+  b: string,
+  shotId: string,
+  flipped: string,
+): boolean {
+  const find = (id: string) => shots.find((shot) => shot.shotId === id);
+  const [before, now] = [find(shotId), find(flipped)];
+  if (!before || !now) return true;
+  const standing = standingIn(people, before);
+  const [one, other] = [a, b].map((id) => standing.find((own) => own.characterId === id));
+  if (!one || !other) return true;
+  return !isLeftOf(one, other, cameraSpot(now.camera, standingIn(people, now)));
 }
 
 // ---- 程序先排的 ----

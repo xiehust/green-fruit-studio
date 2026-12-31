@@ -1,6 +1,7 @@
 import { reviewStage } from '@green-fruit/previz';
 import {
   type ContactSheet,
+  PLATE_SIDES,
   PREVIZ_FRAMES_MAX,
   type SavedStage,
   STAGE_COLORS,
@@ -50,6 +51,13 @@ export const stageInputSchema = z.strictObject({
             height: amount,
             lens: amount,
           })
+          .optional(),
+        plate: z
+          .strictObject({
+            side: z.enum(PLATE_SIDES).optional(),
+            crop: z.strictObject({ x: z.number(), y: z.number(), width: z.number() }).optional(),
+          })
+          .nullable()
           .optional(),
         actors: z
           .array(
@@ -111,7 +119,10 @@ async function describe(call: Call, stage: Stage, from: number) {
     return {
       number: info?.number,
       action: cut(info?.action ?? '', 40),
+      // 拍的时候照白模，舞台管不到。
+      ...(info?.hasPreviz ? { hasPreviz: true } : {}),
       camera: { aims: aims.map(nameOf), ...camera },
+      ...(shot.plate ? { plate: shot.plate } : {}),
       ...(shot.actors.length > 0
         ? {
             actors: shot.actors.map(({ characterId, ...one }) => ({
@@ -160,8 +171,8 @@ function notesOf(stage: Stage, nameOf: (id: string) => string): string[] {
   const numberOf = (id: string) => stage.infos.find(({ shotId }) => shotId === id)?.number;
   return [
     ...flips.map(
-      ({ a, b, shotId, flipped }) =>
-        `镜头 ${numberOf(shotId)} 里${nameOf(a)}在${nameOf(b)}左边，镜头 ${numberOf(flipped)} 里反了：机位过了轴线`,
+      ({ a, b, shotId, flipped, byCamera }) =>
+        `镜头 ${numberOf(shotId)} 里${nameOf(a)}在${nameOf(b)}左边，镜头 ${numberOf(flipped)} 里反了：${byCamera ? '机位过了轴线' : '人在这个镜头里换了边，要让观众看到他走过去，不然挪回来'}`,
     ),
     ...stage.infos.flatMap(({ shotId, number, cast }) => {
       const visible = (seen.get(shotId) ?? []).map(({ characterId }) => characterId);
@@ -205,7 +216,7 @@ export async function saveStage(
       ...before.people.find(({ characterId }) => characterId === idOf(who)),
       ...own,
     })),
-    shots: shots.map(({ number: wanted, camera, actors }): StageShot => {
+    shots: shots.map(({ number: wanted, camera, plate, actors }): StageShot => {
       const info = before.infos.find((one) => one.number === wanted);
       const old = before.shots.find(({ shotId }) => shotId === info?.shotId);
       if (!old) {
@@ -213,8 +224,11 @@ export async function saveStage(
         throw new ApiError(400, 'invalid_input', `这一场没有镜头 ${wanted}，有：${known}`);
       }
       const { aims, ...rest } = camera ?? {};
+      // null 是不自己定了，照机位算。
+      const behind = plate === undefined ? old.plate : (plate ?? undefined);
       return {
         shotId: old.shotId,
+        ...(behind ? { plate: behind } : {}),
         // 没有写的项不在里面，不会把原来的盖掉。
         camera: {
           ...old.camera,
@@ -260,7 +274,7 @@ export async function saveStage(
         })),
         {
           ...{ kind: 'stage' as const, sceneId, saveId: activityId },
-          before: { note: before.note, people: before.people, shots: before.shots },
+          before: saved.before,
           beforeSaveId: before.saveId,
         },
       ],

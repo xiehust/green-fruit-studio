@@ -4,6 +4,7 @@ import { type Kysely, sql, type Transaction } from 'kysely';
 import { anyOf } from './any-of.ts';
 import { fingerprintOf } from './freshness.ts';
 import { describeTurnsReal, findBusy, type Obstacle } from './regroup.ts';
+import { countPictures } from './scene-pictures.ts';
 
 type Row = Record<string, unknown> & { id: string };
 type ShotRow = Record<string, unknown> & { shot_id: string };
@@ -35,6 +36,11 @@ export interface BeforeRescript extends EpisodeRows {
   previzes?: { id: string; segment_id: string }[];
   /** 各场的舞台。场删掉时跟着没有，撤销时放回来。有舞台之前存下的没有这一项。 */
   stages?: Record<string, unknown>[];
+  /** 空景和开场图是给哪一场、哪个镜头出的，选过哪几张。有它们之前存下的没有这一项。 */
+  pictures?: {
+    links: { id: string; scene_id: string | null; opening_shot_id: string | null }[];
+    choices: Record<string, unknown>[];
+  };
 }
 
 export async function readRows(db: Kysely<Database>, episodeId: string): Promise<EpisodeRows> {
@@ -173,6 +179,10 @@ export async function whyNotUndo(
     if (staged) {
       return { text: '换剧本时新加的一场已经摆了舞台，撤销之后就没有了', place: null };
     }
+    if (await countPictures(db, { sceneIds: added('scenes'), shotIds: added('shots') })) {
+      const text = '换剧本时新加的场或镜头已经出过空景、开场图，撤销之后就选不回来了';
+      return { text, place: null };
+    }
     // 换剧本时接着用了以前的一段，撤销会让它又不再用。
     const membersOf = ({ shots }: EpisodeRows, id: string) =>
       shots.flatMap((shot) => (shot.segment_id === id ? shot.id : [])).join();
@@ -227,7 +237,14 @@ export async function findUndoable(
       break;
     }
     found.push(before);
-    const { links: _, selections: __, previzes: ___, stages: ____, ...restored } = before;
+    const {
+      links: _,
+      selections: __,
+      previzes: ___,
+      stages: ____,
+      pictures: _____,
+      ...restored
+    } = before;
     state = restored;
   }
   return found;
@@ -288,6 +305,23 @@ export async function readStageRows(
     select to_jsonb(stages) as row from stages
       where scene_id in (select id from scenes where episode_id = ${episodeId})`.execute(db);
   return rows.map(({ row }) => row);
+}
+
+/** 这一集的空景和开场图，场和镜头删掉时会断开。 */
+export async function readPictureRows(
+  db: Kysely<Database>,
+  episodeId: string,
+): Promise<NonNullable<BeforeRescript['pictures']>> {
+  const scenes = sql`select id from scenes where episode_id = ${episodeId}`;
+  const shots = sql`select id from shots where scene_id in (${scenes})`;
+  const links = await sql<NonNullable<BeforeRescript['pictures']>['links'][number]>`
+    select id, scene_id, opening_shot_id from jobs
+      where scene_id in (${scenes}) or opening_shot_id in (${shots})`.execute(db);
+  const choices = await sql<{ row: Record<string, unknown> }>`
+    select to_jsonb(picture_choices) as row from picture_choices
+      where scene_id in (${scenes}) or shot_id in (${shots})
+      order by created_at, id`.execute(db);
+  return { links: links.rows, choices: choices.rows.map(({ row }) => row) };
 }
 
 /** 换剧本会改的列，撤销时改回去。别的列没有变。 */
@@ -378,6 +412,17 @@ export async function restoreRows(
   if (before.stages && before.stages.length > 0) {
     // 场还在的，舞台也还在，之后可能又摆过，不动。
     await sql`${insertRows('stages', before.stages)} on conflict do nothing`.execute(trx);
+  }
+  if (before.pictures) {
+    const { links, choices } = before.pictures;
+    await sql`
+      update jobs set scene_id = old.scene_id, opening_shot_id = old.opening_shot_id
+      from jsonb_to_recordset(${toJson(links)})
+        as old (id uuid, scene_id uuid, opening_shot_id uuid)
+      where jobs.id = old.id`.execute(trx);
+    if (choices.length > 0) {
+      await sql`${insertRows('picture_choices', choices)} on conflict do nothing`.execute(trx);
+    }
   }
   if (before.selections.length > 0) {
     await trx

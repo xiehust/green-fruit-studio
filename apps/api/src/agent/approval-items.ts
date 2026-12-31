@@ -44,6 +44,7 @@ export type RehearsedJob = Pick<
   | 'estimated_cents'
   | 'segment_id'
   | 'location_id'
+  | 'opening_shot_id'
   | 'shot_id'
   | 'input'
   | 'prompt_job_id'
@@ -54,6 +55,7 @@ export const readRehearsed = (db: Kysely<Database>, approvalId: string): Promise
     .selectFrom('jobs')
     .select(['kind', 'request_id', 'model', 'model_label', 'simulated', 'estimated_cents'])
     .select(['segment_id', 'location_id', 'shot_id', 'input', 'prompt_job_id', 'final_input'])
+    .select('opening_shot_id')
     .where('approval_id', '=', approvalId)
     .orderBy('id')
     .execute();
@@ -260,6 +262,40 @@ export function imageEntry(
       isPriceUnknown: false,
       warnings: uploadNote ? [uploadNote] : [],
       target: { page: kind, id },
+      hasDetails: true,
+    },
+    details,
+  ];
+}
+
+/** 给一场出的空景，或者给一个镜头出的开场图。 */
+export function pictureEntry(
+  { sceneId, where }: { sceneId: string; where: string | null },
+  images: readonly RehearsedJob[],
+): Entry {
+  const [image] = images;
+  if (!image) throw new Error('试做的时候没有出图');
+  const { title, basis, opening } = image.input as ImageInput;
+  const details = imageDetails(image);
+  const people = opening?.people.map(({ name }) => name) ?? [];
+  return [
+    {
+      name: title,
+      note: where ?? '',
+      modelLabel: image.model_label,
+      simulated: image.simulated,
+      free: isFreeJob(image),
+      how: [
+        `${images.length} 张`,
+        ...(opening ? [people.length > 0 ? `画${people.join('、')}` : '画面里没有人'] : []),
+        basis,
+      ].join(' · '),
+      consoleUrl: null,
+      makes: { kind: 'image', count: images.length },
+      cents: images.reduce((sum, job) => sum + job.estimated_cents, 0),
+      isPriceUnknown: false,
+      warnings: [],
+      target: { page: 'stage', id: sceneId },
       hasDetails: true,
     },
     details,

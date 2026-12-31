@@ -47,6 +47,7 @@ import {
   findUndoTurnsReal,
   hashOf,
   readLinks,
+  readPictureRows,
   readRows,
   readStageRows,
   restoreRows,
@@ -504,6 +505,7 @@ async function apply(
     lineIds: rows.lines.flatMap((line) => (keptLines.has(line.id) ? [] : line.id)),
   });
   const stages = await readStageRows(trx, state.episodeId);
+  const pictures = await readPictureRows(trx, state.episodeId);
   const removed = await readSpendingOfShots(trx, withoutSharedSegments(removedShots, oldShots));
 
   const actions = target.scenes.flatMap((scene) =>
@@ -525,7 +527,7 @@ async function apply(
   return {
     state,
     omitted: target.omitted,
-    before: { ...rows, ...links, stages },
+    before: { ...rows, ...links, stages, pictures },
     summary,
     actions,
     fingerprint: fingerprintOf([
@@ -919,13 +921,15 @@ export async function undoRescript(
       const place = why.place ? { place: why.place } : {};
       throw new ApiError(409, 'version_conflict', why.text, place);
     }
-    const { links, selections, previzes, stages, ...before } = found.before as BeforeRescript;
+    const { links, selections, previzes, stages, pictures, ...before } =
+      found.before as BeforeRescript;
     await restoreRows(trx, episodeId, {
       ...before,
       links,
       selections,
       ...(previzes ? { previzes } : {}),
       ...(stages ? { stages } : {}),
+      ...(pictures ? { pictures } : {}),
     });
     // 前一次换剧本之后没有改过的，现在又回到了那时的样子，仍然能接着撤销。
     const previous = all.find((row) => row.undone_at === null && row.id !== id);

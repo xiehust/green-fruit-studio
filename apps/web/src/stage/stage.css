@@ -6,6 +6,16 @@
   align-items: baseline;
 }
 
+.stand-undo {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.stand-title > .muted {
+  flex-basis: 100%;
+}
+
 .stand-both {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -205,7 +215,7 @@
 }
 
 .stand-still[data-ratio="9:16"] {
-  max-height: 44vh;
+  max-height: 36vh;
   aspect-ratio: 768 / 1344;
   object-fit: contain;
 }
@@ -354,5 +364,18 @@
   .stand-both,
   .stand-both[data-ratio="9:16"] {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* 站位图排到上面，拖下面的时候一直看得到。 */
+  .stand-both > :last-child {
+    position: sticky;
+    top: -20px;
+    z-index: 5;
+    order: -1;
+  }
+
+  .stand-both .stand-still {
+    max-height: 26vh;
+    object-fit: contain;
   }
 }

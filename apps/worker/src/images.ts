@@ -157,6 +157,15 @@ async function drawStill(
   },
 ): Promise<Uint8Array> {
   const { db, media, signal } = context;
+  // 机器没有开的时候会一试再试，贴好过的就用那一张。
+  const known = await db
+    .selectFrom('job_files')
+    .select('media_id')
+    .where('job_id', '=', job.id)
+    .where('role', '=', 'material')
+    .where('position', '=', 1)
+    .executeTakeFirst();
+  if (known) return readFile(media.localPath(known.media_id));
   const size = PREVIZ_SIZES[aspectRatio];
   const [figures] = await drawStills(
     [encodeTrack(stageTrack(still.people, still.shot, aspectRatio))],
@@ -180,16 +189,12 @@ async function drawStill(
         ...{ width: info.width, height: info.height },
       })
       .execute();
-    // 上次准备到一半停下的，用新画的这一张。
     await trx
       .insertInto('job_files')
       .values({
         ...{ job_id: job.id, work_id: job.work_id, role: 'material', position: 1 },
         media_id: id,
       })
-      .onConflict((conflict) =>
-        conflict.columns(['job_id', 'role', 'position']).doUpdateSet({ media_id: id }),
-      )
       .execute();
   });
   return bytes;
