@@ -522,7 +522,9 @@ test('只用键盘选模型、换方式、确认并提交', async ({ page }) => 
   await panel(page).getByLabel('视频模型').focus();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('option', { name: 'MAGI-2', exact: true })).toBeVisible();
+  // 最后一个是 MAGI-2.5，它上面的是 MAGI-2。
   await page.keyboard.press('End');
+  await page.keyboard.press('ArrowUp');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('alertdialog')).toBeVisible();
   await page.keyboard.press('Tab');

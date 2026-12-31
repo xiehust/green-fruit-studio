@@ -1328,7 +1328,8 @@ test('视频模型用不了时，作品设置里的链接直接到视频那一�
   );
   await page.reload();
   const { pathname } = new URL(page.url());
-  await page.getByRole('link', { name: '去“模型”页' }).click();
+  // 用不了的模型各有一行，链接都一样。
+  await page.getByRole('link', { name: '去“模型”页' }).first().click();
   await expect(page).toHaveURL(/\/models\/video\?from=/);
   await page.getByRole('link', { name: '回到作品设置' }).first().click();
   await expect(page).toHaveURL(new RegExp(`${pathname}$`));
