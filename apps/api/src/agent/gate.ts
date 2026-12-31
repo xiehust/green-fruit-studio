@@ -102,6 +102,8 @@ export const AGENT_ROUTES: ReadonlyMap<string, Guard> = new Map([
   // 提交的都经过 submitJobs，没有主人批准的真实任务在那里拒绝；真实的任务也不能由它取消。
   ['POST /api/batches/quote', ANY],
   ['POST /api/batches', ANY],
+  // 标准音只能看：做一段、听过定稿都由主人在网页上做，agent 听不到声音。
+  ['GET /api/characters/:id/reference-voice', ANY],
   ['POST /api/sounds/quote', ANY],
   ['POST /api/sounds', ANY],
   ['GET /api/batches/:id', ANY],

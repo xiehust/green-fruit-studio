@@ -6,6 +6,7 @@ import {
   describeDelivery,
   ENGLISH_SOURCE_LABELS,
   type EnglishSource,
+  type EnglishTone,
   type Episode,
   type EpisodeProgress,
   englishSourceOf,
@@ -52,10 +53,6 @@ const SHOT_LABELS = {
   english: '英文的拍摄说明',
 };
 const fields = shotChangesSchema.shape;
-const choices = (labels: Record<string, string>) =>
-  Object.entries(labels)
-    .map(([value, label]) => `${value} ${label}`)
-    .join('、');
 
 const versionSchema = z.int().positive();
 const afterSchema = z.uuid().nullable().describe('放在哪一个后面，null 是最前面');
@@ -210,7 +207,7 @@ export const shotTools: Tool[] = [
             Object.keys(SHOT_TEXT_LABELS).map((field) => [field, shot[field as 'action']]),
           ),
           ...(shot.english || preview.readsEnglish
-            ? { english: shot.english && { text: shot.english.text, sound: shot.english.sound } }
+            ? { english: shot.english && withoutSource(shot.english) }
             : {}),
           ...(shot.english && staleOf(shot).length > 0
             ? { englishStale: `写好之后改过${staleOf(shot).join('、')}，要重写 english` }
@@ -284,7 +281,7 @@ export const shotTools: Tool[] = [
   writeTool({
     name: 'edit_shot',
     title: '改一个镜头',
-    description: `改画面、出场的人、台词和站位，只填要改的，没有填的不变。动作写看得见的，用角色的称呼。改台词的字、加台词要主人说过，并填 owner_words；已经有配音的台词不能去掉，请主人在网页上删。景别：${choices(SHOT_SIZE_LABELS)}。运镜：${choices(CAMERA_MOVE_LABELS)}。`,
+    description: `改画面、出场的人、台词和站位，只填要改的，没有填的不变。动作写看得见的，用角色的称呼。改台词的字、加台词要主人说过，并填 owner_words；已经有配音的台词不能去掉，请主人在网页上删。运镜里 pan、tilt 是原地摇，truck、pedestal 是整个平移、升降，arc 是环绕。`,
     input: z.strictObject({
       shotId: z.uuid(),
       version: versionSchema.optional().describe('read_shot 读到的，改下面这些时必填'),
@@ -298,11 +295,18 @@ export const shotTools: Tool[] = [
       eyeline: fields.eyeline,
       focus: fields.focus,
       english: z
-        .strictObject({ text: z.string().optional(), sound: z.string() })
+        .strictObject({
+          text: z.string().optional(),
+          sound: z.string(),
+          tones: z
+            .array(z.strictObject({ lineId: z.uuid(), tone: z.string().min(1) }))
+            .min(1)
+            .optional(),
+        })
         .nullable()
         .optional()
         .describe(
-          '给自部署 H3 看的英文，先写好中文再写。text 写全动作（几秒做什么，从这个镜头开头算）、站位、光线、景别和镜头怎样动（写了就只照它，size 和 cameraMove 不再加），sound 写要有的声音，只写它就不填 text。提到的人要在 cast 里，或者这个镜头有他的画外音；只有称呼能用中文，不要引号和对白。整段没有台词、每个镜头都有，才拍得出声音；中文改了要重写',
+          '给自部署 H3 看的英文，先写好中文再写。text 写全动作（几秒做什么，从这个镜头开头算）、站位、光线、景别和镜头怎样动（写了就只照它，size 和 cameraMove 不再加），sound 写要有的声音，tones 写每句的语气，重说台词时用；只写这两样就不填 text。提到的人要在 cast 里，或者这个镜头有他的画外音；只有称呼能用中文，不要引号和对白。整段没有台词、每个镜头都有，才拍得出声音；中文改了要重写',
         ),
       cast: fields.cast.describe('完整的一份'),
       lines: z
@@ -417,7 +421,7 @@ export const shotTools: Tool[] = [
             '英文的拍摄说明和现在的中文对不上了，不会拿去拍，要重写 english。',
           // 有台词的锁着配音拍，用不上写的声音。
           english && english.text === undefined && !hasOther && after.lines.length > 0
-            ? '只改了要有的声音，拍好的视频不会过期。要补现场声，用 quote 的 sound 看。'
+            ? '只改了声音和语气，拍好的视频不会过期。要补声音，用 quote 的 sound 看。'
             : '原来的候选可能过期了，用 read_shot 看；要重新生成先用 quote 报价。',
         ]
           .filter(Boolean)
@@ -598,15 +602,23 @@ async function requireLineRules(
   }
 }
 
-/** 只改声音的，原来写的英文和它照着的中文都不动。 */
-const withSource = (
-  { text, sound }: { text?: string | undefined; sound: string },
+/** 只改声音和语气的，原来写的英文和它照着的中文都不动；没有写语气的，留着原来的。 */
+function withSource(
+  {
+    text,
+    sound,
+    tones,
+  }: Pick<ShotEnglish, 'sound'> & { text?: string | undefined; tones?: EnglishTone[] | undefined },
   { english: old }: Shot,
   source: EnglishSource,
-): ShotEnglish =>
-  text === undefined && old?.text
-    ? { text: old.text, sound, source: old.source }
-    : { text: text ?? '', sound, source };
+): ShotEnglish {
+  const kept = tones ?? old?.tones;
+  const rest = { sound, ...(kept ? { tones: kept } : {}) };
+  return text === undefined && old?.text
+    ? { text: old.text, ...rest, source: old.source }
+    : { text: text ?? '', ...rest, source };
+}
+const withoutSource = ({ source: _, ...rest }: ShotEnglish) => rest;
 
 /** 写好英文之后，中文又改了哪几样。没有写英文的为空。 */
 const staleOf = (shot: Shot): string[] =>
@@ -633,7 +645,11 @@ const toWords = (shot: Shot, names: Map<string, string>): Record<string, unknown
   ...shot,
   english:
     shot.english &&
-    `${shot.english.text || '（只写了声音）'}\n声音：${shot.english.sound || '（没有写）'}`,
+    [
+      shot.english.text || '（没有写画面）',
+      `声音：${shot.english.sound || '（没有写）'}`,
+      ...(shot.english.tones?.length ? [`写了 ${shot.english.tones.length} 句的语气`] : []),
+    ].join('\n'),
   size: shot.size && SHOT_SIZE_LABELS[shot.size],
   cameraMove: shot.cameraMove && CAMERA_MOVE_LABELS[shot.cameraMove],
   cast: shot.cast.map(

@@ -36,8 +36,11 @@ function describeWaiting(todo: Extract<HomeTodo, { kind: 'job' }>): TodoWords {
   const kind = JOB_KIND_LABELS[job.kind];
   // 出图的不属于哪个镜头。
   const name = job.shotNumber === null ? job.text : `镜头 ${job.shotNumber} `;
-  // 环境声的名称已经写全了，例如“旧站台的环境声”。
-  const only = job.kind === 'sound' && job.shotNumber === null ? name : `${name}的${kind}`;
+  // 环境声和重说台词的名称已经写全了，例如“旧站台的环境声”。
+  const only =
+    job.kind === 'sound' && job.text
+      ? `${job.shotNumber === null ? '' : name}${job.text}`
+      : `${name}的${kind}`;
   const what = jobs > 1 ? `${name}等 ${jobs} 个${kind}` : only;
   const price = formatPrice(cents, job.simulated, job.free);
   // 不收钱的，说占用和花了多少都没有意义。

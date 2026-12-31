@@ -160,7 +160,7 @@ function ReferenceEditor({
             {loaded.kind === 'location' && (
               <TextArea
                 label="听得到什么（英文）"
-                hint="没有人的时候这里有什么声音，做环境声时用，见成片页的“现场声”。只能写英文，中文会被念出来。不影响定稿。"
+                hint="没有人的时候这里有什么声音，做环境声时用，见成片页的“声音”。只能写英文，中文会被念出来。不影响定稿。"
                 value={editor.form.sound}
                 onChange={(sound) => editor.edit({ ...editor.form, sound })}
                 maxLength={LOCATION_SOUND_MAX_LENGTH}

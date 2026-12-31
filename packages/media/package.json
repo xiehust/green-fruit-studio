@@ -2,10 +2,15 @@
   "name": "@green-fruit/media",
   "private": true,
   "type": "module",
-  "exports": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./ear-models": "./src/ear-models.ts"
+  },
   "dependencies": {
     "@green-fruit/shared": "*",
     "harfbuzzjs": "1.6.4",
-    "sharp": "0.35.6"
+    "pinyin-pro": "3.29.5",
+    "sharp": "0.35.6",
+    "sherpa-onnx-node": "2.0.4"
   }
 }

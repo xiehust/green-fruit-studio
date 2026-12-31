@@ -77,7 +77,13 @@ export interface NewVoiceSampleJob extends JobBase {
 export interface NewSoundJob extends JobBase {
   kind: 'sound';
   /** 现场声：哪一段的哪个视频，第一个镜头是哪个。 */
-  field: { sourceJobId: string; segmentId: string; shot: { id: string; number: number } } | null;
+  field: {
+    sourceJobId: string;
+    segmentId: string;
+    shot: { id: string; number: number };
+    /** 照谁的标准音重说，见 ADR 0031。补现场声时没有。 */
+    speakerId?: string;
+  } | null;
   /** 环境声：哪个地点。 */
   locationId: string | null;
   input: SoundInput;
@@ -297,6 +303,7 @@ function columnsOf(job: NewJob) {
       return job.field
         ? {
             source_job_id: job.field.sourceJobId,
+            speaker_id: job.field.speakerId ?? null,
             segment_id: job.field.segmentId,
             shot_id: job.field.shot.id,
             shot_number: job.field.shot.number,

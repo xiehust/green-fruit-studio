@@ -28,7 +28,14 @@ import {
 } from './postgres.ts';
 import { messageOf, Problem } from './problem.ts';
 import { signalTo, startTimeOf, waitForExit } from './processes.ts';
-import { DEFAULT_PORT, readSettings, saveSettings, serviceEnv } from './settings.ts';
+import { isPackaged } from './programs.ts';
+import {
+  DEFAULT_PORT,
+  readSettings,
+  saveSettings,
+  serviceEnv,
+  wantsSpeechModels,
+} from './settings.ts';
 import {
   type Leftover,
   PART_LABELS,
@@ -39,6 +46,7 @@ import {
   servicesIn,
   writeState,
 } from './state.ts';
+import { ensureSpeechModels, speechDownloadsOf } from './tools.ts';
 import { programVersion } from './version.ts';
 
 /** 已经有另一个在运行时的退出码。 */
@@ -199,6 +207,10 @@ export async function supervise(home: Home, { check = false } = {}): Promise<num
         state.status = 'running';
         publish();
         console.log(`能用了：http://127.0.0.1:${state.port}`);
+        // 上次没有下载成的，在旁边再试一次，不用等它。
+        if (!check && isPackaged(home) && wantsSpeechModels(home)) {
+          void ensureSpeechModels(home, { directory: speechDownloadsOf(home) });
+        }
         await aborted(stop.signal);
       }
     }

@@ -39,7 +39,7 @@ beforeAll(async () => {
   const user = join(directory, 'user');
   await mkdir(user);
   const install = spawn('sh', [built.installer, '--yes', '--files', files, '--username', 'owner'], {
-    env: { PATH: process.env.PATH, HOME: user },
+    env: { PATH: process.env.PATH, HOME: user, SPEECH_MODELS: 'none' },
     stdio: ['pipe', 'ignore', 'inherit'],
   });
   install.stdin.end(`${PASSWORD}\n`);
@@ -139,7 +139,7 @@ export async function replacePage(root: string, content: string) {
 /** 用装好的 gfs 命令执行，像主人一样。 */
 export function startOwn(home: Home, ...args: string[]) {
   const child = spawn(join(home.root, 'bin/gfs'), args, {
-    env: { PATH: process.env.PATH, HOME: '/nonexistent' },
+    env: { PATH: process.env.PATH, HOME: '/nonexistent', SPEECH_MODELS: 'none' },
   });
   let output = '';
   for (const stream of [child.stdout, child.stderr]) {

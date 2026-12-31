@@ -198,8 +198,16 @@ export interface VideoSubmission {
   seed?: number;
   /** upload 返回的引用，和 files 一一对应。供应商不用先上传时没有。 */
   uploads?: string[];
-  /** 不拍新的，给这个视频重做声音：画面全部保留，声音只重做 kept 以外的地方。files 里是视频里的一帧。 */
-  redo?: { video: MaterialFile; frames: number; kept: { startMs: number; endMs: number }[] };
+  /**
+   * 不拍新的，给这个视频重做声音：画面全部保留，声音只重做 kept 以外的地方。files 里是视频里的一帧。voice 是照着谁的
+   * 声音说，有它时整条都重做。
+   */
+  redo?: {
+    video: MaterialFile;
+    frames: number;
+    kept: { startMs: number; endMs: number }[];
+    voice?: MaterialFile;
+  };
   /** 自己部署的机器确实开着，马上要把素材传过去。只用来更新界面，不能抛出错误。 */
   onReady?: () => Promise<void>;
 }

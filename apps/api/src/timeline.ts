@@ -15,6 +15,7 @@ import {
   layOutShots,
   likelyPlaceOf,
   playsVideo,
+  type Revoiced,
   type ShotTiming,
   sceneLabel,
   type TimelineLine,
@@ -30,6 +31,7 @@ import { readConsistently } from './consistent-read.ts';
 import { ApiError } from './errors.ts';
 import { readFinalCut } from './final-cuts.ts';
 import { readEpisodeProgressIn } from './progress.ts';
+import { readRevoiced } from './revoicing.ts';
 import { readSegments, type SegmentContent } from './segments.ts';
 import { canAddField, readBeds, readFieldSounds } from './sounds.ts';
 import { pickCandidates } from './stages.ts';
@@ -225,6 +227,8 @@ interface SegmentVideo {
   /** 补的现场声。没有补过的为空。 */
   field: { fieldId?: string; fieldTalks?: true };
   canAddField: boolean;
+  /** 照角色的标准音重说的。没有的为 undefined。 */
+  revoiced: Revoiced | undefined;
 }
 
 async function readVideos(
@@ -260,6 +264,10 @@ async function readVideos(
     db,
     rows.map(({ id }) => id),
   );
+  const revoiced = await readRevoiced(
+    db,
+    rows.map(({ id }) => id),
+  );
   return new Map(
     [...picked].flatMap(([segmentId, { jobId, mediaId, isSelected, expired }]) => {
       const row = rowOf.get(jobId);
@@ -279,6 +287,7 @@ async function readVideos(
         soundId: row.sound_id,
         canAddField: canAddField(row),
         field: fields.get(jobId) ?? {},
+        revoiced: revoiced.get(jobId),
         ambience:
           !isMute || row.simulated
             ? null
@@ -344,6 +353,7 @@ function pictureOf(
     const soundId = isHeard ? ownSoundId : null;
     const source = {
       ...{ jobId, mediaId, selected, simulated, expired, soundId, ownSoundId, ambience },
+      ...(video.revoiced ? { revoiced: video.revoiced } : {}),
       ...video.field,
       ...(video.canAddField ? { canAddField: true as const } : {}),
     };

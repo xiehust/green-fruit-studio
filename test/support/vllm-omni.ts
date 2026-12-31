@@ -28,6 +28,8 @@ export interface OmniRequest {
   audioMask: unknown;
   /** H3 重做声音时交来的视频，和一共几帧。拍新的没有。 */
   redo?: { video: Buffer; frames: number; videoMask: unknown };
+  /** 整条声音都重做时，照着说的那一段标准音。 */
+  voice?: Buffer;
 }
 export type OmniStatus = 'queued' | 'in_progress' | 'completed' | 'failed';
 export interface OmniJob {
@@ -194,7 +196,7 @@ export async function startOmni({
 
   /**
    * H3 给拍好的视频重做声音：画面全部保留，audio_noise_mask 里 0 保留、1 重做，每秒 40 格。两份遮罩都要是文件，
-   * 不能和锁录音一起用。
+   * 不能和锁录音一起用。遮罩只写一个 1 是整条都重做，这时可以带一段标准音照着说。
    */
   async function parseRedo(
     form: Awaited<ReturnType<Response['formData']>>,
@@ -208,14 +210,23 @@ export async function startOmni({
     const extra = JSON.parse(text('extra_params') ?? '{}') as OmniRequest['extra'];
     const isFull = !state.models.some((name) => /fasth3/i.test(name));
     if (!prompt || !isFull || extra.task !== 'ref2va') return invalid('task');
-    if (extra.audio_mode !== undefined || form.has('audio_reference')) return invalid('audio_mode');
+    if (extra.audio_mode !== undefined) return invalid('audio_mode');
+    for (const name of form.keys()) {
+      if ((text(name)?.length ?? 0) > TEXT_FIELD_MAX) return invalid('Part exceeded maximum size');
+    }
     if (!['1344x768', '768x1344'].includes(text('size') ?? '')) return invalid('size');
     const video = Buffer.from(await source.arrayBuffer());
     const frames = Number(text('num_frames'));
     if ((await measure(video, probeFrames)) !== frames) return invalid('num_frames');
-    const mask = JSON.parse(await audioMask.text()) as unknown[];
-    const isMask =
-      mask.length === Math.round((frames * 40) / 24) && mask.every((x) => x === 0 || x === 1);
+    const steps = Math.round((frames * 40) / 24);
+    const given = JSON.parse(await audioMask.text()) as unknown;
+    const isWhole = given === 1;
+    const url = JSON.parse(text('audio_reference') ?? '{}').audio_url as string | undefined;
+    const [, encoded] = /^data:audio\/wav;base64,(.+)$/.exec(url ?? '') ?? [];
+    // 只重做一部分的，不能带标准音。
+    if (form.has('audio_reference') && !(encoded && isWhole)) return invalid('audio_reference');
+    const mask = isWhole ? Array(steps).fill(1) : (given as unknown[]);
+    const isMask = mask.length === steps && mask.every((x) => x === 0 || x === 1);
     if (!isMask) return invalid('audio_noise_mask');
     const references = await readReferences(form);
     if (references.length !== 1 || kindOf(references[0]?.type ?? '') !== 'image') {
@@ -226,6 +237,7 @@ export async function startOmni({
       ...{ steps: text('num_inference_steps') ?? '', flowShift: text('flow_shift') },
       ...{ seed: text('seed'), extra, references, sourceAudio: null, audioMask: mask },
       redo: { video, frames, videoMask: JSON.parse(await videoMask.text()) },
+      ...(encoded ? { voice: Buffer.from(encoded, 'base64') } : {}),
     };
   }
 
@@ -300,8 +312,8 @@ export async function startOmni({
     return readFile(output);
   }
 
-  /** 画面不变，要重做的地方换成一片沙沙声，或者 state.replaceSound；保留的地方还是原来的声音。 */
-  async function remake({ redo, audioMask }: OmniRequest, output: string): Promise<Buffer> {
+  /** 画面不变，要重做的地方换成一片沙沙声，或者 state.replaceSound；照标准音说的和说话一样响。保留的地方还是原来的声音。 */
+  async function remake({ redo, audioMask, voice }: OmniRequest, output: string): Promise<Buffer> {
     if (!redo) throw new Error('不是重做声音的');
     const [source, sound] = [`${output}.source.mp4`, `${output}.wav`];
     await writeFile(source, redo.video);
@@ -322,7 +334,12 @@ export async function startOmni({
         ...['-i', source],
         ...(state.replaceSound
           ? ['-i', sound]
-          : ['-f', 'lavfi', '-i', `anoisesrc=amplitude=0.05:duration=${length}:sample_rate=32000`]),
+          : [
+              '-f',
+              'lavfi',
+              '-i',
+              `anoisesrc=amplitude=${voice ? 0.3 : 0.05}:duration=${length}:sample_rate=32000`,
+            ]),
         '-filter_complex',
         `[0:a]volume='if(${isGap},0,1)':eval=frame[kept];[1:a]apad,volume='if(${isGap},1,0)':eval=frame[made];[kept][made]amix=2:duration=first:normalize=0[all]`,
         ...['-map', '0:v:0', '-map', '[all]', '-c:v', 'copy', '-c:a', 'aac', '-ar', '32000'],

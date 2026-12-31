@@ -13,19 +13,26 @@ const soundFields = {
   fields: z.boolean().default(true),
   /** 给用到的地点做环境声。 */
   beds: z.boolean().default(true),
+  /** 照角色的标准音把台词重说一遍，见 ADR 0031。和上面两样分开做。 */
+  voices: z.boolean().default(false),
   /** 已经有的也重做。平常只做没有的和不能用的。 */
   remake: z.boolean().default(false),
   /** 不做的段和地点。 */
   exclude: z.array(z.uuid()).max(600).default([]),
 };
-export const soundQuoteSchema = z.strictObject(soundFields);
+const isApart = ({ voices, fields, beds }: { voices: boolean; fields: boolean; beds: boolean }) =>
+  !voices || (!fields && !beds);
+const APART = '重说台词和补声音要分开做，请把 fields 和 beds 写成 false';
+export const soundQuoteSchema = z.strictObject(soundFields).refine(isApart, APART);
 export type SoundOptions = z.input<typeof soundQuoteSchema>;
 /** 提交。选项要和看到的一样，再带上指纹：内容变了、别处又做过，就一个都不提交。 */
-export const soundSubmissionSchema = z.strictObject({
-  ...soundFields,
-  requestId: z.uuid(),
-  fingerprint: fingerprintSchema,
-});
+export const soundSubmissionSchema = z
+  .strictObject({
+    ...soundFields,
+    requestId: z.uuid(),
+    fingerprint: fingerprintSchema,
+  })
+  .refine(isApart, APART);
 export type SoundSubmission = z.input<typeof soundSubmissionSchema>;
 
 /**
@@ -34,7 +41,9 @@ export type SoundSubmission = z.input<typeof soundSubmissionSchema>;
  * none：还没有做。blocked：做不了，problem 写明原因。busy：正在做。off、stalled：交了，但是机器没开，或者查不到进展，
  * 见 Stall。waiting：还没有交成，会自己再试，例如机器上不是原版的权重，原因在 problem 里。attention：状态不明之类，要主人处理，处理之前不能再做。checking：做好了，后台还在处理。done：正在用。
  * stale：正在用，但是写的声音后来改过。fallback：重做过，新的没有做成或者不能用，用的还是以前那一条。talking、silent：做
- * 好了，但是里面有人说话，或者没有声音，没有用。failed：上一次没有做成。
+ * 好了，但是里面有人说话，或者没有声音，没有用。covered：重说的台词里已经有现场声，不用另外补。doubtful、unchecked：台词
+ * 重说好了，但是核对没有过，或者没有核对，主人听过说对才用。replaced：重说好了，主人选了放配音或者
+ * 视频自己的声音。failed：上一次没有做成。
  */
 export type SoundState =
   | 'none'
@@ -50,6 +59,10 @@ export type SoundState =
   | 'fallback'
   | 'talking'
   | 'silent'
+  | 'covered'
+  | 'doubtful'
+  | 'unchecked'
+  | 'replaced'
   | 'failed';
 export const SOUND_STATE_LABELS: Record<SoundState, string> = {
   none: '还没有做',
@@ -65,8 +78,17 @@ export const SOUND_STATE_LABELS: Record<SoundState, string> = {
   fallback: '用着以前的，重做的没有用上',
   talking: '里面像是有人在说话，没有用',
   silent: '做出来没有声音，没有用',
+  covered: '重说的台词里已经有',
+  doubtful: '核对没有过，还没有用，请听一遍',
+  unchecked: '没有核对，还没有用，请听一遍',
+  replaced: '做好了，你选的是放别的声音',
   failed: '上一次没有做成',
 };
+/** 现在怎么样。重说的台词，过期的多半是换过标准音。 */
+export const soundStateLabel = ({ kind, state }: Pick<SoundItem, 'kind' | 'state'>): string =>
+  kind === 'voice' && state === 'stale'
+    ? '用着，标准音、语气或者写的声音后来换过'
+    : SOUND_STATE_LABELS[state];
 /** 交上去了，还没有结果。 */
 export const isSoundPending = (state: SoundState) =>
   state === 'busy' ||
@@ -76,7 +98,7 @@ export const isSoundPending = (state: SoundState) =>
   state === 'attention';
 
 export interface SoundItem {
-  kind: 'field' | 'bed';
+  kind: 'field' | 'bed' | 'voice';
   /** 段或者地点的编号。 */
   id: string;
   /** 地点的名称。现场声是空的，用镜头编号说。 */
@@ -88,6 +110,8 @@ export interface SoundItem {
   state: SoundState;
   /** 做不了的原因，上一次为什么没有做成，或者在等什么。没有时是空的。 */
   problem: string;
+  /** 核对出来的细节，里面有台词的内容。没有时不写。 */
+  details?: string[];
   /** 去哪里处理。 */
   place: BatchPlace | null;
   /** 最近的一次任务。 */
@@ -115,4 +139,4 @@ export interface SoundQuote {
 export const soundName = ({ kind, name, shots }: Pick<SoundItem, 'kind' | 'name' | 'shots'>) =>
   kind === 'bed'
     ? `${name}的环境声`
-    : `镜头 ${shots.map(({ number }) => number).join('、')} 的现场声`;
+    : `镜头 ${shots.map(({ number }) => number).join('、')} ${kind === 'field' ? '的现场声' : '照角色的声音重说'}`;

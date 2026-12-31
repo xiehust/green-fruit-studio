@@ -78,34 +78,44 @@ export type ShotCut = z.infer<typeof shotCutSchema>;
 export const isPlainCut = ({ headMs, tailMs, ownSound, fieldSound }: ShotCut) =>
   headMs === 0 && tailMs === 0 && ownSound === null && fieldSound === undefined;
 
-const voiceChoiceSchema = z.strictObject({
-  /** 哪个视频。合成一段的几个镜头用同一个，声音是连着的，所以一起选。换了候选就不再用；换回来还在。 */
-  jobId: z.uuid(),
-  /** video 只放视频自己的声音，files 只放我们的录音。没有写的由程序认。 */
-  use: z.enum(['video', 'files']),
-  /**
-   * 放视频自己的声音时，每一句几时开口、几时说完，从视频的开头算起，字幕照着它。text 是选的时候这一句的字：之后改了
-   * 台词，视频里说的就不是它了，不再用。
-   */
-  lines: z
-    .array(
-      z.strictObject({
-        lineId: z.uuid(),
-        text: textSchema().max(LINE_TEXT_MAX_LENGTH),
-        startMs: ms,
-        endMs: ms,
-      }),
-    )
-    .max(200)
-    .refine(
-      (lines) =>
-        lines.every(
-          ({ startMs, endMs }, index) =>
-            endMs - startMs >= SPOKEN_MIN_MS && startMs >= (lines[index - 1]?.endMs ?? 0),
-        ),
-      '每一句要先开口再说完，后一句要在前一句说完之后',
-    ),
-});
+const voiceChoiceSchema = z
+  .strictObject({
+    /** 哪个视频。合成一段的几个镜头用同一个，声音是连着的，所以一起选。换了候选就不再用；换回来还在。 */
+    jobId: z.uuid(),
+    /**
+     * video 只放视频自己的声音，files 只放我们的录音，revoiced 放照标准音重说的。没有写的由程序认：重说的核对过没有问题
+     * 就放它。
+     */
+    use: z.enum(['video', 'files', 'revoiced']),
+    /** 选重说的时候，听的是哪一条（picture.revoiced）。重新说了一条，就要重新听过。 */
+    soundId: z.uuid().optional(),
+    /**
+     * 放视频自己的声音时，每一句几时开口、几时说完，从视频的开头算起，字幕照着它。text 是选的时候这一句的字：之后改了
+     * 台词，视频里说的就不是它了，不再用。
+     */
+    lines: z
+      .array(
+        z.strictObject({
+          lineId: z.uuid(),
+          text: textSchema().max(LINE_TEXT_MAX_LENGTH),
+          startMs: ms,
+          endMs: ms,
+        }),
+      )
+      .max(200)
+      .refine(
+        (lines) =>
+          lines.every(
+            ({ startMs, endMs }, index) =>
+              endMs - startMs >= SPOKEN_MIN_MS && startMs >= (lines[index - 1]?.endMs ?? 0),
+          ),
+        '每一句要先开口再说完，后一句要在前一句说完之后',
+      ),
+  })
+  .refine(
+    ({ use, soundId }) => (use === 'revoiced') === (soundId !== undefined),
+    '选重说的声音时，要写明是哪一条',
+  );
 export type VoiceChoice = z.infer<typeof voiceChoiceSchema>;
 /** 一句话至少这么长。 */
 export const SPOKEN_MIN_MS = 100;
@@ -247,8 +257,16 @@ export function suggestTimes(shots: readonly TimelineShot[]): VoiceChoice['lines
 /**
  * 选了只放视频自己的声音，却没有用上：选过之后台词加减过、改过字，或者镜头改长了接不上；写的时间超过视频的也不用。shot 是 applyVoices 之后的。
  */
-export const hasUnusedVoice = (voices: readonly VoiceChoice[], shot: TimelineShot) =>
-  voiceChoiceOf(voices, shot)?.use === 'video' && shot.voice !== 'chosen' && shot.lines.length > 0;
+export function hasUnusedVoice(voices: readonly VoiceChoice[], shot: TimelineShot): boolean {
+  const choice = voiceChoiceOf(voices, shot);
+  if (shot.lines.length === 0 || !choice) return false;
+  if (choice.use === 'video') return shot.voice !== 'chosen';
+  return isCurrentRevoice(choice, shot) && shot.voice !== 'revoiced';
+}
+
+/** 主人选的正是现在这一条重说的。 */
+const isCurrentRevoice = ({ use, soundId }: VoiceChoice, { picture }: TimelineShot) =>
+  use === 'revoiced' && picture.kind === 'video' && picture.revoiced?.soundId === soundId;
 
 /**
  * 照主人选的换声音。台词的时间变了，念不完时延长的也跟着变，所以后面的镜头会往前或者往后移。timeline 是没有裁过的，
@@ -258,11 +276,28 @@ export function applyVoices(
   timeline: EpisodeTimeline,
   voices: readonly VoiceChoice[],
 ): EpisodeTimeline {
-  /** 只放我们的录音的为 null。 */
-  const choices = new Map<string, ReadonlyMap<string, SpokenShot> | null>();
+  const choices = new Map<string, Heard | null>();
   for (const choice of voices) {
-    const spoken = placeChosen(sharingVideo(timeline.shots, choice.jobId), choice);
-    if (spoken || choice.use === 'files') choices.set(choice.jobId, spoken);
+    if (choice.use === 'revoiced') continue;
+    const spoken =
+      choice.use === 'video' &&
+      placeChosen(
+        sharingVideo(timeline.shots, choice.jobId),
+        choice.lines,
+        ({ ownSoundId }) => ownSoundId !== null,
+      );
+    if (spoken) choices.set(choice.jobId, { voice: 'chosen', spoken });
+    else if (choice.use === 'files') choices.set(choice.jobId, null);
+  }
+  // 照标准音重说的，核对过没有问题的自动放；有问题的，主人听过、选了这一条才放。
+  for (const shot of timeline.shots) {
+    if (shot.picture.kind !== 'video' || !shot.picture.revoiced) continue;
+    const { jobId, revoiced } = shot.picture;
+    const choice = voiceChoiceOf(voices, shot);
+    const isWanted = choice && choice.use !== 'revoiced' ? false : revoiced.verdict === 'ok';
+    if (choices.has(jobId) || !(isWanted || (choice && isCurrentRevoice(choice, shot)))) continue;
+    const spoken = placeChosen(sharingVideo(timeline.shots, jobId), revoiced.lines, () => true);
+    if (spoken) choices.set(jobId, { voice: 'revoiced', spoken });
   }
   if (choices.size === 0) return timeline;
   let next = 0;
@@ -276,15 +311,21 @@ export function applyVoices(
   return withShots(timeline, shots);
 }
 
-/** 主人写的时间，换成每个镜头自己的。用不上时为 null。 */
+/** 放视频里的声音，台词各在什么时候。只放我们的录音的写成 null。 */
+interface Heard {
+  voice: 'chosen' | 'revoiced';
+  spoken: ReadonlyMap<string, SpokenShot>;
+}
+
+/** 写好的时间，换成每个镜头自己的。用不上时为 null，例如之后改过台词。 */
 function placeChosen(
   shots: readonly TimelineShot[],
-  { use, lines }: VoiceChoice,
+  lines: VoiceChoice['lines'],
+  hasSound: (picture: Extract<TimelinePicture, { kind: 'video' }>) => boolean,
 ): Map<string, SpokenShot> | null {
   const now = shots.flatMap((shot) => shot.lines);
   const videoMs = shots[0]?.picture.kind === 'video' ? shots[0].picture.videoMs : 0;
   const fits =
-    use === 'video' &&
     now.length > 0 &&
     now.length === lines.length &&
     (lines.at(-1)?.endMs ?? 0) <= videoMs &&
@@ -293,7 +334,7 @@ function placeChosen(
   let at = 0;
   return placeSpoken(
     shots.flatMap(({ shotId, startMs, endMs, extendedMs, picture, lines: own }) => {
-      if (picture.kind !== 'video' || !picture.ownSoundId) return [];
+      if (picture.kind !== 'video' || !hasSound(picture)) return [];
       const spans = lines.slice(at, at + own.length);
       at += own.length;
       const isLast = picture.ownToMs === picture.videoMs;
@@ -311,10 +352,11 @@ function placeChosen(
 function changeVoice(
   shot: TimelineShot,
   picture: Extract<TimelinePicture, { kind: 'video' }>,
-  choices: ReadonlyMap<string, ReadonlyMap<string, SpokenShot> | null>,
+  choices: ReadonlyMap<string, Heard | null>,
 ): TimelineShot | null {
-  const spoken = choices.get(picture.jobId);
-  if (spoken === undefined || (spoken && !spoken.has(shot.shotId))) return null;
+  const choice = choices.get(picture.jobId);
+  const spoken = choice?.spoken;
+  if (choice === undefined || (spoken && !spoken.has(shot.shotId))) return null;
   // 本来就放我们的录音时，口型对不对得上照原来的说。
   if (!spoken && !playsVideo(shot.voice)) return null;
   const [timing] = layOutShots([
@@ -328,13 +370,18 @@ function changeVoice(
   return {
     ...shot,
     ...times,
-    voice: spoken ? 'chosen' : 'files',
+    voice: choice?.voice ?? 'files',
     hasExtraSound: false,
     lines: shot.lines.map((line, index) => ({ ...line, ...lines[index] })),
     picture: {
       ...picture,
       toMs: Math.min(picture.ownToMs, picture.fromMs + times.endMs - times.startMs),
-      soundId: spoken ? picture.ownSoundId : null,
+      soundId:
+        choice === null
+          ? null
+          : choice.voice === 'revoiced'
+            ? (picture.revoiced?.soundId ?? null)
+            : picture.ownSoundId,
     },
   };
 }
@@ -543,7 +590,10 @@ function withField(shot: TimelineShot, cut: ShotCut | undefined, volume: number)
   const { picture } = shot;
   if (picture.kind !== 'video' || !picture.fieldId) return shot;
   const { fieldId, fieldTalks, fieldLevel, ...rest } = picture;
-  if (volume === 0 || !playsField(shot, cut)) return { ...shot, picture: rest };
+  // 重说的里面已经有现场声，再叠一层就响两遍。
+  if (volume === 0 || shot.voice === 'revoiced' || !playsField(shot, cut)) {
+    return { ...shot, picture: rest };
+  }
   return { ...shot, picture: { ...rest, fieldId, fieldLevel: volume / 100 } };
 }
 

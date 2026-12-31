@@ -337,6 +337,28 @@ test('改过的能改回去；连着改了两次，从后往前一次一次改�
   expect(status.data.undoneByOwner).toContain('新建了角色“阿栀”');
 });
 
+test('新建的角色，主人做过标准音之后，不能连着一起删', async () => {
+  const workId = await newWork();
+  const { data } = await agent.use('save_character', { workId, name: '阿栀' });
+  const [made] = (await overview(workId)).activities;
+  const media = { id: crypto.randomUUID(), request_id: crypto.randomUUID(), work_id: workId };
+  await studio.db
+    .insertInto('media_files')
+    .values({ ...media, content_type: 'audio/wav', byte_size: 100, duration_ms: 5000 })
+    .execute();
+  const { id: userId } = await studio.db.selectFrom('users').select('id').executeTakeFirstOrThrow();
+  await studio.db
+    .insertInto('reference_voices')
+    .values({
+      ...{ request_id: crypto.randomUUID(), work_id: workId, character_id: data.characterId },
+      ...{ media_id: media.id, source: JSON.stringify({ kind: 'takes', jobIds: [] }) },
+      ...{ created_by: userId, approved_by: userId, approved_at: new Date() },
+    })
+    .execute();
+  expect((await undo(made?.id ?? '')).statusCode).toBe(409);
+  expect((await settings(workId)).characters).toHaveLength(1);
+});
+
 test('主人之后又改过的，不能硬改回去，一处都不动', async () => {
   const workId = await newWork();
   const { data } = await agent.use('save_location', { workId, name: '旧站台', description: '雨' });

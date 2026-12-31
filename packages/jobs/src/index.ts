@@ -6,6 +6,7 @@ export {
   readSpendingOfShots,
 } from './budget.ts';
 export { recordEvents } from './events.ts';
+export { isKeptVoice } from './kept-voice.ts';
 export {
   isPartialSplit,
   type PendingScope,

@@ -30,6 +30,7 @@ import type {
   Protocol,
   Purpose,
   RescriptSummary,
+  RevoicedLine,
   Role,
   Scenario,
   ScriptFormat,
@@ -37,6 +38,7 @@ import type {
   ShotEnglish,
   ShotSize,
   SourceLine,
+  SpeechCheck,
   Stall,
   StyleType,
   VideoMode,
@@ -354,6 +356,8 @@ export interface JobsTable {
   script_episode_id: FixedNullable<string>;
   /** 现场声是给哪个视频任务做的。环境声和别的任务为空。 */
   source_job_id: FixedNullable<string>;
+  /** 照谁的标准音重说，见 ADR 0031。现场声和别的都没有。 */
+  speaker_id: FixedNullable<string>;
   /** 图片和图片提示词是为哪个造型或地点做的，正好一个；它被删除后为空。环境声也写在 location_id。 */
   look_id: FixedNullable<string>;
   location_id: FixedNullable<string>;
@@ -453,6 +457,37 @@ export interface HeardVoicesTable {
   is_silent: Generated<boolean>;
   /** 没有比成的原因，例如文件找不到了。比成时为空。 */
   problem: string;
+  /** 照标准音重说的才有：听写和相似度。没有核对的为 null。 */
+  speech: JSONColumnType<SpeechCheck | null, string | null | undefined, string | null>;
+  created_at: CreatedAt;
+}
+
+/** 角色的标准音。每个角色最近定稿的那一段是现在用的。 */
+export interface ReferenceVoicesTable {
+  id: Generated<string>;
+  request_id: Fixed<string>;
+  work_id: Fixed<string>;
+  character_id: Fixed<string>;
+  media_id: Fixed<string>;
+  source: JSONColumnType<StoredVoiceSource, string, never>;
+  created_by: Fixed<string>;
+  created_at: CreatedAt;
+  approved_by: string | null;
+  approved_at: Date | null;
+}
+/** 做的时候用的是哪个音色、哪几句。 */
+export type StoredVoiceSource =
+  { kind: 'sample'; voiceId: string } | { kind: 'takes'; jobIds: string[] };
+
+/** 一个视频照标准音重说之后，几个人的接成的一条声音。 */
+export interface RevoicingsTable {
+  id: Generated<string>;
+  work_id: Fixed<string>;
+  source_job_id: Fixed<string>;
+  take_ids: Fixed<string[]>;
+  media_id: Fixed<string>;
+  /** 后来才有听写的模型时，时间会换成听出来的。 */
+  lines: JSONColumnType<RevoicedLine[], string, string>;
   created_at: CreatedAt;
 }
 
@@ -864,6 +899,8 @@ export interface Database {
   job_events: JobEventsTable;
   job_files: JobFilesTable;
   heard_voices: HeardVoicesTable;
+  reference_voices: ReferenceVoicesTable;
+  revoicings: RevoicingsTable;
   musics: MusicsTable;
   final_cuts: FinalCutsTable;
   exports: ExportsTable;

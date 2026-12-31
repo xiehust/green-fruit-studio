@@ -324,7 +324,7 @@ for (const theme of THEMES) {
     const check = checkAccessibility(theme);
     await expect(preview(page)).toBeVisible();
     await check(page, '成片：镜头');
-    for (const name of ['字幕和画面', '音乐', '现场声']) {
+    for (const name of ['字幕和画面', '音乐', '声音']) {
       await settings(page).getByRole('tab', { name }).click();
       await check(page, `成片：${name}`);
     }

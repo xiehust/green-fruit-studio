@@ -71,7 +71,11 @@ async function install(
   await mkdir(user, { recursive: true });
   const [command = '', ...rest] = [...wrapper, 'sh', installer, ...args];
   const child = spawn(command, rest, {
-    env: { PATH: [...(bin ? [bin] : []), process.env.PATH].join(delimiter), HOME: user, ...env },
+    env: {
+      ...{ PATH: [...(bin ? [bin] : []), process.env.PATH].join(delimiter), HOME: user },
+      // 听写的模型有 90 MB，下载它另外测。写在安装时，以后启动也不下载。
+      ...{ SPEECH_MODELS: 'none', ...env },
+    },
     cwd: directory,
     // 没有终端，和在后台执行一样。
     detached: true,
@@ -238,6 +242,9 @@ test.concurrent('包里有许可证和迁移，没有测试、密钥和打包的
     // 编在 libvips 里的，和安装时下载的。
     'Copyright (c) 2016, Alliance for Open Media',
     'PostgreSQL Global Development Group',
+    // 听写的程序库，编在里面的，和安装时下载的模型。
+    'Copyright (c) Microsoft Corporation',
+    'speech_campplus_sv_zh_en_16k-common_advanced',
   ]) {
     expect(licenses).toContain(text);
   }
@@ -553,6 +560,21 @@ esac`,
   expect(readdirSync(to).toSorted()).toEqual(
     ['install.sh', basename(built.archive), ...names].toSorted(),
   );
+  // 听写的模型官方的和镜像都下载不了：只说一声，别的照样齐了。
+  const other = await install(
+    user,
+    ['--download', join(directory, 'speechless'), '--for', platform],
+    {
+      ...{ installer, bin, env: { SPEECH_MODELS: '' } },
+    },
+  );
+  expect(other.code, other.output).toBe(0);
+  expect(other.output).toContain('换一个地址下载：hf-mirror.com');
+  expect(other.output).toContain('听写的模型没有下载好，不影响安装');
+  const whole = readdirSync(join(directory, 'speechless')).filter(
+    (file) => !file.endsWith('.part'),
+  );
+  expect(whole).toHaveLength(names.length + 2);
   // 只下载，什么都没有装。再执行一次，下载好的不再下载。
   expect(readdirSync(user)).toEqual([]);
   const before = readFileSync(asked, 'utf8');
@@ -676,7 +698,7 @@ test.concurrent('--files 给的文件坏了：说是哪一个，不删它', asyn
 
 test.concurrent('列出要下载哪些文件，可以在别的电脑上下载', async () => {
   const user = join(directory, 'urls');
-  const { code, output } = await install(user, ['--urls']);
+  const { code, output } = await install(user, ['--urls'], { env: { SPEECH_MODELS: '' } });
   expect(code).toBe(0);
   const expected = Object.values(tools).flatMap((tool) => tool.files[currentPlatform()]);
   const [own, ...others] = output.trim().split('\n');

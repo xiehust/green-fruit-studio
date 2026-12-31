@@ -106,6 +106,13 @@ function downloaded(platform: Platform) {
         'GPL 3 的全文见 sharp-libvips 那一项。',
       ].join('\n'),
     },
+    {
+      title: '安装时下载的听写和认声音的模型',
+      text: [
+        '安装时下载的两个模型，核对重说的台词时用，在这台电脑上算',
+        ...Object.entries<Source>(sources.speech).map(([name, source]) => describe(name, source)),
+      ].join('\n'),
+    },
   ];
 }
 

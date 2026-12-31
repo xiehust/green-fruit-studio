@@ -11,6 +11,7 @@ export const WRITABLE_WHEN_ARCHIVED: Readonly<Record<string, string>> = {
   received_results: '已经付过钱、还没有存好的结果',
   partial_breakdowns: '拆剧本的回答整理出来的，只由后台写一次',
   heard_voices: '后台比出来的每句台词实际几时说，随时能重新算',
+  revoicings: '后台把几个人重说的接成的一条，随时能重新接',
   export_files: '正在做的导出要用的文件，做完就删',
   dismissed_reminders: '只是把首页的提醒收起',
   agent_activities: 'agent 做了什么，包括被拦下的',

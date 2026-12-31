@@ -42,7 +42,14 @@ export async function download(
     offline,
     say = console.log,
     stalledMs = STALLED_MS,
-  }: { offline?: string | undefined; say?: (text: string) => void; stalledMs?: number } = {},
+    signal,
+  }: {
+    offline?: string | undefined;
+    say?: (text: string) => void;
+    stalledMs?: number;
+    /** 到时间就不等了，例如不是非要不可的。已经下载的留着。 */
+    signal?: AbortSignal | undefined;
+  } = {},
 ): Promise<string> {
   const name = fileNameOf(file);
   const path = join(directory, name);
@@ -66,7 +73,7 @@ export async function download(
     if (index > 0) say(`换一个地址下载：${new URL(url).host}（前一个${why}）`);
     try {
       const minimumBytes = isLast ? 1 : (SLOW_BYTES_PER_SECOND * stalledMs) / 1000;
-      const options = { stalledMs, minimumBytes };
+      const options = { stalledMs, minimumBytes, signal };
       // 接着下的，前面那一段可能是坏的，所以不对时从头再来一次。
       const isResumed = (await sizeOf(unfinished)) > 0;
       await fetchRest(url, file, unfinished, options);
@@ -112,13 +119,19 @@ async function fetchRest(
   url: string,
   file: Download,
   unfinished: string,
-  { stalledMs, minimumBytes }: { stalledMs: number; minimumBytes: number },
+  {
+    stalledMs,
+    minimumBytes,
+    signal,
+  }: { stalledMs: number; minimumBytes: number; signal: AbortSignal | undefined },
 ): Promise<void> {
   const had = await sizeOf(unfinished);
   // 上次可能已经下完，只是还没有核对。多出来的一定是坏的，从头来。
   if (had === file.bytes) return;
   const from = had < file.bytes ? had : 0;
+  if (signal?.aborted) throw new SourceError('等得太久，先不等了');
   const stalled = new AbortController();
+  const stopped = signal ? AbortSignal.any([stalled.signal, signal]) : stalled.signal;
   let received = 0;
   const timer = setInterval(() => {
     if (received < minimumBytes) stalled.abort();
@@ -126,7 +139,7 @@ async function fetchRest(
   }, stalledMs);
   try {
     const response = await fetch(url, {
-      signal: stalled.signal,
+      signal: stopped,
       headers: from > 0 ? { range: `bytes=${from}-` } : {},
     });
     if (!response.ok || !response.body) throw new Error(`网站回答 ${response.status}`);
@@ -140,7 +153,7 @@ async function fetchRest(
       },
     });
     await pipeline(body, watch, createWriteStream(unfinished, { flags: isRest ? 'a' : 'w' }), {
-      signal: stalled.signal,
+      signal: stopped,
     });
   } catch (error) {
     if (isDiskFull(error)) {
@@ -150,6 +163,7 @@ async function fetchRest(
     }
     const cause = error instanceof Error && error.cause ? `（${messageOf(error.cause)}）` : '';
     const slow = minimumBytes > 1 ? '太慢，或者太久没有收到内容' : '太久没有收到内容';
+    if (signal?.aborted) throw new SourceError('等得太久，先不等了', { cause: error });
     throw new SourceError(stalled.signal.aborted ? slow : `${messageOf(error)}${cause}`, {
       cause: error,
     });

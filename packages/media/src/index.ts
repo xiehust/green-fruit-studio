@@ -12,10 +12,13 @@ export {
   type RecordingInfo,
   requireFfmpeg,
   runFfmpeg,
+  shrinkVideo,
   takeFrame,
   UnsuitableMediaError,
 } from './audio-video.ts';
 export { drawCaption, drawLabel } from './caption.ts';
+export { EAR_MODELS } from './ear-models.ts';
+export { type Ears, type Heard, type HeardWord, openEars } from './ears.ts';
 export { encodeFrames } from './encode-frames.ts';
 export {
   encodePiece,
@@ -29,7 +32,10 @@ export { cropImage, fitImage, inspectImage, UnsuitableImageError } from './image
 export { limitConcurrency } from './limit.ts';
 export { findSpoken, keepOnlyField, prepareBed } from './location-sound.ts';
 export { CueError, MusicError, mixSound } from './mix.ts';
+export { measureQuietness } from './quietness.ts';
+export { composeVoices, joinVoice } from './reference-voice.ts';
 export { composeSheet, type RawImage, type SheetRow } from './sheet.ts';
+export { checkSpeech } from './speech-check.ts';
 export {
   type ByteRange,
   createDiskMediaStore,

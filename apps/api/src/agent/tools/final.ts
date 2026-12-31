@@ -24,6 +24,7 @@ import {
   playsField,
   playsOwnSound,
   playsVideo,
+  type Revoiced,
   type ShotCut,
   SPOKEN_MIN_MS,
   sharingVideo,
@@ -198,10 +199,10 @@ export const finalTools: Tool[] = [
             ownSound: z.boolean().optional().describe('放不放视频自己的声音，有台词的叠在配音上'),
             fieldSound: z.boolean().optional().describe('补的现场声'),
             voice: z
-              .enum(['auto', 'video', 'files'])
+              .enum(['auto', 'video', 'files', 'revoiced'])
               .optional()
               .describe(
-                '台词放哪里的声音：video 只放视频自己的，要主人听过说对；files 只放配音。同一个视频的镜头一起换',
+                '台词放哪里的声音：video 视频自己的，revoiced 照标准音重说的，都要主人听过说对；files 只放配音。同一个视频的一起换',
               ),
             lines: z
               .array(z.strictObject({ lineId: z.uuid(), start: lineTime, end: lineTime }))
@@ -234,7 +235,7 @@ export const finalTools: Tool[] = [
       const { call } = context;
       const url = `/api/episodes/${episodeId}`;
       const before = await call<FinalView>('GET', `${url}/final`);
-      const voices = shots ? withVoices(before, shots) : before.cut.voices;
+      const voices = shots ? withVoices(before, shots, context.quote) : before.cut.voices;
       const trims = shots && withTrims(before, voices, shots);
       // 文件大，别的都对了再放。
       const added =
@@ -404,6 +405,7 @@ const fieldOf = (shot: TimelineShot, own: ShotCut | undefined): string =>
 /** 视频自己的声音现在放不放，能不能由主人选。 */
 function soundOf(shot: TimelineShot, own: ShotCut | undefined): string {
   const { picture, voice } = shot;
+  if (voice === 'revoiced') return '放着重说的，里面已经有现场声';
   if (playsVideo(voice)) return '台词放的就是它，不用另外叠';
   if (picture.kind !== 'video' || !picture.ownSoundId || picture.ambience === 'silent') {
     return '没有';
@@ -427,9 +429,11 @@ function voiceIn(
   voices: readonly VoiceChoice[],
 ): object {
   const choice = voiceChoiceOf(voices, shot);
+  const revoiced = shot.picture.kind === 'video' ? shot.picture.revoiced : undefined;
   const base = {
     voice: choice?.use ?? 'auto',
-    plays: playsVideo(shot.voice) ? 'video' : 'files',
+    plays: shot.voice === 'revoiced' ? 'revoiced' : playsVideo(shot.voice) ? 'video' : 'files',
+    ...(revoiced ? { revoiced: describeRevoiced(revoiced) } : {}),
   };
   if (shot.picture.kind !== 'video' || !(isUnsure(shot) || choice?.use === 'video')) return base;
   const times =
@@ -442,6 +446,11 @@ function voiceIn(
     })),
   };
 }
+
+/** 照标准音重说的那一条核对得怎么样。 */
+const VERDICTS = { ok: '核对过', bad: '核对没有过，要主人听', unchecked: '没有核对，要主人听' };
+const describeRevoiced = ({ verdict, problems, isOld }: Revoiced): string =>
+  [VERDICTS[verdict], ...problems, isOld && '照的是以前的标准音'].filter(Boolean).join('；');
 
 const defined = <T extends object>(fields: T) =>
   Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as {
@@ -479,6 +488,7 @@ function findShot(shots: readonly TimelineShot[], { shotId, jobId }: GivenShot) 
 function withVoices(
   { cut: saved, timeline }: FinalView,
   given: readonly GivenShot[],
+  words: string,
 ): VoiceChoice[] {
   let voices = saved.voices;
   for (const one of given) {
@@ -492,6 +502,27 @@ function withVoices(
       throw new ApiError(400, 'invalid_input', `${where}填 lines 时，voice 要是 video`);
     }
     const rest = voices.filter((choice) => choice.jobId !== jobId);
+    if (use === 'revoiced') {
+      const { revoiced } = picture;
+      if (!revoiced) {
+        throw new ApiError(
+          409,
+          'not_ready',
+          `${where}还没有照标准音重说过，先用 generate 的 sound`,
+        );
+      }
+      // 核对没有过、没有核对的，换上之后就不再提醒了，所以要他说过。
+      if (revoiced.verdict !== 'ok' && !/[\p{L}\p{N}]/u.test(words)) {
+        const message = `${where}重说的核对没有过或者没有核对，要主人听过说对才能换上。先请他听，再把他的原话填进 owner_words`;
+        throw new ApiError(400, 'invalid_input', message);
+      }
+      const { soundId } = revoiced;
+      voices = [...rest, { jobId, use, soundId, lines: [] }];
+      const now = applyVoices(timeline, voices).shots.find(({ shotId }) => shotId === one.shotId);
+      if (now?.voice === 'revoiced') continue;
+      const message = `${where}重说之后，台词或者时长又改过，接不上。要先重新拍，再重说`;
+      throw new ApiError(409, 'not_ready', message);
+    }
     if (use !== 'video') {
       voices = use === 'files' ? [...rest, { jobId, use, lines: [] }] : rest;
       continue;

@@ -234,6 +234,19 @@ export async function extractSound(
   return true;
 }
 
+/** 画面压小，声音一点不动，帧数也一样。 */
+export const shrinkVideo = (video: string, output: string, signal?: AbortSignal): Promise<void> =>
+  runFfmpeg(
+    [
+      ...['-protocol_whitelist', 'file', '-i', video, '-map', '0:v:0', '-map', '0:a?'],
+      ...['-c:v', 'libx264', '-preset', 'fast', '-crf', '24', '-pix_fmt', 'yuv420p'],
+      ...['-fps_mode', 'passthrough', '-c:a', 'copy', '-map_metadata', '-1'],
+      ...['-movflags', '+faststart', '-f', 'mp4'],
+    ],
+    output,
+    signal,
+  );
+
 /** 取声音的一截，另存为 WAV。lengthMs 为 null 时到结尾。fadeMs 是两头渐入渐出多久，切在声音中间时用，不会“咔”一声。 */
 export async function cutSound(
   path: string,

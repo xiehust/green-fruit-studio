@@ -125,7 +125,7 @@ async function fillOne(
 ) {
   const options = {
     scope: { kind: 'segments' as const, ids: [video.segment_id ?? ''] },
-    ...{ fields: true, beds: true, remake: false, exclude: [] as string[] },
+    ...{ fields: true, beds: true, voices: false, remake: false, exclude: [] as string[] },
   };
   const first = await planSounds(db, runtime, options);
   // 环境声只做从来没有做过的。

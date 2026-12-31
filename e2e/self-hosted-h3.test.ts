@@ -168,7 +168,7 @@ test('补声音：写好听得到什么，在成片页一次补齐；都放在�
   await expect(page.getByText('已保存').first()).toBeVisible();
   // 直接到写声音的那一块，已经打开；只写声音就行。
   await page.goto(`/episodes/${episodeId}/final`);
-  await page.getByRole('tab', { name: '现场声' }).click();
+  await page.getByRole('tab', { name: '声音' }).click();
   await list.getByRole('link', { name: '去镜头 1' }).click();
   const sound = page.getByLabel('要有的声音（英文）');
   await expect(sound).toBeInViewport();
@@ -177,7 +177,7 @@ test('补声音：写好听得到什么，在成片页一次补齐；都放在�
   await expect(page.getByText('已保存').first()).toBeVisible();
 
   await page.goto(`/episodes/${episodeId}/final`);
-  await page.getByRole('tab', { name: '现场声' }).click();
+  await page.getByRole('tab', { name: '声音' }).click();
   await expect(gaps).not.toContainText('可能过期');
   // 机器回答出错，不知道收下没有：写成要处理，点得到那个任务，不说正在做。
   omni.next('create', () => ({ status: 500, body: {} }), 2);
@@ -190,7 +190,7 @@ test('补声音：写好听得到什么，在成片页一次补齐；都放在�
     const card = page.locator(new URL(page.url()).hash);
     await expect(card.getByRole('button', { name: '结束这个任务' })).toBeInViewport();
     await page.goBack();
-    await page.getByRole('tab', { name: '现场声' }).click();
+    await page.getByRole('tab', { name: '声音' }).click();
   }
   const { jobs } = await read(`/api/works/${story.workId}/jobs`);
   for (const { id, status } of jobs) {
@@ -198,13 +198,13 @@ test('补声音：写好听得到什么，在成片页一次补齐；都放在�
     await story.send('post', `/api/jobs/${id}/resolve`, { action: 'not_submitted' });
   }
   await page.reload();
-  await page.getByRole('tab', { name: '现场声' }).click();
+  await page.getByRole('tab', { name: '声音' }).click();
   await page.getByRole('button', { name: '补齐 2 条' }).click();
   await expect(list.getByText('用着', { exact: true })).toHaveCount(2, { timeout: 60_000 });
   for (const theme of THEMES) {
     await page.evaluate((value) => localStorage.setItem('theme', value), theme);
     await page.reload();
-    await page.getByRole('tab', { name: '现场声' }).click();
+    await page.getByRole('tab', { name: '声音' }).click();
     await expect(list.getByText('用着', { exact: true })).toHaveCount(2);
     await checkAccessibility(theme)(page, `成片：现场声，${theme}`);
   }
@@ -229,4 +229,78 @@ test('补声音：写好听得到什么，在成片页一次补齐；都放在�
   await page.getByRole('button', { name: '保存', exact: true }).click();
   await expect(page.getByText('已保存').first()).toBeVisible();
   expect((await timeline()).shots[0].picture.fieldId).toBeUndefined();
+});
+
+test('照角色的声音重说：先做标准音、听过定稿，再一次重说；没有核对的先不放，听过选上就用，换得回去', async ({
+  page,
+}) => {
+  test.slow();
+  omni.state.models = [FULL_H3];
+  const story = await openReadyShot(page, { name: '重说', text: '末班车，还有七分钟。' });
+  const { episodeId } = story;
+  const speech = page.getByRole('region', { name: '配音', exact: true });
+  await openTab(page, '画面和台词');
+  await speech.getByLabel(/上传录音/).setInputFiles({
+    ...{ name: '录音.wav', mimeType: 'audio/wav' },
+    buffer: await makeRecording({ seconds: 3.8 }),
+  });
+  await expect(speech.getByText('自己上传', { exact: true })).toBeVisible(SLOW);
+  await openTab(page, '生成');
+  await choose(panel(page).getByLabel('视频模型'), FINAL);
+  await panel(page).getByRole('button', { name: '生成视频（不另外计费）', exact: true }).click();
+  await expect(page.getByRole('article', { name: '候选 1', exact: true })).toBeVisible(SLOW);
+
+  const openSounds = async () => {
+    await page.goto(`/episodes/${episodeId}/final`);
+    await page.getByRole('tab', { name: '声音' }).click();
+  };
+  await openSounds();
+  const list = page.getByRole('list', { name: '照角色的声音重说' });
+  await expect(list).toContainText('还没有定稿的标准音');
+  await list.getByRole('link', { name: '去做标准音' }).click();
+  await expect(page.getByText('还没有定稿的标准音，这个角色的台词还不能重说')).toBeVisible();
+  await page.getByText('或者用几句配音接成一段').click();
+  await page.getByRole('checkbox', { name: /末班车，还有七分钟/ }).check();
+  await page.getByRole('button', { name: '用这 1 句做一段' }).click();
+  await expect(page.getByText('刚做好、还没有定稿的标准音')).toBeVisible(SLOW);
+  await checkAccessibility('dark')(page, '角色：标准音');
+  await page.getByRole('button', { name: '听过了，定稿' }).click();
+  await expect(page.getByText('正在用的标准音')).toBeVisible();
+
+  await openSounds();
+  await page.getByRole('button', { name: '重说 1 段' }).click();
+  await expect(list).toContainText('没有核对，还没有用', { timeout: 60_000 });
+  const timeline = async () =>
+    (await (await page.request.get(`/api/episodes/${episodeId}/timeline`)).json()).shots[0];
+  expect((await timeline()).voice).not.toBe('revoiced');
+  await expect(page.getByRole('list', { name: '还差什么' })).toContainText('请听一遍');
+  for (const theme of THEMES) {
+    await page.evaluate((value) => localStorage.setItem('theme', value), theme);
+    await openSounds();
+    await expect(list).toContainText('没有核对，还没有用');
+    await checkAccessibility(theme)(page, `成片：重说，${theme}`);
+  }
+
+  // “请听一遍”留在这一页，打开那个镜头。
+  await page
+    .getByRole('list', { name: '还差什么' })
+    .getByRole('listitem')
+    .filter({ hasText: '请听一遍' })
+    .getByRole('button', { name: '1', exact: true })
+    .click();
+  const voice = page.getByRole('group', { name: '台词的声音' });
+  await voice.getByText('重说的').click();
+  await expect(page.getByText('字幕照它说的时间')).toBeVisible();
+  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(page.getByText('已保存').first()).toBeVisible();
+  expect((await timeline()).voice).toBe('revoiced');
+  await page.getByRole('tab', { name: '声音' }).click();
+  await expect(list).toContainText('用着');
+  await page.getByRole('tab', { name: /^镜头/ }).click();
+  await voice.getByText('录音', { exact: true }).click();
+  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await expect.poll(async () => (await timeline()).voice).not.toBe('revoiced');
+  await page.goto(`/shots/${story.shotId}`);
+  await openTab(page, '记录');
+  await expect(page.getByText('结果在成片页的“声音”里').first()).toBeVisible();
 });

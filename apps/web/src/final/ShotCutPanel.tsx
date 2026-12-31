@@ -167,7 +167,7 @@ export function ShotCutPanel({
           )}
         </div>
       )}
-      {(picture.fieldId || picture.canAddField) && hasLines && (
+      {(picture.fieldId || picture.canAddField) && hasLines && shot.voice !== 'revoiced' && (
         <div className="final-group">
           <Switch
             checked={playsField(shot, cut)}
@@ -178,9 +178,9 @@ export function ShotCutPanel({
           </Switch>
           <p className="hint">
             {!picture.fieldId
-              ? '这一段还没有补，说话之外是安静的。在“现场声”里补。'
+              ? '这一段还没有补，说话之外是安静的。在“声音”里补。'
               : picture.fieldTalks
-                ? '补出来的里面像是有人在说话，所以先不放。打开听一遍，没有的话就留着，不然在“现场声”里再补一次。'
+                ? '补出来的里面像是有人在说话，所以先不放。打开听一遍，没有的话就留着，不然在“声音”里再补一次。'
                 : `脚步、衣服这些声音，叠在配音下面。${LOUDER}`}
           </p>
         </div>
@@ -217,7 +217,7 @@ function soundOf({ picture }: TimelineShot): {
   return { canChoose: false, text };
 }
 
-const LOUDER = '放多响在“现场声”里调。';
+const LOUDER = '放多响在“声音”里调。';
 const OWN_SOUNDS: Record<Exclude<Ambience, 'silent'> | 'speech', string> = {
   speech: `例如雨声、脚步声。有台词的平常只放配音。${LOUDER}`,
   clear: `没有台词，里面也没有人说话，所以平常就放。${LOUDER}`,

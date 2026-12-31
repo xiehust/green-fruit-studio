@@ -24,6 +24,7 @@ import {
   type Job,
   type ReferenceKind,
   type ShotLink,
+  type SoundItem,
   type SoundQuote,
   soundName,
   VIDEO_MODE_LABELS,
@@ -282,8 +283,10 @@ function imageDetails(job: RehearsedJob): ApprovalDetails {
 export function soundEntries(quote: SoundQuote, jobs: readonly RehearsedJob[]): Entry[] {
   return quote.items.flatMap((item): Entry[] => {
     const { id, kind, shots } = item;
-    const job = jobs.find((one) => (kind === 'field' ? one.segment_id : one.location_id) === id);
+    const own = jobs.filter((one) => (kind === 'bed' ? one.location_id : one.segment_id) === id);
+    const [job] = own;
     if (!item.included || !job) return [];
+    if (kind === 'voice') return [voiceEntry(item, own)];
     const { prompt, imageIds, durationSeconds } = (job.input as SoundInput).request;
     const [first] = shots;
     return [
@@ -323,6 +326,40 @@ export function soundEntries(quote: SoundQuote, jobs: readonly RehearsedJob[]): 
   });
 }
 
+/** 照标准音重说的一段，几个人说话就是几条。 */
+function voiceEntry(item: SoundItem, jobs: readonly RehearsedJob[]): Entry {
+  const [job] = jobs as [RehearsedJob];
+  const inputs = jobs.map(({ input }) => input as SoundInput);
+  const [first] = item.shots;
+  const lines = inputs[0]?.voice?.lines ?? [];
+  return [
+    {
+      name: soundName(item),
+      note: inputs.map(({ title }) => title).join('、'),
+      modelLabel: job.model_label,
+      simulated: job.simulated,
+      free: isFreeJob(job),
+      how: `画面不变，做 ${jobs.length} 条${item.mediaId ? ' · 已经有了，重做' : ''}`,
+      consoleUrl: null,
+      makes: { kind: 'sound', count: jobs.length },
+      cents: jobs.reduce((sum, one) => sum + one.estimated_cents, 0),
+      isPriceUnknown: false,
+      warnings: [],
+      target: first ? { page: 'shot', shotId: first.id } : null,
+      hasDetails: true,
+    },
+    {
+      references: [],
+      lines: [],
+      prompt: inputs.map(({ request }) => request.prompt).join('\n\n----\n\n'),
+      notes: [
+        `把拍好的视频交给机器，画面不动，${lines.length} 句台词照角色定稿的标准音重说一遍，现场声一起做出来。原来的配音和声音都留着`,
+        '做完自动听写核对，没有过的会换一个种子自动再做一次，最多一次',
+      ],
+    },
+  ];
+}
+
 /** 已经有的一个任务：再试、接着交，或者取消。 */
 export function jobEntry(
   job: Job,
@@ -357,7 +394,7 @@ const UNITS = {
   video: '个视频',
   speech: '句配音',
   image: '张图',
-  sound: '条现场声',
+  sound: '条声音',
   job: '个任务',
 } as const;
 const VERBS: Record<Exclude<ApprovalKind, 'submit'>, string> = {

@@ -51,8 +51,9 @@ const TONES: Partial<Record<JobStatus, Tone>> = {
 };
 
 const RESULT_PLACES: Partial<Record<Job['kind'], string>> = {
-  speech: '配音',
-  image: '出好的图',
+  speech: '“配音”',
+  image: '“出好的图”',
+  sound: '成片页的“声音”',
 };
 
 /** 作品归档了，还没有交出去的。 */
@@ -212,7 +213,11 @@ function Card({
     card.current?.focus({ preventScroll: true });
   }, [wanted]);
   const part = job.paragraphs ? `，只拆新加的 ${job.paragraphs.length} 段` : '';
-  const title = `${JOB_KIND_LABELS[job.kind]}${job.text && `“${job.text}”`}${part}`;
+  // 环境声和重说台词的名称已经写全了。
+  const title =
+    job.kind === 'sound' && job.text
+      ? job.text
+      : `${JOB_KIND_LABELS[job.kind]}${job.text && `“${job.text}”`}${part}`;
   const act = (what: string, path: string) =>
     run(what, async () => {
       try {
@@ -313,7 +318,7 @@ function Card({
         </Notice>
       )}
       {job.result && !showResult && (
-        <p className="muted">结果在“{RESULT_PLACES[job.kind] ?? '候选'}”里。</p>
+        <p className="muted">结果在{RESULT_PLACES[job.kind] ?? '“候选”'}里。</p>
       )}
       {job.result && showResult && <MediaPlayer result={job.result} label={title} />}
       {job.status === 'download_failed' && <DecideReceived job={job} onChanged={onChanged} />}

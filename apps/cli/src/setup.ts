@@ -13,8 +13,8 @@ import { checkSocketPath, createCluster, withPostgres } from './postgres.ts';
 import { Problem } from './problem.ts';
 import { isPackaged, switchToThisProgram } from './programs.ts';
 import { restoreFresh } from './restore.ts';
-import { ensureSecrets, needsSignIn, OPTIONS_TEMPLATE } from './settings.ts';
-import { ensureFfmpeg, ensureNode, ensurePostgres } from './tools.ts';
+import { ensureSecrets, needsSignIn, OPTIONS_TEMPLATE, wantsSpeechModels } from './settings.ts';
+import { ensureFfmpeg, ensureNode, ensurePostgres, ensureSpeechModels } from './tools.ts';
 
 export interface SetupOptions {
   /** 已经下载好的文件放在哪里，有就不用联网。 */
@@ -110,7 +110,10 @@ export async function setUp(
   }
 }
 
-/** 这一版程序要用的 Node、PostgreSQL 和 FFmpeg，缺了就下载。 */
+/** 安装和更新时最多等这么久，平常一两分钟就好。没有下完的，启动之后在旁边接着下。 */
+const SPEECH_WITHIN_MS = 10 * 60_000;
+
+/** 这一版程序要用的 Node、PostgreSQL、FFmpeg 和听写的模型，缺了就下载。 */
 export async function ensureTools(
   home: Home,
   { files, yes }: Pick<SetupOptions, 'files' | 'yes'>,
@@ -122,6 +125,13 @@ export async function ensureTools(
     offline: files,
     confirm: async (question) => yes || askYes(question),
   });
+  // 直接从仓库运行的不下载，那是开发时用的。
+  if (isPackaged(home) && wantsSpeechModels(home)) {
+    await ensureSpeechModels(home, {
+      offline: files,
+      signal: AbortSignal.timeout(SPEECH_WITHIN_MS),
+    });
+  }
 }
 
 async function createData(
@@ -130,7 +140,15 @@ async function createData(
 ): Promise<void> {
   mkdirSync(home.data, { recursive: true, mode: 0o700 });
   ensureSecrets(home);
-  if (!existsSync(home.options)) replaceFile(home.options, OPTIONS_TEMPLATE);
+  if (!existsSync(home.options)) {
+    // 安装时写了不要的，以后也不要。
+    const isRefused = process.env.SPEECH_MODELS === 'none';
+    const options = OPTIONS_TEMPLATE;
+    replaceFile(
+      home.options,
+      isRefused ? options.replace('# SPEECH_MODELS=none', 'SPEECH_MODELS=none') : options,
+    );
+  }
   mkdirSync(home.media, { recursive: true, mode: 0o700 });
   if (!existsSync(home.database)) console.log('建数据库');
   await createCluster(home);

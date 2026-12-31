@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Database } from '@green-fruit/db';
-import type { MediaStore } from '@green-fruit/media';
+import type { Ears, MediaStore } from '@green-fruit/media';
 import type { ImageVendor, SpeechVendor, TextModel, VideoVendor } from '@green-fruit/models';
 import type { ImageJobIdentity } from '@green-fruit/models/images';
 import type { SpeechJobIdentity } from '@green-fruit/models/minimax';
@@ -31,6 +31,8 @@ export interface Context {
   openTextModel(
     job: Pick<JobRow, 'model' | 'model_label' | 'simulated' | 'text_model_id'>,
   ): Promise<TextModel>;
+  /** 现在能不能听写，每次用到时再问：模型可能刚下载好。没有时，重说的台词写成没有核对。 */
+  openEars?: () => Ears | null;
   /** 停止时中断查询、下载和准备素材，它们之后都能重新来。已经发给供应商的请求不受它影响。 */
   signal: AbortSignal;
 }

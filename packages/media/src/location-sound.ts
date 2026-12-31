@@ -1,5 +1,5 @@
-import { writeFile } from 'node:fs/promises';
 import { measureLoudness, readSamples } from './audio-video.ts';
+import { writeWav as write } from './wav.ts';
 
 /*
  * 现场声和环境声的准备，见 ADR 0030：从锁着录音的视频里量出哪几段在说话；做好之后把这几段去掉，只留下补出来的；环境
@@ -109,24 +109,5 @@ export async function prepareBed(
   return true;
 }
 
-/** 16 位的 WAV，两个声道。 */
-async function writeWav(output: string, samples: Float32Array) {
-  const header = Buffer.alloc(44);
-  const bytes = samples.length * 2;
-  header.write('RIFF', 0);
-  header.writeUInt32LE(36 + bytes, 4);
-  header.write('WAVEfmt ', 8);
-  header.writeUInt32LE(16, 16);
-  header.writeUInt16LE(1, 20);
-  header.writeUInt16LE(CHANNELS, 22);
-  header.writeUInt32LE(RATE, 24);
-  header.writeUInt32LE(RATE * CHANNELS * 2, 28);
-  header.writeUInt16LE(CHANNELS * 2, 32);
-  header.writeUInt16LE(16, 34);
-  header.write('data', 36);
-  header.writeUInt32LE(bytes, 40);
-  const body = Int16Array.from(samples, (one) =>
-    Math.round(Math.max(-1, Math.min(1, one)) * 32_767),
-  );
-  await writeFile(output, Buffer.concat([header, Buffer.from(body.buffer)]));
-}
+const writeWav = (output: string, samples: Float32Array) =>
+  write(output, samples, { rate: RATE, channels: CHANNELS });

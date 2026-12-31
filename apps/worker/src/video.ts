@@ -67,7 +67,7 @@ export async function submitVideo(
   try {
     files = await prepareMaterials(context, job);
     redo = await readRedo(context, job, files);
-    if (redo) files = files.filter((file) => file !== redo?.video);
+    if (redo) files = files.filter((file) => file !== redo?.video && file !== redo?.voice);
   } catch (error) {
     // 停止，或数据库暂时不可用：任务还在排队，之后再来。
     if (signal.aborted || isDatabaseError(error)) throw error;

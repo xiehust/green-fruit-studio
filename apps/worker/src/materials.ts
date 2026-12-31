@@ -8,6 +8,7 @@ import {
   inspectImage,
   mixSpeech,
   probeFrames,
+  shrinkVideo,
   takeFrame,
 } from '@green-fruit/media';
 import {
@@ -38,8 +39,12 @@ export async function prepareMaterials(context: Context, job: JobRow): Promise<M
   if (!model) throw new Error(`没有 ${job.model_label} 这个模型了`);
   const { image } = model.capabilities;
   const mediaIds: string[] = [];
-  const { source } = job.input as Partial<SoundInput>;
-  if (source) mediaIds.push(await frameOf(context, job.work_id, source), source.mediaId);
+  const { source, voice } = job.input as Partial<SoundInput>;
+  if (source) {
+    const video = await shrink(context, job.work_id, source.mediaId);
+    mediaIds.push(await frameOf(context, job.work_id, source), video);
+  }
+  if (voice) mediaIds.push(voice.mediaId);
   for (const id of request.imageIds) {
     mediaIds.push(await fitForModel(context, job.work_id, id, image));
   }
@@ -205,25 +210,68 @@ async function mix(
   }
 }
 
-/** 拿哪一刻的画面给模型认人和地方。太短的取中间。 */
-const FRAME_AT_MS = 1000;
-
-/** 视频里的一帧，存成图片。同一个视频只取一次。 */
-async function frameOf(
+/**
+ * 要传给机器重做声音的视频，画面压小：只给它看动作和口型，成片用的还是原来的，传的时间省一大半。声音原样留着。压了不
+ * 比原来小的用原来的。同一个视频只压一次。
+ */
+async function shrink(
   { db, media, signal }: Context,
   workId: string,
-  { mediaId, durationMs }: NonNullable<SoundInput['source']>,
+  mediaId: string,
 ): Promise<string> {
   const find = () =>
     db
       .selectFrom('media_files')
       .select('id')
       .where('derived_from', '=', mediaId)
-      .where('derived_as', '=', 'frame')
+      .where('derived_as', '=', 'small')
       .executeTakeFirst();
   const existing = await find();
   if (existing) return existing.id;
-  const atMs = Math.min(FRAME_AT_MS, durationMs / 2);
+  const directory = await media.createTemporary();
+  try {
+    const [from, path] = [media.localPath(mediaId), join(directory, 'small.mp4')];
+    await shrinkVideo(from, path, signal);
+    const { size } = await stat(path);
+    if (size >= (await stat(from)).size) return mediaId;
+    const { contentType, durationMs, width, height } = await inspectAudioVideo(path);
+    const id = crypto.randomUUID();
+    await media.write(id, createReadStream(path));
+    await db
+      .insertInto('media_files')
+      .values({
+        ...{ id, request_id: crypto.randomUUID(), work_id: workId, content_type: contentType },
+        ...{ byte_size: size, duration_ms: durationMs, width, height },
+        ...{ derived_from: mediaId, derived_as: 'small' },
+      })
+      .onConflict((conflict) => conflict.constraint('media_files_derived_unique').doNothing())
+      .execute();
+    return (await find())?.id ?? id;
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+/** 拿哪一刻的画面给模型认人和地方。太短的取中间。 */
+const FRAME_AT_MS = 1000;
+
+/** 视频里的一帧，存成图片。同一个视频的同一刻只取一次。 */
+async function frameOf(
+  { db, media, signal }: Context,
+  workId: string,
+  { mediaId, durationMs, frameAtMs }: NonNullable<SoundInput['source']>,
+): Promise<string> {
+  const derivedAs = frameAtMs === undefined ? 'frame' : `frame-${frameAtMs}`;
+  const find = () =>
+    db
+      .selectFrom('media_files')
+      .select('id')
+      .where('derived_from', '=', mediaId)
+      .where('derived_as', '=', derivedAs)
+      .executeTakeFirst();
+  const existing = await find();
+  if (existing) return existing.id;
+  const atMs = frameAtMs ?? Math.min(FRAME_AT_MS, durationMs / 2);
   const bytes = await takeFrame(media.localPath(mediaId), atMs, signal);
   const info = await inspectImage(bytes);
   const id = crypto.randomUUID();
@@ -234,7 +282,7 @@ async function frameOf(
       ...{ id, request_id: crypto.randomUUID(), work_id: workId },
       ...{ content_type: info.contentType, byte_size: info.byteSize },
       ...{ width: info.width, height: info.height },
-      ...{ derived_from: mediaId, derived_as: 'frame' },
+      ...{ derived_from: mediaId, derived_as: derivedAs },
     })
     .onConflict((conflict) => conflict.constraint('media_files_derived_unique').doNothing())
     .execute();
@@ -243,17 +291,22 @@ async function frameOf(
 
 /**
  * 给拍好的视频重做声音时，要多传的：视频本身，有几帧，哪几段在说话、不能动。说话的地方每次都从视频里现量，视频不会
- * 变，量出来也一样。别的任务返回 undefined。
+ * 变，量出来也一样。照标准音重说的整条都重做，多传那一段标准音。别的任务返回 undefined。
  */
 export async function readRedo(
   { media, signal }: Context,
   job: JobRow,
   files: readonly MaterialFile[],
 ): Promise<VideoSubmission['redo']> {
-  const { source } = job.input as Partial<SoundInput>;
-  const video = source && files.find(({ mediaId }) => mediaId === source.mediaId);
+  const { source, voice } = job.input as Partial<SoundInput>;
+  const video = source && files.find(({ role }) => role === 'reference_video');
   if (!video) return undefined;
   const path = media.localPath(video.mediaId);
+  if (voice) {
+    const own = files.find(({ mediaId }) => mediaId === voice.mediaId);
+    if (!own) throw new Error('标准音的文件找不到了');
+    return { video, frames: await probeFrames(path), kept: [], voice: own };
+  }
   const spoken = await findSpoken(path, signal);
   if (spoken.length === 0) throw new Error('视频里听不到配音，分不清哪里在说话');
   if (gapsMs(spoken, source.durationMs) < GAPS_MIN_MS) {

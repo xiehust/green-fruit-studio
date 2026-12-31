@@ -100,6 +100,8 @@ export {
   keptSpans,
   type SoundInput,
   type SoundSpec,
+  type VoiceInput,
+  type VoiceLine,
 } from './sound.ts';
 export {
   deliveryFor,

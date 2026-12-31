@@ -93,6 +93,7 @@ test('名单就是这些，多一条都要在这里写明', () => {
       'POST /api/segments/regroup',
       'POST /api/batches/quote',
       'POST /api/batches',
+      'GET /api/characters/:id/reference-voice',
       'POST /api/sounds/quote',
       'POST /api/sounds',
       'GET /api/batches/:id',

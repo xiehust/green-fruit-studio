@@ -45,6 +45,7 @@ import { memberRoutes } from './routes/members.ts';
 import { previzRoutes } from './routes/previzes.ts';
 import { providerRoutes } from './routes/providers.ts';
 import { recordingRoutes } from './routes/recordings.ts';
+import { referenceVoiceRoutes } from './routes/reference-voices.ts';
 import { referenceRoutes } from './routes/references.ts';
 import { regroupRoutes } from './routes/regroup.ts';
 import { rescriptRoutes } from './routes/rescripts.ts';
@@ -266,6 +267,7 @@ function addRoutes(app: FastifyInstance, { db, pool, media, config }: RouteOptio
   regroupRoutes(app, { db });
   heldJobRoutes(app, { db });
   voiceRoutes(app, { db, runtime });
+  referenceVoiceRoutes(app, { db, media });
   recordingRoutes(app, { db, media, runtime });
   candidateRoutes(app, { db, runtime });
   contactSheetRoutes(app, { db, media, runtime });

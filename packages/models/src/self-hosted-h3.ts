@@ -442,11 +442,68 @@ export const SELF_HOSTED_H3_PROMPT: PromptSpec = {
 
 const NO_MUSIC = ['non_diegetic_music:', 'None. No music, no score, no instruments.'];
 
+/** 写成“; then ”连着的一句。 */
+const joinSounds = (sounds: readonly string[]) =>
+  sounds.flatMap((sound) => sound.trim().replace(/[.;,\s]+$/, '') || []).join('; then ');
+
+/**
+ * 照标准音重说，真的试过的写法，见 ADR 0031。<d> 里的台词以外只能有英文。一次只能带一段标准音，所以只有这个人的几句
+ * 写明照它，别人的只写谁在说，做好之后不用。
+ */
+function writeVoice({
+  sounds,
+  speakerId,
+  lines,
+  styleType,
+  aspectRatio,
+}: Parameters<SoundSpec['writeVoice']>[0]): string {
+  const isSeen = lines.some((line) => line.characterId === speakerId && !line.offscreen);
+  const others = [
+    ...new Set(lines.map(({ characterId }) => characterId).filter((id) => id !== speakerId)),
+  ];
+  const all = joinSounds(sounds) || 'footsteps, cloth and the place itself, exactly as seen';
+  const spoken = lines.map(({ characterId, text, tone, offscreen, startMs, endMs }) => {
+    const isOwn = characterId === speakerId;
+    const who = isOwn
+      ? '<Subject 2> (S1)'
+      : `a different person with a clearly different voice (S${others.indexOf(characterId) + 2})`;
+    const how = tone.trim() ? ` (${tone.trim().replace(/[.,;\s]+$/, '')})` : '';
+    const where = offscreen ? ' as a voice heard over the picture while no lips move' : '';
+    const voice = isOwn ? ', using the voice timbre of <Audio 1>' : '';
+    return `From ${clock(startMs)} to ${clock(endMs)}, ${who} says${how}${where}${voice}, ${speak(text)}`;
+  });
+  return [
+    'subject_definitions:',
+    '<Subject 1> is the scene shown in <Picture 1>.',
+    isSeen
+      ? '<Subject 2> is the speaking person in <Picture 1>.'
+      : '<Subject 2> is a person who is only heard and never seen speaking.',
+    '<Audio 1> is the voice-timbre reference for <Subject 2> (S1), containing a spoken vocal layer.',
+    '',
+    'summary:',
+    `[reference generation + audio reference] A ${aspectRatio === '9:16' ? 'vertical' : 'horizontal'} ${aspectRatio} video of <Subject 2> speaking in <Subject 1>. <Audio 1> is the voice-timbre reference for <Subject 2>.`,
+    '',
+    'retention_analysis:',
+    '<Subject 1> (appears in [Shot 1]): fully_preserved - the same people and place throughout.',
+    '<Subject 2> (appears in [Shot 1]): fully_preserved - the same person throughout.',
+    '<Audio 1>: reference - the speaker keeps exactly the vocal timbre and pitch range of <Audio 1> without copying its words.',
+    '',
+    PROCESS_HEADING,
+    `The target video is ${STYLES[styleType]}. The soundtrack is natural production sound recorded on location.`,
+    `[Shot 1] The action plays out in <Subject 1>. ${spoken.join(' ')} The words match the lips exactly; nothing else is spoken. Every visible movement makes its natural sound: ${all}.`,
+    '',
+    'overall_soundscape:',
+    `Clear, realistic location sound synchronized with the picture under and around the dialogue, never dropping to silence: ${all}. No speech other than the lines above, no singing and no narration.`,
+    '',
+    ...NO_MUSIC,
+  ].join('\n');
+}
+
 /** 现场声和环境声的提示词，真的试过的写法。里面只能有英文。 */
 const SOUND: SoundSpec = {
   bedSeconds: 12,
   writeField: ({ sounds, styleType }) => {
-    const all = sounds.map((sound) => sound.trim().replace(/[.;,\s]+$/, '')).join('; then ');
+    const all = joinSounds(sounds);
     return [
       'subject_definitions:',
       '<Subject 1> is the scene shown in <Picture 1>.',
@@ -467,6 +524,7 @@ const SOUND: SoundSpec = {
       ...NO_MUSIC,
     ].join('\n');
   },
+  writeVoice,
   writeBed: ({ sound, aspectRatio, styleType }) =>
     [
       'subject_definitions:',

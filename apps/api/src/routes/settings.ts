@@ -249,7 +249,10 @@ function existingItemRoutes<T>(
           const message = `这个${label}已经用在场或镜头里，不能删除，只能停用`;
           throw new ApiError(409, 'in_use', message);
         }
-        const reason = table === 'characters' ? '这个角色有已经定稿的造型' : `这个${label}已经定稿`;
+        const reason =
+          table === 'characters'
+            ? '这个角色有已经定稿的造型，或者照他的声音重说过台词'
+            : `这个${label}已经定稿`;
         throw new ApiError(409, 'has_approved', `${reason}，不能删除，只能停用`);
       });
     if (result.numDeletedRows === 0n) throw new ApiError(404, 'not_found', `没有这个${label}`);

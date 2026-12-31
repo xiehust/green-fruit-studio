@@ -418,7 +418,7 @@ test('agent 只能提，主人批准之后才做；读得到结果，也能关�
   expect(seen.data.items).toHaveLength(2);
   const sent = await agent.use('generate', { ...input, owner_words: '补上现场声' });
   expect(sent.text).toContain('等主人批准');
-  expect(sent.text).toContain('2 条现场声');
+  expect(sent.text).toContain('2 条声音');
   expect(await stateOf('field')).toBe('none');
   const { approvalId } = sent.data;
   const url = `/api/approvals/${approvalId}`;

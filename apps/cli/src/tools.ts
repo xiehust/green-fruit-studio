@@ -5,6 +5,7 @@ import { basename, dirname, join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
+import { EAR_MODELS } from '@green-fruit/media/ear-models';
 import yauzl from 'yauzl';
 import { type Download, download, fileNameOf } from './download.ts';
 import { type FfmpegPair, findOnPath, whatFfmpegLacks } from './ffmpeg.ts';
@@ -142,6 +143,74 @@ export async function ensureFfmpeg(
   const lack = await whatFfmpegLacks(own);
   if (lack !== null) throw new Problem(`下载来的 FFmpeg 在这台机器上不能用：${lack}`);
   await pointTo(home, own);
+}
+
+/** 下载来的三个文件，按 tools.json 里的先后，各叫什么名字。 */
+const SPEECH_FILES = [EAR_MODELS.words, EAR_MODELS.tokens, EAR_MODELS.voice];
+export const speechModelsOf = (home: Home) => directoryOf(home, 'speech');
+/** 启动之后在旁边下载时放在这里。安装和更新时没有下完的也挪过来，因为 home.downloads 装好就删掉。 */
+export const speechDownloadsOf = (home: Home) => join(home.tools, 'speech.downloading');
+
+/**
+ * 听写和认声音用的模型，核对重说的台词时用，见 ADR 0031。没有它别的都照常，所以没有下载成只说一声，返回 false，下次启动
+ * 或者更新时再试。给了 offline 就是不想联网，里面没有的不去下载。
+ *
+ * 启动之后也会在旁边下载，更新的命令可能同时在下，所以 directory 要各用各的。没有下载完的留在里面，下次接着下。
+ */
+export async function ensureSpeechModels(
+  home: Home,
+  {
+    offline,
+    say = console.log,
+    directory = home.downloads,
+    signal,
+    files = tools.speech.files[currentPlatform()],
+  }: Pick<EnsureOptions, 'offline' | 'say'> & {
+    directory?: string;
+    /** 最多等多久。安装和更新时主人在等着，不能让可有可无的拖住。 */
+    signal?: AbortSignal | undefined;
+    files?: readonly Download[];
+  } = {},
+): Promise<boolean> {
+  const target = speechModelsOf(home);
+  if (existsSync(target)) return true;
+  if (offline && !files.every((file) => existsSync(join(offline, fileNameOf(file))))) {
+    say(`${offline} 里没有听写用的模型，先不下载，启动之后再下`);
+    return false;
+  }
+  const own = `${target}.${process.pid}`;
+  try {
+    const paths: string[] = [];
+    for (const file of files) paths.push(await download(file, directory, { offline, say, signal }));
+    await rm(own, { recursive: true, force: true });
+    await mkdir(own, { recursive: true, mode: 0o700 });
+    for (const [index, path] of paths.entries()) {
+      await rename(path, join(own, SPEECH_FILES[index] ?? fileNameOf(files[index] as Download)));
+    }
+    await rename(own, target);
+    await rm(speechDownloadsOf(home), { recursive: true, force: true }).catch(() => {});
+    return true;
+  } catch (error) {
+    await rm(own, { recursive: true, force: true }).catch(() => {});
+    if (existsSync(target)) return true;
+    // 挪不过去也没关系，只是启动之后从头下。
+    if (directory === home.downloads) await keepSpeechDownloads(home, files).catch(() => {});
+    say(
+      `听写用的模型没有下载好：${messageOf(error).split('\n')[0]}。别的都不影响，下次启动或者更新时再试；没有它，照角色声音重说的台词要你自己听一遍`,
+    );
+    return false;
+  }
+}
+
+/** 已经有了的不动：可能是还在运行的旧的一版正在往里面下。 */
+async function keepSpeechDownloads(home: Home, files: readonly Download[]): Promise<void> {
+  const kept = speechDownloadsOf(home);
+  const made = files
+    .flatMap((file) => [fileNameOf(file), `${fileNameOf(file)}.part`])
+    .filter((name) => existsSync(join(home.downloads, name)));
+  if (existsSync(kept) || made.length === 0) return;
+  await mkdir(kept, { recursive: true, mode: 0o700 });
+  for (const name of made) await rename(join(home.downloads, name), join(kept, name));
 }
 
 async function pointTo(home: Home, { ffmpeg, ffprobe }: FfmpegPair): Promise<void> {

@@ -14,6 +14,7 @@ export type {
   AgentApprovalsTable,
   Database,
   ProvidersTable,
+  RevoicingsTable,
   TextModelsTable,
   UsersTable,
   WorksTable,

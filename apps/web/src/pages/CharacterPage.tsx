@@ -29,6 +29,7 @@ import { useLoad } from '../useLoad.ts';
 import { usePolling } from '../usePolling.ts';
 import { sameContent, useVersionedForm } from '../useVersionedForm.ts';
 import { UsualDelivery } from '../voices/DeliveryFields.tsx';
+import { ReferenceVoiceSection } from '../voices/ReferenceVoiceSection.tsx';
 import { VoiceField, voiceName } from '../voices/VoiceField.tsx';
 import { SettingTile } from './SettingsPage.tsx';
 
@@ -238,6 +239,7 @@ function CharacterEditor({ loaded, voices: list }: { loaded: Character; voices: 
           </ul>
         )}
       </section>
+      <ReferenceVoiceSection workId={loaded.work.id} characterId={loaded.id} />
     </Workspace>
   );
 }
