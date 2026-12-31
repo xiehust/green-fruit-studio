@@ -281,7 +281,13 @@ test('照角色的声音重说：先做标准音、听过定稿，再一次重�
     await checkAccessibility(theme)(page, `成片：重说，${theme}`);
   }
 
-  await page.getByRole('tab', { name: /^镜头/ }).click();
+  // “请听一遍”留在这一页，打开那个镜头。
+  await page
+    .getByRole('list', { name: '还差什么' })
+    .getByRole('listitem')
+    .filter({ hasText: '请听一遍' })
+    .getByRole('button', { name: '1', exact: true })
+    .click();
   const voice = page.getByRole('group', { name: '台词的声音' });
   await voice.getByText('重说的').click();
   await expect(page.getByText('字幕照它说的时间')).toBeVisible();
@@ -294,4 +300,7 @@ test('照角色的声音重说：先做标准音、听过定稿，再一次重�
   await voice.getByText('录音', { exact: true }).click();
   await page.getByRole('button', { name: '保存', exact: true }).click();
   await expect.poll(async () => (await timeline()).voice).not.toBe('revoiced');
+  await page.goto(`/shots/${story.shotId}`);
+  await openTab(page, '记录');
+  await expect(page.getByText('结果在成片页的“声音”里').first()).toBeVisible();
 });

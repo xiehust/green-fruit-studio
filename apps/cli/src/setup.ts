@@ -110,6 +110,9 @@ export async function setUp(
   }
 }
 
+/** 安装和更新时最多等这么久，平常一两分钟就好。没有下完的，启动之后在旁边接着下。 */
+const SPEECH_WITHIN_MS = 10 * 60_000;
+
 /** 这一版程序要用的 Node、PostgreSQL、FFmpeg 和听写的模型，缺了就下载。 */
 export async function ensureTools(
   home: Home,
@@ -124,7 +127,10 @@ export async function ensureTools(
   });
   // 直接从仓库运行的不下载，那是开发时用的。
   if (isPackaged(home) && wantsSpeechModels(home)) {
-    await ensureSpeechModels(home, { offline: files });
+    await ensureSpeechModels(home, {
+      offline: files,
+      signal: AbortSignal.timeout(SPEECH_WITHIN_MS),
+    });
   }
 }
 

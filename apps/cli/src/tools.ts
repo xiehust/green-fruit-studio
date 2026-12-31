@@ -161,9 +161,12 @@ export async function ensureSpeechModels(
     offline,
     say = console.log,
     directory = home.downloads,
+    signal,
     files = tools.speech.files[currentPlatform()],
   }: Pick<EnsureOptions, 'offline' | 'say'> & {
     directory?: string;
+    /** 最多等多久。安装和更新时主人在等着，不能让可有可无的拖住。 */
+    signal?: AbortSignal | undefined;
     files?: readonly Download[];
   } = {},
 ): Promise<boolean> {
@@ -176,7 +179,7 @@ export async function ensureSpeechModels(
   const own = `${target}.${process.pid}`;
   try {
     const paths: string[] = [];
-    for (const file of files) paths.push(await download(file, directory, { offline, say }));
+    for (const file of files) paths.push(await download(file, directory, { offline, say, signal }));
     await rm(own, { recursive: true, force: true });
     await mkdir(own, { recursive: true, mode: 0o700 });
     for (const [index, path] of paths.entries()) {

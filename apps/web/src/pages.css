@@ -755,6 +755,18 @@ form.inspector-section > .save-bar {
   margin-left: 10px;
 }
 
+/* 挑几句配音做标准音。 */
+.voice-takes {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  max-height: 320px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  border: 0;
+}
+
 .month-bar {
   display: flex;
   gap: 2px;
@@ -769,18 +781,6 @@ form.inspector-section > .save-bar {
 }
 
 .kind-speech,
-/* 挑几句配音做标准音。 */
-.voice-takes {
-  display: grid;
-  gap: 8px;
-  min-width: 0;
-  max-height: 320px;
-  margin: 0;
-  padding: 0;
-  overflow-y: auto;
-  border: 0;
-}
-
 .kind-voice_sample {
   background: var(--kind-speech);
 }

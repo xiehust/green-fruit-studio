@@ -22,11 +22,11 @@ import {
   proposalSchema,
   type Reference,
   type ReferenceKind,
-  SOUND_STATE_LABELS,
   type SoundItem,
   type SoundQuote,
   soundName,
   soundQuoteSchema,
+  soundStateLabel,
   spentCents,
 } from '@green-fruit/shared';
 import { type Kysely, type Selectable, sql } from 'kysely';
@@ -832,7 +832,7 @@ export function createApprovals({
           const item = now.get(id);
           if (!item) return [`${name}：已经没有了，或者镜头分过、合过`];
           if (item.included) return [];
-          return [`${name}：${item.problem || SOUND_STATE_LABELS[item.state]}`];
+          return [`${name}：${item.problem || soundStateLabel(item)}`];
         });
         if (quote.problem) return [quote.problem];
         return stuck.length > 0 ? stuck : ['换过候选，或者写的声音、标准音、参考图改过'];

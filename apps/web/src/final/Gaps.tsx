@@ -21,12 +21,15 @@ export function Gaps({
   settings,
   onChange,
   onFill,
+  onOpen,
 }: {
   shots: readonly TimelineShot[];
   settings: FinalSettings;
   onChange: (cuts: ShotCut[]) => void;
   /** 去补现场声。 */
   onFill: () => void;
+  /** 在这一页打开一个镜头，听它的声音。 */
+  onOpen: (shotId: string) => void;
 }) {
   const list = useRef<HTMLUListElement>(null);
   const gaps = gapsOf(shots, settings);
@@ -37,11 +40,12 @@ export function Gaps({
       isMinor: true,
       canPlay: false,
       canFill: false,
+      opensShot: false,
     });
   }
   return (
     <ul ref={list} tabIndex={-1} className="final-gaps" aria-label="还差什么">
-      {gaps.map(({ text, shots: own, isMinor, canPlay, canFill }) => {
+      {gaps.map(({ text, shots: own, isMinor, canPlay, canFill, opensShot }) => {
         const Icon = isMinor ? CircleCheck : TriangleAlert;
         return (
           <li key={text} className={classes(!isMinor && 'warn')}>
@@ -52,7 +56,13 @@ export function Gaps({
               {own.slice(0, SHOWN).map(({ shotId, number }, index) => (
                 <span key={shotId}>
                   {index > 0 && '、'}
-                  <Link to={shotPagePath(shotId)}>{number}</Link>
+                  {opensShot ? (
+                    <button type="button" className="link" onClick={() => onOpen(shotId)}>
+                      {number}
+                    </button>
+                  ) : (
+                    <Link to={shotPagePath(shotId)}>{number}</Link>
+                  )}
                 </span>
               ))}
               {own.length > SHOWN && ' 等'}

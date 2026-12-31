@@ -51,8 +51,9 @@ const TONES: Partial<Record<JobStatus, Tone>> = {
 };
 
 const RESULT_PLACES: Partial<Record<Job['kind'], string>> = {
-  speech: '配音',
-  image: '出好的图',
+  speech: '“配音”',
+  image: '“出好的图”',
+  sound: '成片页的“声音”',
 };
 
 /** 作品归档了，还没有交出去的。 */
@@ -317,7 +318,7 @@ function Card({
         </Notice>
       )}
       {job.result && !showResult && (
-        <p className="muted">结果在“{RESULT_PLACES[job.kind] ?? '候选'}”里。</p>
+        <p className="muted">结果在{RESULT_PLACES[job.kind] ?? '“候选”'}里。</p>
       )}
       {job.result && showResult && <MediaPlayer result={job.result} label={title} />}
       {job.status === 'download_failed' && <DecideReceived job={job} onChanged={onChanged} />}

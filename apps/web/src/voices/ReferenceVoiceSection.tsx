@@ -53,6 +53,7 @@ function Editor({ loaded, url, workId }: { loaded: ReferenceVoices; url: string;
   const approve = useAction();
   const [chosen, setChosen] = useState<string[]>([]);
   const chosenLabel = useId();
+  const current = useRef<HTMLDivElement>(null);
   /** 没收到回答时再点，还是同一次，不会多做一段。 */
   const pending = useRef<{ key: string; requestId: string } | null>(null);
   const picked = takes.filter(({ jobId }) => chosen.includes(jobId));
@@ -72,7 +73,9 @@ function Editor({ loaded, url, workId }: { loaded: ReferenceVoices; url: string;
     <>
       <RefreshProblem problem={problem} refresh={refresh} />
       {approved ? (
-        <Voice voice={approved} label="正在用的标准音" />
+        <div ref={current} tabIndex={-1} className="group">
+          <Voice voice={approved} label="正在用的标准音" />
+        </div>
       ) : (
         <p className="muted">还没有定稿的标准音，这个角色的台词还不能重说。</p>
       )}
@@ -92,6 +95,8 @@ function Editor({ loaded, url, workId }: { loaded: ReferenceVoices; url: string;
                 void approve.run('定稿', async () => {
                   await api('POST', `${url}s/${draft.id}/approve`, { body: {} });
                   await read();
+                  // 这个按钮没有了，用键盘的接着从这里走。
+                  requestAnimationFrame(() => current.current?.focus());
                 })
               }
             >
@@ -117,26 +122,34 @@ function Editor({ loaded, url, workId }: { loaded: ReferenceVoices; url: string;
           <summary>或者用几句配音接成一段</summary>
           <div className="fields">
             <p className="hint" id={chosenLabel}>
-              挑平平常常说话的几句，不要喊叫、耳语的，加起来 5 到 8 秒最好，最少{' '}
+              勾上就能先听。挑平平常常说话的几句，不要喊叫、耳语的，加起来 5 到 8 秒最好，最少{' '}
               {seconds(REFERENCE_VOICE_MS.min)}、最多 {seconds(REFERENCE_VOICE_MS.max)}。
             </p>
             <fieldset className="voice-takes" aria-describedby={chosenLabel}>
               <legend className="visually-hidden">用哪几句配音</legend>
-              {takes.map(({ jobId, text, durationMs, shotNumber }) => (
-                <Checkbox
-                  key={jobId}
-                  checked={chosen.includes(jobId)}
-                  onChange={(isOn) =>
-                    setChosen(isOn ? [...chosen, jobId] : chosen.filter((id) => id !== jobId))
-                  }
-                >
-                  {text}
-                  <span className="muted">
-                    {' '}
-                    {shotNumber !== null && `镜头 ${shotNumber} · `}
-                    {seconds(durationMs)}
-                  </span>
-                </Checkbox>
+              {takes.map(({ jobId, mediaId, text, durationMs, shotNumber }) => (
+                <div key={jobId} className="group">
+                  <Checkbox
+                    checked={chosen.includes(jobId)}
+                    onChange={(isOn) =>
+                      setChosen(isOn ? [...chosen, jobId] : chosen.filter((id) => id !== jobId))
+                    }
+                  >
+                    {text}
+                    <span className="muted">
+                      {' '}
+                      {shotNumber !== null && `镜头 ${shotNumber} · `}
+                      {seconds(durationMs)}
+                    </span>
+                  </Checkbox>
+                  {chosen.includes(jobId) && (
+                    <WavePlayer
+                      result={{ mediaId, durationMs, contentType: 'audio/wav' }}
+                      label={`配音：${text}`}
+                      color="var(--accent)"
+                    />
+                  )}
+                </div>
               ))}
             </fieldset>
             <div className="actions">

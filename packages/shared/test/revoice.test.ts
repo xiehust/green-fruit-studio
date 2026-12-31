@@ -28,9 +28,17 @@ test('字对得上、像本人才算好；听错一个字不算，连着错两�
   // 台词的内容只写在 details 里。
   expect(missed.problems.join()).not.toContain('七');
   expect(missed.details[0]).toContain('七分钟');
+  // 只有一个字的，一声没出、说成别的，都不能算过。
   const shout = line({ said: '', missed: '长', total: 1, wrong: 1, wrongInRow: 1 });
-  expect(judge({ lines: [shout] }).verdict).toBe('bad');
-  expect(judge({ lines: [{ ...shout, said: '常' }], alike: null }).verdict).toBe('ok');
+  expect(judge({ lines: [shout], alike: null }).verdict).toBe('bad');
+  expect(judge({ lines: [line(), { ...shout, said: '小' }] }).verdict).toBe('bad');
+  expect(judge({ lines: [{ ...shout, said: '常', wrong: 0, wrongInRow: 0 }] }).verdict).toBe('ok');
+  // 没有汉字的对不了，不能当成核对过。
+  const english = line({ said: '', missed: '', total: 0 });
+  expect(judge({ lines: [line(), english] })).toMatchObject({
+    ...{ verdict: 'unchecked', problems: ['镜头 3 第 1 句没有汉字，听写核对不了'] },
+  });
+  expect(judge({ lines: [english, shout] }).verdict).toBe('bad');
   expect(['长！', '小', '罢，罢！', '别过去！'].map(isShortLine)).toEqual([
     true,
     true,

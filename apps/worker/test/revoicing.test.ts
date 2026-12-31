@@ -149,7 +149,8 @@ test('先要有定稿的标准音：用配音接成，太短的说清；听过�
   expect(made.draft?.durationMs).toBeGreaterThan(4000);
   // 重复的请求不会再做一段。
   expect((await me.post<ReferenceVoices>(url, body)).draft?.id).toBe(made.draft?.id);
-  expect((await readItem())?.state).toBe('blocked');
+  // 还没有定稿的不能用。
+  expect((await readItem())?.problem).toContain('镜头 1 第 1 句说话的人还没有定稿');
   const approve = (id?: string) => me.send('POST', `${url}/${id}/approve`, { body: {} });
   expect((await approve(made.draft?.id)).json()).toMatchObject({
     ...{ draft: null, approved: { id: made.draft?.id } },
@@ -276,7 +277,19 @@ test('一个人一条，照各自的标准音说；接成一条，核对过才�
   // 原来的都还在，随时换得回去。
   await saveFinal({ voices: [{ jobId: video.id, use: 'files', lines: [] }] });
   expect((await readTimeline()).shots[0]?.voice).not.toBe('revoiced');
+  // 主人选了放录音，列表和 agent 都不能还说“用着”。
+  expect(await readItem()).toMatchObject({ state: 'replaced', included: false, mediaId: null });
   await saveFinal({ voices: [] });
+  const usedId = pictureOf(await readTimeline()).revoiced?.soundId;
+
+  // 重做的更差，好的照样用着。
+  await start();
+  await submit({ remake: true });
+  await expect.poll(async () => (await readItem())?.state, { timeout: 40_000 }).toBe('fallback');
+  await stop();
+  await check(bad);
+  expect((await readItem())?.state).toBe('fallback');
+  expect(pictureOf(await readTimeline())).toMatchObject({ soundId: usedId });
 
   // 已经有现场声，不用再补一条。
   expect((await quote({ fields: true, voices: false })).items).toMatchObject([
@@ -354,9 +367,19 @@ test('一个人的没有做成，另一个的留着，再点只补他的；agent
     const { data } = await agent.use('read_final', { episodeId });
     const [{ shotId, jobId }] = data.shots;
     const shots = [{ shotId, jobId, voice }];
-    await agent.use('edit_final', { episodeId, version: data.version, shots });
+    await agent.use('edit_final', {
+      ...{ episodeId, version: data.version, shots },
+      owner_words: '听过了，就用它',
+    });
     return (await agent.use('read_final', { episodeId })).data.shots[0];
   };
+  // 没有核对的，要主人听过说对。
+  const { data: now } = await agent.use('read_final', { episodeId });
+  const refused = await agent.tryUse('edit_final', {
+    ...{ episodeId, version: now.version },
+    shots: [{ shotId: now.shots[0].shotId, jobId: now.shots[0].jobId, voice: 'revoiced' }],
+  });
+  expect([refused.isError, refused.text]).toEqual([true, expect.stringContaining('owner_words')]);
   expect(await change('revoiced')).toMatchObject({
     ...{ voice: 'revoiced', plays: 'revoiced', revoiced: '没有核对，要主人听' },
   });

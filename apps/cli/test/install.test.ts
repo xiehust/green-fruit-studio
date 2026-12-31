@@ -260,13 +260,16 @@ plain(
         ...{ ...site.file, url: site.file.url.replace('tool.tar.xz', name) },
       }));
       const said: string[] = [];
-      const ensure = (options: { offline?: string } = {}) =>
+      const ensure = (options: { offline?: string; signal?: AbortSignal } = {}) =>
         ensureSpeechModels(home, { files, say: (text) => said.push(text), ...options });
       expect(await ensure({ offline: directory })).toBe(false);
       expect(site.ranges).toHaveLength(0);
       expect(await ensure()).toBe(false);
       expect(said.at(-1)).toMatch(/听写用的模型没有下载好：.*503.*别的都不影响/);
       expect(existsSync(speechModelsOf(home))).toBe(false);
+      // 到时间就不等了。
+      expect(await ensure({ signal: AbortSignal.abort() })).toBe(false);
+      expect(said.at(-1)).toContain('等得太久，先不等了');
       isBroken = false;
       const asked = site.ranges.length;
       expect(await ensure()).toBe(true);

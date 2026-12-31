@@ -42,7 +42,8 @@ export type SoundSubmission = z.input<typeof soundSubmissionSchema>;
  * 见 Stall。waiting：还没有交成，会自己再试，例如机器上不是原版的权重，原因在 problem 里。attention：状态不明之类，要主人处理，处理之前不能再做。checking：做好了，后台还在处理。done：正在用。
  * stale：正在用，但是写的声音后来改过。fallback：重做过，新的没有做成或者不能用，用的还是以前那一条。talking、silent：做
  * 好了，但是里面有人说话，或者没有声音，没有用。covered：重说的台词里已经有现场声，不用另外补。doubtful、unchecked：台词
- * 重说好了，但是核对没有过，或者没有核对，主人听过说对才用。failed：上一次没有做成。
+ * 重说好了，但是核对没有过，或者没有核对，主人听过说对才用。replaced：重说好了，主人选了放配音或者
+ * 视频自己的声音。failed：上一次没有做成。
  */
 export type SoundState =
   | 'none'
@@ -61,6 +62,7 @@ export type SoundState =
   | 'covered'
   | 'doubtful'
   | 'unchecked'
+  | 'replaced'
   | 'failed';
 export const SOUND_STATE_LABELS: Record<SoundState, string> = {
   none: '还没有做',
@@ -79,8 +81,14 @@ export const SOUND_STATE_LABELS: Record<SoundState, string> = {
   covered: '重说的台词里已经有',
   doubtful: '核对没有过，还没有用，请听一遍',
   unchecked: '没有核对，还没有用，请听一遍',
+  replaced: '做好了，你选的是放别的声音',
   failed: '上一次没有做成',
 };
+/** 现在怎么样。重说的台词，过期的多半是换过标准音。 */
+export const soundStateLabel = ({ kind, state }: Pick<SoundItem, 'kind' | 'state'>): string =>
+  kind === 'voice' && state === 'stale'
+    ? '用着，标准音、语气或者写的声音后来换过'
+    : SOUND_STATE_LABELS[state];
 /** 交上去了，还没有结果。 */
 export const isSoundPending = (state: SoundState) =>
   state === 'busy' ||

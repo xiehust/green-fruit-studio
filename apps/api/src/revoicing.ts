@@ -220,7 +220,7 @@ async function readTakes(
 /** 几个人里先说最要紧的那一个。 */
 const URGENT: readonly SoundState[] = [
   ...(['attention', 'stalled', 'off', 'waiting', 'busy', 'checking'] as const),
-  ...(['failed', 'doubtful', 'none', 'unchecked', 'fallback', 'stale', 'done'] as const),
+  ...(['failed', 'doubtful', 'none', 'unchecked', 'stale', 'fallback', 'done'] as const),
 ];
 /** 做了还不能用的，再点一次就重做这个人的。没有核对的要先听，不自动重做。 */
 const isToMake = (state: SoundState) =>
@@ -232,7 +232,11 @@ function stateOfSpeaker(takes: readonly Take[], isStale: (take: Take) => boolean
   if (latest.pending) return latest.pending;
   if (latest.status === 'succeeded' && !latest.isHeard) return 'checking';
   const good = takes.find(({ hasSound, verdict }) => hasSound && verdict === 'ok');
-  if (good) return good !== latest ? 'fallback' : isStale(good) ? 'stale' : 'done';
+  if (good) {
+    // 重做的那一条也是照以前的标准音做的，要紧的就不是它没有做好了。
+    if (isStale(latest)) return 'stale';
+    return good !== latest ? 'fallback' : 'done';
+  }
   if (latest.status !== 'succeeded' || !latest.hasSound) return 'failed';
   return latest.verdict === 'unchecked' ? 'unchecked' : 'doubtful';
 }
@@ -314,14 +318,17 @@ export async function draftVoices(
       ? worst.state
       : trouble && !isUsed
         ? 'blocked'
-        : // 主人听过、选了的就算好了，几个人各自核对得怎样不再提。
-          isUsed && picked.isKept
-          ? picked !== all[0]
-            ? 'fallback'
-            : picked.isOld
-              ? 'stale'
-              : 'done'
-          : (worst?.state ?? 'none');
+        : // 合格了，但是主人选了放别的：不能说正在用。
+          isUsed && picked.isReplaced
+          ? 'replaced'
+          : // 主人听过、选了的就算好了，几个人各自核对得怎样不再提。
+            isUsed && picked.isKept
+            ? picked !== all[0]
+              ? 'fallback'
+              : picked.isOld
+                ? 'stale'
+                : 'done'
+            : (worst?.state ?? 'none');
     const [first] = segment.shots;
     const jobOf = (speakerId: string): NewJob | null => {
       const reference = approved.get(speakerId);
@@ -363,7 +370,7 @@ export async function draftVoices(
         ...(about && about.details.length > 0 ? { details: about.details } : {}),
         place: trouble?.place ?? null,
         jobId: (worst?.latest ?? made[0])?.jobId ?? null,
-        mediaId: isUsed ? picked.soundId : null,
+        mediaId: isUsed && !picked.isReplaced ? picked.soundId : null,
       },
       // 主人听过、留下的，不自动重做。
       toMake: jobsOf(
@@ -384,7 +391,7 @@ function explain(state: SoundState, take: Take | undefined): string {
   }
   if (state === 'fallback') return take.problem || '重做的那条没有核对，或者没有做成';
   if (state === 'unchecked') {
-    return take.problem || '这台电脑上还没有听写用的模型，所以没有核对';
+    return take.problems.join('；') || take.problem || '这台电脑上还没有听写用的模型，所以没有核对';
   }
   return state === 'failed' || take.pending ? take.problem : '';
 }

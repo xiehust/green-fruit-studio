@@ -291,3 +291,15 @@
     grid-template-columns: minmax(0, 1fr) 324px;
   }
 }
+
+/* 在这一页打开那个镜头，看起来和旁边的链接一样。 */
+.final-gaps .link {
+  padding: 0;
+  font: inherit;
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}

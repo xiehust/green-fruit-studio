@@ -47,13 +47,17 @@ const isUnheard = (shot: TimelineShot, cuts: FinalSettings['shots'], why: Ambien
 export const isHeldBack = (shot: TimelineShot, { shots }: Chosen): boolean =>
   isUnheard(shot, shots, 'talking');
 
-/** 还差什么。isMinor 的不影响，只是告诉主人；canPlay 的，点一下就能都放出来；canFill 的，去补现场声。 */
+/**
+ * 还差什么。isMinor 的不影响，只是告诉主人；canPlay 的，点一下就能都放出来；canFill 的，去补现场声；opensShot 的，在成片
+ * 页打开那个镜头：只有那里听得到、选得了。
+ */
 const KINDS: readonly {
   test: (shot: TimelineShot, settings: Chosen) => boolean;
   text: (count: number) => string;
   isMinor?: boolean | ((settings: Chosen) => boolean);
   canPlay?: true;
   canFill?: true;
+  opensShot?: true;
 }[] = [
   {
     test: (shot) => videoOf(shot) === null,
@@ -87,6 +91,16 @@ const KINDS: readonly {
       (voiceChoiceOf(voices, shot)?.use ?? 'revoiced') === 'revoiced' &&
       !hasUnusedVoice(voices, shot),
     text: (count) => `${count} 个镜头照角色的声音重说过，核对没有过或者没有核对，先不放，请听一遍`,
+    opensShot: true,
+  },
+  {
+    // 先选了别的、后来又重说好的，不提的话会以为已经换上了。
+    test: (shot, { voices }) =>
+      videoOf(shot)?.revoiced?.verdict === 'ok' &&
+      (voiceChoiceOf(voices, shot)?.use ?? 'revoiced') !== 'revoiced',
+    text: (count) => `${count} 个镜头照角色的声音重说好了，放的是你选的别的声音`,
+    isMinor: true,
+    opensShot: true,
   },
   {
     test: isHeldBack,
@@ -147,12 +161,14 @@ const KINDS: readonly {
 
 /** 一集还差什么。没有的不列。shots 是没有裁过的，已经照主人选的换过声音。 */
 export const gapsOf = (shots: readonly TimelineShot[], settings: Chosen) =>
-  KINDS.flatMap(({ test, text, isMinor = false, canPlay = false, canFill = false }) => {
-    const own = shots.filter((shot) => test(shot, settings));
-    if (own.length === 0) return [];
-    const minor = typeof isMinor === 'function' ? isMinor(settings) : isMinor;
-    return [{ text: text(own.length), shots: own, isMinor: minor, canPlay, canFill }];
-  });
+  KINDS.flatMap(
+    ({ test, text, isMinor = false, canPlay = false, canFill = false, opensShot = false }) => {
+      const own = shots.filter((shot) => test(shot, settings));
+      if (own.length === 0) return [];
+      const minor = typeof isMinor === 'function' ? isMinor(settings) : isMinor;
+      return [{ text: text(own.length), shots: own, isMinor: minor, canPlay, canFill, opensShot }];
+    },
+  );
 
 /** 说到几个镜头时，最多写出这么多个编号。 */
 const NAMED = 30;

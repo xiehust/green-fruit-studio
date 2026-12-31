@@ -105,11 +105,10 @@ export interface JudgedSpeech {
   details: string[];
 }
 
-const isLineWrong = ({ said, total, wrong, wrongInRow }: CheckedLine) =>
-  // 一个字都没有听到的，再短也算。
-  (total > 0 && said === '') ||
-  wrongInRow >= WRONG_IN_ROW ||
-  wrong > Math.max(1, total * WRONG_SHARE);
+/** 一句的字全错，再短也算：可能一声都没有出。 */
+const isLineWrong = ({ total, wrong, wrongInRow }: CheckedLine) =>
+  total > 0 &&
+  (wrong >= total || wrongInRow >= WRONG_IN_ROW || wrong > Math.max(1, total * WRONG_SHARE));
 
 /** numberOf 给出一句台词怎么称呼，例如“镜头 3 第 1 句”。 */
 export function judgeSpeech(
@@ -119,6 +118,8 @@ export function judgeSpeech(
   if (!check) return { verdict: 'unchecked', problems: [], details: [] };
   const { lines, extra, alike } = check;
   const wrong = lines.filter(isLineWrong);
+  // 只听得懂中文，一个汉字都没有的对不了。
+  const unread = lines.filter(({ total }) => total === 0);
   const hasExtra = [...extra].length > EXTRA_MAX;
   const isOther = alike !== null && alike < SAME_VOICE;
   const problems = [
@@ -137,7 +138,12 @@ export function judgeSpeech(
     ),
     ...(hasExtra ? [`多出来的话：“${extra}”`] : []),
   ];
-  return { verdict: problems.length > 0 ? 'bad' : 'ok', problems, details };
+  if (problems.length > 0) return { verdict: 'bad', problems, details };
+  return {
+    verdict: unread.length > 0 ? 'unchecked' : 'ok',
+    problems: unread.map(({ lineId }) => `${numberOf(lineId)}没有汉字，听写核对不了`),
+    details,
+  };
 }
 
 /** 几个人的合在一起：有一个不行就是不行。 */

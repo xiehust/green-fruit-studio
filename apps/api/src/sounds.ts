@@ -208,7 +208,8 @@ export async function planSounds(
       item: {
         ...item,
         state,
-        problem: explain(state, latest) ?? item.problem,
+        // 不用补的，不用再催他写英文。
+        problem: state === 'covered' ? '' : (explain(state, latest) ?? item.problem),
         jobId: latest?.jobId ?? null,
         mediaId: made.find(({ usable }) => usable)?.usable?.mediaId ?? null,
         included,

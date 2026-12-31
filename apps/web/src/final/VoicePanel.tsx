@@ -151,7 +151,7 @@ export function VoicePanel({
           <p className="hint warn" role="status">
             {revoiced.verdict === 'unchecked'
               ? '重说的那一条没有核对过，选“重说的”听一遍，对的话留着。'
-              : `重说的那一条${revoiced.problems.join('；')}。也可能是听写听错了，选“重说的”听一遍，对的话留着。`}
+              : `重说的那一条：${revoiced.problems.join('；')}。也可能是听写听错了，选“重说的”听一遍，对的话留着。`}
           </p>
           {revoiced.details.map((detail) => (
             <p key={detail} className="hint">

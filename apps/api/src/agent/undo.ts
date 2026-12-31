@@ -611,7 +611,14 @@ async function readState(db: Kysely<Database>, what: Creatable, id: string) {
         .execute();
       const states: unknown[] = [];
       for (const look of looks) states.push([look.id, await readState(db, 'looks', look.id)]);
-      return { ...row, looks: states };
+      // 主人做过、定过标准音的，不能跟着角色一起删。没有的不写，以前存下的才对得上。
+      const voices = await db
+        .selectFrom('reference_voices')
+        .select(['id', 'approved_at'])
+        .where('character_id', '=', id)
+        .orderBy('id')
+        .execute();
+      return { ...row, looks: states, ...(voices.length > 0 ? { voices } : {}) };
     }
     case 'looks':
     case 'locations': {

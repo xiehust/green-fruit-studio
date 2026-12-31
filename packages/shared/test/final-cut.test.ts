@@ -340,6 +340,14 @@ test('照标准音重说的：核对过的自动放，现场声不再叠；有�
   expect(gapsOf(applyVoices(withRevoice(), []).shots.slice(0, 2), settings())).toEqual([]);
 
   const files: VoiceChoice = { jobId: '任务', use: 'files', lines: [] };
+  expect(
+    gapsOf(applyVoices(withRevoice(), [files]).shots, settings({ voices: [files] })),
+  ).toContainEqual(
+    expect.objectContaining({
+      ...{ text: '2 个镜头照角色的声音重说好了，放的是你选的别的声音', isMinor: true },
+      opensShot: true,
+    }),
+  );
   expect(plan([files]).timeline.shots[0]).toMatchObject({ picture: { soundId: null } });
   const own = plan([chosen([320, 3600], [4500, 7950])]).timeline.shots[0];
   expect(own).toMatchObject({ voice: 'chosen', picture: { soundId: '声音', fieldId: '现场声' } });

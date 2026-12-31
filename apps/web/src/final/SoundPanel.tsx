@@ -1,12 +1,12 @@
 import {
   type FinalSettings,
   isSoundPending,
-  SOUND_STATE_LABELS,
   type SoundItem,
   type SoundOptions,
   type SoundQuote,
   type SoundState,
   soundName,
+  soundStateLabel,
 } from '@green-fruit/shared';
 import { AudioLines, RotateCw } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -46,7 +46,7 @@ const isMissing = ({ state }: SoundItem) =>
   state === 'doubtful' ||
   state === 'unchecked';
 const isUsed = ({ state }: SoundItem) =>
-  state === 'done' || state === 'stale' || state === 'fallback';
+  state === 'done' || state === 'stale' || state === 'fallback' || state === 'replaced';
 const rowId = ({ kind, id }: Pick<SoundItem, 'kind' | 'id'>) => `sound-${kind}-${id}`;
 
 /** 补现场声和环境声，或者照标准音重说台词。 */
@@ -206,6 +206,10 @@ function SoundList({
   }
   const items = quote?.items ?? [];
   const missing = items.filter((item) => item.included);
+  /** 换了标准音之后，一条一条点太费事。 */
+  const outdated = what.voices
+    ? items.filter(({ state, place }) => state === 'stale' && !place)
+    : [];
   /** 只做这一条。 */
   const only = (item: SoundItem) =>
     make(
@@ -244,6 +248,25 @@ function SoundList({
           <p className="hint">{cost(quote.modelLabel)}</p>
         </>
       )}
+      {quote && !quote.problem && outdated.length > 1 && (
+        <div className="actions">
+          <Button
+            icon={RotateCw}
+            disabled={busy}
+            onClick={() =>
+              void make(
+                {
+                  remake: true,
+                  exclude: items.flatMap((item) => (outdated.includes(item) ? [] : [item.id])),
+                },
+                listId,
+              )
+            }
+          >
+            {outdated.length} 段后来换过，都照现在的重说
+          </Button>
+        </div>
+      )}
       {!what.voices && items.some(({ state }) => state === 'blocked') && <AgentCanWriteSounds />}
       {quote && items.length === 0 && <p className="muted">这一集还没有要做的。</p>}
       <ul id={listId} tabIndex={-1} className="final-sounds" aria-label={label}>
@@ -251,19 +274,22 @@ function SoundList({
           <li key={item.id} id={rowId(item)} tabIndex={-1}>
             <span className="final-sound-name">
               {soundName(item)}
-              <Badge tone={TONES[item.state]}>{SOUND_STATE_LABELS[item.state]}</Badge>
+              <Badge tone={TONES[item.state]}>{soundStateLabel(item)}</Badge>
             </span>
-            {!quote?.problem && item.state !== 'blocked' && (isMissing(item) || isUsed(item)) && (
-              <Button
-                size="small"
-                icon={isUsed(item) ? RotateCw : AudioLines}
-                aria-label={`${isUsed(item) ? '重做' : `${verb}这一条`}：${soundName(item)}`}
-                disabled={busy}
-                onClick={() => void only(item)}
-              >
-                {isUsed(item) ? '重做' : `${verb}这一条`}
-              </Button>
-            )}
+            {!quote?.problem &&
+              item.state !== 'blocked' &&
+              !item.place &&
+              (isMissing(item) || isUsed(item)) && (
+                <Button
+                  size="small"
+                  icon={isUsed(item) ? RotateCw : AudioLines}
+                  aria-label={`${isUsed(item) ? '重做' : `${verb}这一条`}：${soundName(item)}`}
+                  disabled={busy}
+                  onClick={() => void only(item)}
+                >
+                  {isUsed(item) ? '重做' : `${verb}这一条`}
+                </Button>
+              )}
             {item.state === 'talking' && item.kind === 'field' && (
               <p className="hint">也可能听错了：在“镜头”里打开听一遍，没有的话就留着。</p>
             )}

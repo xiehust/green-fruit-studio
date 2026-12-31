@@ -20,10 +20,10 @@ import {
   type Proposal,
   type Proposed,
   type ShotLink,
-  SOUND_STATE_LABELS,
   type SoundItem,
   type SoundQuote,
   soundName,
+  soundStateLabel,
   VIDEO_MODES,
   type WorkJobs,
 } from '@green-fruit/shared';
@@ -352,7 +352,7 @@ function toSoundOptions({ scope, sound }: Options) {
   };
 }
 const describeSound = (item: SoundItem) => ({
-  ...{ id: item.id, name: soundName(item), state: SOUND_STATE_LABELS[item.state] },
+  ...{ id: item.id, name: soundName(item), state: soundStateLabel(item) },
   ...(item.included ? { willMake: true } : {}),
   ...(item.problem ? { why: item.problem } : {}),
   ...(item.details ? { heard: item.details.map((one) => cut(one, 200)) } : {}),
@@ -735,7 +735,7 @@ interface JobsState {
 
 const VIEW_NEXT = '都做好了。用 view_candidates 看候选，或者用 read_episode 看整集。';
 const SOUNDS_DONE =
-  '都做好了，听过没有问题的，成片里自动用上，不用选。过一会儿再用 quote 的 sound（和刚才一样）看有没有问题、没有用的，再请主人在成片页放一遍。';
+  '都做好了，听过没有问题的，成片里自动用上，不用选；主人选过放别的声音的，还是放他选的。过一会儿再用 quote 的 sound（和刚才一样）看有没有问题、没有用的，再请主人在成片页放一遍。';
 
 async function readJobs(
   call: Call,

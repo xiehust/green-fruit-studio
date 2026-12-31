@@ -215,6 +215,10 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
           settings={form}
           onChange={(shots) => change({ shots })}
           onFill={() => open('sound')}
+          onOpen={(shotId) => {
+            setChosenId(shotId);
+            open('shot');
+          }}
         />
         <EpisodePreview
           episodeId={episodeId}

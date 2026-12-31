@@ -235,7 +235,7 @@ export const finalTools: Tool[] = [
       const { call } = context;
       const url = `/api/episodes/${episodeId}`;
       const before = await call<FinalView>('GET', `${url}/final`);
-      const voices = shots ? withVoices(before, shots) : before.cut.voices;
+      const voices = shots ? withVoices(before, shots, context.quote) : before.cut.voices;
       const trims = shots && withTrims(before, voices, shots);
       // 文件大，别的都对了再放。
       const added =
@@ -488,6 +488,7 @@ function findShot(shots: readonly TimelineShot[], { shotId, jobId }: GivenShot) 
 function withVoices(
   { cut: saved, timeline }: FinalView,
   given: readonly GivenShot[],
+  words: string,
 ): VoiceChoice[] {
   let voices = saved.voices;
   for (const one of given) {
@@ -509,6 +510,11 @@ function withVoices(
           'not_ready',
           `${where}还没有照标准音重说过，先用 generate 的 sound`,
         );
+      }
+      // 核对没有过、没有核对的，换上之后就不再提醒了，所以要他说过。
+      if (revoiced.verdict !== 'ok' && !/[\p{L}\p{N}]/u.test(words)) {
+        const message = `${where}重说的核对没有过或者没有核对，要主人听过说对才能换上。先请他听，再把他的原话填进 owner_words`;
+        throw new ApiError(400, 'invalid_input', message);
       }
       const { soundId } = revoiced;
       voices = [...rest, { jobId, use, soundId, lines: [] }];
