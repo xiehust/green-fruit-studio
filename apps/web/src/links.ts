@@ -59,15 +59,29 @@ export function positionPath(workId: string, position: WorkPosition): string | n
 /** 一个任务所在的地方，直接移到那一条。镜头、造型或地点删了就去作品的生成记录。 */
 export function jobPath(
   workId: string,
-  { id, shotId, reference }: Pick<Job, 'id' | 'shotId' | 'reference'>,
+  {
+    id,
+    shotId,
+    reference,
+    kind,
+  }: Pick<Job, 'id' | 'shotId' | 'reference'> & { kind?: Job['kind'] },
 ): string {
   const page = shotId
     ? `/shots/${shotId}`
-    : reference
+    : // 地点页上只有出图的记录，环境声的在作品的生成记录里。
+      reference && kind !== 'sound'
       ? referencePath(reference)
       : `/works/${workId}/jobs`;
   return `${page}#job-${id}`;
 }
+
+/** 镜头页上写英文的那一块。 */
+export const ENGLISH_ID = 'english';
+/** 去写镜头要有的声音，直接到那里并打开。 */
+export const writeSoundPath = (shotId: string) => `${shotPagePath(shotId)}#${ENGLISH_ID}`;
+
+/** 作品的生成记录里，直接到那一条。 */
+export const recordPath = (workId: string, jobId: string) => `/works/${workId}/jobs#job-${jobId}`;
 
 /** 余额不足停下的几个，一起确认或者取消。 */
 export const heldPath = (workId: string) => `/works/${workId}/jobs#held`;

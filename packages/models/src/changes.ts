@@ -622,7 +622,8 @@ function isUnchanged(before: ComparedSegment, after: ComparedSegment): boolean {
 const NOT_SHOWN = 'not-shown';
 /** 用得上的英文，连同要有的声音。锁着配音拍的用不上声音，补现场声时才用，所以不算。 */
 const englishOf = (shot: ShotSnapshot | undefined, usesSound: boolean) => {
-  if (!shot?.english || shot.english.stale) return '';
+  // 只写了声音的，拍的时候没有用。
+  if (!shot?.english?.text.trim() || shot.english.stale) return '';
   const { text, sound } = shot.english;
   return usesSound ? `${text}\n声音：${sound || '（没有写）'}` : text;
 };

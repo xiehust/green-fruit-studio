@@ -50,6 +50,17 @@ export function AgentCanAdapt() {
   );
 }
 
+/** 写英文的声音，再补上：不懂英文的主人交给它。 */
+export function AgentCanWriteSounds() {
+  const say = '把我正在看的这一集要有的声音写好，补上现场声';
+  return (
+    <AgentCan say={say}>
+      <strong>不用自己写英文：</strong>在 Claude Code 或 Codex 里说“{say}
+      ”，它写好、提出来，你批准了就做。
+    </AgentCan>
+  );
+}
+
 /** 白模由 agent 写，也由它改。isMade 是已经有了，说的是怎样改。 */
 export function AgentCanPrevisualize({ isMade }: { isMade: boolean }) {
   const say = isMade ? '跳高一点，镜头再低一点' : '给我正在看的这个镜头写一份白模';

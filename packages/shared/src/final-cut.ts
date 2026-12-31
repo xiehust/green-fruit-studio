@@ -50,20 +50,29 @@ const ms = z
   .int()
   .min(0)
   .max(24 * 60 * 60_000);
-const shotCutSchema = z.strictObject({
-  shotId: z.uuid(),
-  /** 是看着哪个候选裁的。换了候选，画面不一样，就不再用；换回来还在。 */
-  jobId: z.uuid(),
-  headMs: ms.multipleOf(TRIM_STEP_MS),
-  tailMs: ms.multipleOf(TRIM_STEP_MS),
-  /**
-   * 放不放视频自己的声音，例如雨声、打斗声。有台词的，配音照放，再叠上它。null 是照平常的：没有台词、里面也没有人说
-   * 话的才放，见 Ambience。
-   */
-  ownSound: z.boolean().nullable(),
-  /** 放不放补的现场声。不写是照平常的：里面没有人说话的才放。 */
-  fieldSound: z.boolean().optional(),
-});
+const shotCutSchema = z
+  .strictObject({
+    shotId: z.uuid(),
+    /** 是看着哪个候选裁的。换了候选，画面不一样，就不再用；换回来还在。 */
+    jobId: z.uuid(),
+    headMs: ms.multipleOf(TRIM_STEP_MS),
+    tailMs: ms.multipleOf(TRIM_STEP_MS),
+    /**
+     * 放不放视频自己的声音，例如雨声、打斗声。有台词的，配音照放，再叠上它。null 是照平常的：没有台词、里面也没有人说
+     * 话的才放，见 Ambience。
+     */
+    ownSound: z.boolean().nullable(),
+    /**
+     * 放不放补的现场声，和看着的是哪一条声音（picture.fieldId）。重新补了一条，就不再用，要重新听过。不写是照平常的：里面
+     * 没有人说话的才放。
+     */
+    fieldSound: z.boolean().optional(),
+    fieldId: z.uuid().optional(),
+  })
+  .refine(
+    ({ fieldSound, fieldId }) => (fieldSound === undefined) === (fieldId === undefined),
+    '选现场声放不放时，要写明是哪一条',
+  );
 export type ShotCut = z.infer<typeof shotCutSchema>;
 /** 什么都没有改过，不用记。 */
 export const isPlainCut = ({ headMs, tailMs, ownSound, fieldSound }: ShotCut) =>
@@ -499,14 +508,35 @@ export function withOwnSound(
   return { ...shot, picture: { ...picture, soundId: picture.ownSoundId, ...level } };
 }
 
+/** 主人对现在这一条现场声选过放不放。没有选过、选的是以前那一条的为 undefined。 */
+export const fieldChoiceOf = (
+  { picture }: Pick<TimelineShot, 'picture'>,
+  cut: Pick<ShotCut, 'fieldSound' | 'fieldId'> | undefined,
+): boolean | undefined =>
+  picture.kind === 'video' && picture.fieldId && cut?.fieldId === picture.fieldId
+    ? cut.fieldSound
+    : undefined;
+
+/** 换成放或者不放。选得和平常一样的不用记。 */
+export function chooseField(
+  shot: Pick<TimelineShot, 'picture'>,
+  { fieldSound, fieldId, ...cut }: ShotCut,
+  on: boolean,
+): ShotCut {
+  const { picture } = shot;
+  if (picture.kind !== 'video' || !picture.fieldId || on === playsField(shot, undefined))
+    return cut;
+  return { ...cut, fieldSound: on, fieldId: picture.fieldId };
+}
+
 /** 主人选过的照他的，没有选过的只放里面没有人说话的。 */
 export const playsField = (
-  { picture }: Pick<TimelineShot, 'picture'>,
-  cut: Pick<ShotCut, 'fieldSound'> | undefined,
+  shot: Pick<TimelineShot, 'picture'>,
+  cut: Pick<ShotCut, 'fieldSound' | 'fieldId'> | undefined,
 ): boolean =>
-  picture.kind === 'video' &&
-  picture.fieldId !== undefined &&
-  (cut?.fieldSound ?? !picture.fieldTalks);
+  shot.picture.kind === 'video' &&
+  shot.picture.fieldId !== undefined &&
+  (fieldChoiceOf(shot, cut) ?? !shot.picture.fieldTalks);
 
 /** 补的现场声放多响。不放的去掉。 */
 function withField(shot: TimelineShot, cut: ShotCut | undefined, volume: number): TimelineShot {

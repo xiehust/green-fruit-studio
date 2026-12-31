@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { type BatchPlace, batchScopeSchema } from './batch.ts';
-import { fingerprintSchema } from './jobs.ts';
+import { ACTIVITY_LABELS, fingerprintSchema } from './jobs.ts';
 import type { ShotLink } from './shots.ts';
 
 /*
@@ -31,23 +31,49 @@ export type SoundSubmission = z.input<typeof soundSubmissionSchema>;
 /**
  * 一段或者一个地点的声音现在怎么样。
  *
- * none：还没有做。blocked：做不了，problem 写明原因。busy：正在做。checking：做好了，后台还在处理。done：正在用。
- * stale：正在用，但是写的声音后来改过，或者还有更新的没有做成。talking、silent：做好了，但是里面有人说话，或者没有
- * 声音，没有用。failed：上一次没有做成。
+ * none：还没有做。blocked：做不了，problem 写明原因。busy：正在做。off、stalled：交了，但是机器没开，或者查不到进展，
+ * 见 Stall。waiting：还没有交成，会自己再试，例如机器上不是原版的权重，原因在 problem 里。attention：状态不明之类，要主人处理，处理之前不能再做。checking：做好了，后台还在处理。done：正在用。
+ * stale：正在用，但是写的声音后来改过。fallback：重做过，新的没有做成或者不能用，用的还是以前那一条。talking、silent：做
+ * 好了，但是里面有人说话，或者没有声音，没有用。failed：上一次没有做成。
  */
 export type SoundState =
-  'none' | 'blocked' | 'busy' | 'checking' | 'done' | 'stale' | 'talking' | 'silent' | 'failed';
+  | 'none'
+  | 'blocked'
+  | 'busy'
+  | 'off'
+  | 'stalled'
+  | 'waiting'
+  | 'attention'
+  | 'checking'
+  | 'done'
+  | 'stale'
+  | 'fallback'
+  | 'talking'
+  | 'silent'
+  | 'failed';
 export const SOUND_STATE_LABELS: Record<SoundState, string> = {
   none: '还没有做',
   blocked: '做不了',
   busy: '正在做',
+  off: `${ACTIVITY_LABELS.off}，等着`,
+  stalled: ACTIVITY_LABELS.stalled,
+  waiting: '等着，还没有交给机器',
+  attention: '要你处理',
   checking: '做好了，正在处理',
   done: '用着',
   stale: '用着，写的声音后来改过',
+  fallback: '用着以前的，重做的没有用上',
   talking: '里面像是有人在说话，没有用',
   silent: '做出来没有声音，没有用',
   failed: '上一次没有做成',
 };
+/** 交上去了，还没有结果。 */
+export const isSoundPending = (state: SoundState) =>
+  state === 'busy' ||
+  state === 'off' ||
+  state === 'stalled' ||
+  state === 'waiting' ||
+  state === 'attention';
 
 export interface SoundItem {
   kind: 'field' | 'bed';
@@ -60,7 +86,7 @@ export interface SoundItem {
   /** 要有的声音，英文，每个镜头一段；环境声只有一段。 */
   sounds: string[];
   state: SoundState;
-  /** 做不了的原因，或者上一次为什么没有做成。没有时是空的。 */
+  /** 做不了的原因，上一次为什么没有做成，或者在等什么。没有时是空的。 */
   problem: string;
   /** 去哪里处理。 */
   place: BatchPlace | null;

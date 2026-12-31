@@ -138,7 +138,7 @@ test('补声音：写好听得到什么，在成片页一次补齐；都放在�
   test.slow();
   omni.state.models = [FULL_H3];
   const story = await openReadyShot(page, { name: '现场声', text: '末班车，还有七分钟。' });
-  const { episodeId, shotId, locationId } = story;
+  const { episodeId, locationId } = story;
   const read = async (url: string) => (await page.request.get(url)).json();
   const speech = page.getByRole('region', { name: '配音', exact: true });
   await openTab(page, '画面和台词');
@@ -166,16 +166,38 @@ test('补声音：写好听得到什么，在成片页一次补齐；都放在�
   await page.getByLabel('听得到什么（英文）').fill('steady rain on a tin roof');
   await page.getByRole('button', { name: '保存', exact: true }).click();
   await expect(page.getByText('已保存').first()).toBeVisible();
-  await page.goto(`/shots/${shotId}`);
-  await openTab(page, '画面和台词');
-  const english = page.locator('details').filter({ hasText: '给模型看的英文' });
-  await english.locator('summary').click();
-  await english.getByLabel('英文的拍摄说明').fill('阿栀 looks up slowly.');
-  await english.getByLabel('要有的声音（英文）').fill('cloth rustling, a wooden bench creaking');
+  // 直接到写声音的那一块，已经打开；只写声音就行。
+  await page.goto(`/episodes/${episodeId}/final`);
+  await page.getByRole('tab', { name: '现场声' }).click();
+  await list.getByRole('link', { name: '去镜头 1' }).click();
+  const sound = page.getByLabel('要有的声音（英文）');
+  await expect(sound).toBeInViewport();
+  await sound.fill('cloth rustling, a wooden bench creaking');
   await page.getByRole('button', { name: '保存', exact: true }).first().click();
   await expect(page.getByText('已保存').first()).toBeVisible();
 
   await page.goto(`/episodes/${episodeId}/final`);
+  await page.getByRole('tab', { name: '现场声' }).click();
+  await expect(gaps).not.toContainText('可能过期');
+  // 机器回答出错，不知道收下没有：写成要处理，点得到那个任务，不说正在做。
+  omni.next('create', () => ({ status: 500, body: {} }), 2);
+  await page.getByRole('button', { name: '补齐 2 条' }).click();
+  await expect(list.getByText('要你处理')).toHaveCount(2, SLOW);
+  await expect(list).not.toContainText('正在做');
+  for (const at of [0, 1]) {
+    await list.getByRole('link', { name: '去处理' }).nth(at).click();
+    await expect(page).toHaveURL(/\/works\/.*\/jobs#job-/);
+    const card = page.locator(new URL(page.url()).hash);
+    await expect(card.getByRole('button', { name: '结束这个任务' })).toBeInViewport();
+    await page.goBack();
+    await page.getByRole('tab', { name: '现场声' }).click();
+  }
+  const { jobs } = await read(`/api/works/${story.workId}/jobs`);
+  for (const { id, status } of jobs) {
+    if (status !== 'unknown') continue;
+    await story.send('post', `/api/jobs/${id}/resolve`, { action: 'not_submitted' });
+  }
+  await page.reload();
   await page.getByRole('tab', { name: '现场声' }).click();
   await page.getByRole('button', { name: '补齐 2 条' }).click();
   await expect(list.getByText('用着', { exact: true })).toHaveCount(2, { timeout: 60_000 });

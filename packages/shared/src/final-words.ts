@@ -1,6 +1,7 @@
 import { CAPTION_PLACE_LABELS, CAPTION_SIZE_LABELS } from './caption.ts';
 import {
   type FinalSettings,
+  fieldChoiceOf,
   hasUnusedVoice,
   isPlainCut,
   isQuiet,
@@ -97,6 +98,8 @@ const KINDS: readonly {
       music === null &&
       shot.lines.length > 0 &&
       videoOf(shot)?.canAddField === true &&
+      // 他自己关掉的，不用再劝他补。
+      fieldChoiceOf(shot, shotCutOf(shots, shot)) !== false &&
       !(playsField(shot, shotCutOf(shots, shot)) && fieldSoundVolume > 0) &&
       !(shot.hasBed && bedVolume > 0),
     text: (count) => `${count} 个有台词的镜头只有人声，说话之外是安静的，可以补现场声`,
@@ -160,7 +163,8 @@ export function describeFinal(
     const own = shotCutOf(cut.shots, shot);
     if (!own || isPlainCut(own)) return [];
     const sound = own.ownSound === null ? '' : `，${own.ownSound ? '' : '不'}放视频自己的声音`;
-    const field = own.fieldSound === undefined ? '' : `，${own.fieldSound ? '' : '不'}放补的现场声`;
+    const choice = fieldChoiceOf(shot, own);
+    const field = choice === undefined ? '' : `，${choice ? '' : '不'}放补的现场声`;
     return `镜头 ${shot.number} 裁掉开头 ${seconds(own.headMs)}、结尾 ${seconds(own.tailMs)}${sound}${field}`;
   });
   const voices = cut.voices.flatMap(({ jobId, use, lines }) => {

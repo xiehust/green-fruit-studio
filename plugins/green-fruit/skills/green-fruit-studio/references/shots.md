@@ -55,10 +55,10 @@
 
 锁着配音拍的视频，除了人声都是绝对的安静，主人不要音乐时整集听起来是断的。补的时候画面和配音都不变：**现场声**一段一条，和画面对得上，例如脚步、衣服、碎石；**环境声**一个地点一条，垫在它的全部镜头下面。
 
-1. 有台词的镜头也写 `english.sound`：看得见的动作按先后写发出什么声音，再写这个地方一直有的，例如 `boots crunching on gravel, a cloak snapping, steady cold wind`。补写它不会让已经拍好的视频过期。
+1. 有台词的镜头也写 `english.sound`：看得见的动作按先后写发出什么声音，再写这个地方一直有的，例如 `boots crunching on gravel, a cloak snapping, steady cold wind`。用 `edit_shot` 只填 `english.sound`、不填 `text`，已经拍好的视频就不会过期。
 2. 用 `save_location` 给每个地点写 `sound`：没有人的时候听得到什么。只写英文，不写人声、脚步和音乐。
-3. 视频选用之后，`quote` 填 `scope` 和 `sound: missing`，看能补几条、哪些做不了和为什么；再用 `generate`，参数一样。不花钱，但占着主人的机器，每条和拍一段差不多久，所以要他批准，整集一次提全。
-4. 做好了成片里自动用上，不用选。换了候选要再补。`quote` 写着里面像是有人在说话、没有用的，请主人在成片页听那个镜头：他说没有，用 `edit_final` 的 `fieldSound` 打开，不然再补一次；写的声音改过、主人不满意的，用 `sound: remake`，`scope` 只填那几段。
+3. 视频选用之后，`quote` 填 `scope` 和 `sound: missing`，看能补几条、哪些做不了和为什么（没有列完时，`scope` 换成 `scene` 一场一场地看）；再用 `generate`，参数一样。不花钱，但占着主人的机器，每条比拍一段快一些，所以要他批准，整集一次提全。
+4. 做好了成片里自动用上，不用选。换了候选要再补。`quote` 写着里面像是有人在说话、没有用的，请主人在成片页听那个镜头：他说没有，用 `edit_final` 的 `fieldSound` 打开，不然再补一次；主人听过留下的不会再重做。写着要主人处理、机器没开、等着的，照原因告诉他。写的声音改过、主人不满意的，用 `sound: remake`，`scope` 只填那几段。
 5. 太响太轻用 `edit_final` 的 `fieldSoundVolume` 和 `bedVolume` 调，一个镜头不要就填 `fieldSound: false`。
 6. 导出之前再读一次 `read_final`，把没有声音的、只有人声的镜头连编号告诉主人。
 

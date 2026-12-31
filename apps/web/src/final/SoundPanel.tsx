@@ -1,5 +1,6 @@
 import {
   type FinalSettings,
+  isSoundPending,
   SOUND_STATE_LABELS,
   type SoundItem,
   type SoundOptions,
@@ -10,8 +11,9 @@ import {
 import { AudioLines, RotateCw } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
+import { AgentCanWriteSounds } from '../agent/AgentSetup.tsx';
 import { ApiFailure, api } from '../api.ts';
-import { shotPagePath } from '../links.ts';
+import { recordPath, writeSoundPath } from '../links.ts';
 import { Problem } from '../Problems.tsx';
 import { Badge, type Tone } from '../ui/Badge.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -24,13 +26,21 @@ const TONES: Partial<Record<SoundState, Tone>> = {
   talking: 'warn',
   silent: 'warn',
   failed: 'warn',
+  fallback: 'warn',
+  off: 'warn',
+  stalled: 'warn',
+  waiting: 'warn',
+  attention: 'bad',
   busy: 'run',
   checking: 'run',
 };
 /** 点一下就能做的。用着的要点“重做”。 */
 const isMissing = ({ state }: SoundItem) =>
   state === 'none' || state === 'failed' || state === 'talking' || state === 'silent';
-const isUsed = ({ state }: SoundItem) => state === 'done' || state === 'stale';
+const isUsed = ({ state }: SoundItem) =>
+  state === 'done' || state === 'stale' || state === 'fallback';
+const rowId = ({ id }: Pick<SoundItem, 'id'>) => `sound-${id}`;
+const LIST = 'sounds';
 
 /** 现在各是什么样。写过、别处变了，都重新读。 */
 function useSounds(workId: string, episodeId: string) {
@@ -84,7 +94,7 @@ export function SoundPanel({
    * 先看现在能做哪些，再照着交。没收到回答时重新读一次就知道：交上去的会写着正在做，同一条也不会做两遍，所以可以放心
    * 再点。
    */
-  async function make(options: Partial<SoundOptions>) {
+  async function make(options: Partial<SoundOptions>, focusId: string) {
     setBusy(true);
     setFailure('');
     try {
@@ -101,23 +111,30 @@ export function SoundPanel({
     } catch (error) {
       if (!(error instanceof ApiFailure)) throw error;
       setFailure(
-        error.uncertain
-          ? `不确定有没有提交，看下面有没有写着正在做：${error.message}`
-          : error.message,
+        error.uncertain ? `不确定有没有提交，看下面它有没有变：${error.message}` : error.message,
       );
     }
     await read();
     setBusy(false);
+    // 点过的按钮多半没有了，焦点放到它那一条上，用键盘的才接得下去。
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) document.getElementById(focusId)?.focus();
+    });
   }
   const items = quote?.items ?? [];
   const missing = items.filter((item) => item.included);
   /** 只做这一条。 */
   const only = (item: SoundItem) =>
-    make({
-      ...(item.kind === 'field' ? { beds: false } : { fields: false }),
-      remake: isUsed(item),
-      exclude: items.flatMap(({ kind, id }) => (kind === item.kind && id !== item.id ? [id] : [])),
-    });
+    make(
+      {
+        ...(item.kind === 'field' ? { beds: false } : { fields: false }),
+        remake: isUsed(item),
+        exclude: items.flatMap(({ kind, id }) =>
+          kind === item.kind && id !== item.id ? [id] : [],
+        ),
+      },
+      rowId(item),
+    );
 
   return (
     <>
@@ -156,21 +173,22 @@ export function SoundPanel({
                 variant="primary"
                 icon={AudioLines}
                 disabled={busy}
-                onClick={() => void make({})}
+                onClick={() => void make({}, LIST)}
               >
                 补齐 {missing.length} 条
               </Button>
             </div>
             <p className="hint">
               用{quote.modelLabel}
-              ，不另外计费。机器上要放着原版的权重，每条和拍一段差不多久，一条一条地做。
+              ，不另外计费。机器上要放着原版的权重，每条比拍一段快一些，一条一条地做。
             </p>
           </>
         )}
+        {items.some(({ state }) => state === 'blocked') && <AgentCanWriteSounds />}
         {quote && items.length === 0 && <p className="muted">这一集还没有要补的。</p>}
-        <ul className="final-sounds" aria-label="现场声和环境声">
+        <ul id={LIST} tabIndex={-1} className="final-sounds" aria-label="现场声和环境声">
           {items.map((item) => (
-            <li key={item.id}>
+            <li key={item.id} id={rowId(item)} tabIndex={-1}>
               <span className="final-sound-name">
                 {soundName(item)}
                 <Badge tone={TONES[item.state]}>{SOUND_STATE_LABELS[item.state]}</Badge>
@@ -179,6 +197,7 @@ export function SoundPanel({
                 <Button
                   size="small"
                   icon={isUsed(item) ? RotateCw : AudioLines}
+                  aria-label={`${isUsed(item) ? '重做' : '补这一条'}：${soundName(item)}`}
                   disabled={busy}
                   onClick={() => void only(item)}
                 >
@@ -188,15 +207,10 @@ export function SoundPanel({
               {item.state === 'talking' && item.kind === 'field' && (
                 <p className="hint">也可能听错了：在“镜头”里打开听一遍，没有的话就留着。</p>
               )}
-              {item.problem && (
+              {(item.problem || isSoundPending(item.state)) && (
                 <p className="hint">
-                  {item.problem}。
-                  {item.place?.kind === 'location' && item.place.id && (
-                    <Link to={`/locations/${item.place.id}`}>去写</Link>
-                  )}
-                  {item.kind === 'field' && item.shots[0] && (
-                    <Link to={shotPagePath(item.shots[0].id)}>去镜头 {item.shots[0].number}</Link>
-                  )}
+                  {item.problem && `${item.problem.replace(/。$/, '')}。`}
+                  <Place workId={workId} item={item} />
                 </p>
               )}
             </li>
@@ -205,6 +219,25 @@ export function SoundPanel({
       </div>
     </>
   );
+}
+
+/** 去哪里处理：交上去了的到它的任务，做不了的去写好。 */
+function Place({ workId, item }: { workId: string; item: SoundItem }) {
+  const { state, jobId, place, kind, shots } = item;
+  if (jobId && (isSoundPending(state) || state === 'failed' || state === 'fallback')) {
+    return (
+      <Link to={recordPath(workId, jobId)}>
+        {state === 'attention' ? '去处理' : '去看生成记录'}
+      </Link>
+    );
+  }
+  if (place?.kind === 'location' && place.id) {
+    return <Link to={`/locations/${place.id}`}>去写</Link>;
+  }
+  const [first] = shots;
+  return kind === 'field' && first ? (
+    <Link to={writeSoundPath(first.id)}>去镜头 {first.number}</Link>
+  ) : null;
 }
 
 function Volume({

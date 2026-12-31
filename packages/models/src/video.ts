@@ -281,6 +281,8 @@ export interface VideoVendor extends VendorIdentity {
   giveUpAfterMs?: { submit: number; query: number };
   /** 开始生成之后，这么久还没有结果就不正常了，让人决定还等不等。不填就按最晚时间算。 */
   overdueAfterMs?: number;
+  /** 给拍好的视频重做声音，现在交不交得上去。不能时抛出原因。不能重做声音的没有。 */
+  checkRedo?(): Promise<void>;
   /** expiresAt：最晚到什么时候，过期不收费。没有期限时不填。 */
   submit(submission: VideoSubmission): Promise<{ providerJobId: string; expiresAt?: Date }>;
   query(providerJobId: string, signal: AbortSignal, context: QueryContext): Promise<VideoStatus>;

@@ -1,5 +1,5 @@
 import type { Database } from '@green-fruit/db';
-import type { NewJob } from '@green-fruit/jobs';
+import { isStuck, type NewJob, stallOf } from '@green-fruit/jobs';
 import {
   isEnglish,
   isSoundStale,
@@ -21,7 +21,7 @@ import {
   type soundQuoteSchema,
   type TimelineBed,
 } from '@green-fruit/shared';
-import { type Kysely, sql } from 'kysely';
+import { type Kysely, type Selectable, sql } from 'kysely';
 import type { z } from 'zod';
 import { anyOf } from './any-of.ts';
 import { readScope } from './batches.ts';
@@ -42,10 +42,12 @@ interface Made {
   owner: string;
   status: string;
   problem: string;
+  /** 交上去了还没有结果的，现在怎么样。 */
+  pending: 'busy' | 'off' | 'stalled' | 'waiting' | 'attention' | null;
   sounds: string[];
   /** 处理好的声音文件。还没有处理好、没有声音的为 null。 */
   sound: { mediaId: string; durationMs: number } | null;
-  /** 能直接用的那一份：里面没有人说话。 */
+  /** 能用的那一份：里面没有人说话，或者主人听过、决定放它。 */
   usable: { mediaId: string; durationMs: number } | null;
   /** 处理好了，但是不能用，或者还没有处理。 */
   heard: 'checking' | 'talking' | 'silent' | 'broken' | 'ok';
@@ -63,6 +65,15 @@ async function readMade(
     .leftJoin('heard_voices as heard', 'heard.job_id', 'jobs.id')
     .leftJoin('media_files as media', 'media.id', 'heard.sound_id')
     .select(['jobs.id', `jobs.${column} as owner`, 'jobs.status', 'jobs.problem'])
+    .select(['jobs.attempts', 'jobs.overdue_at', 'jobs.provider_status', 'jobs.stall'])
+    // 主人听过、打开了的，跟着这一条声音走，不跟着视频：重做的要另外听过。
+    .select(
+      sql<boolean>`exists (
+        select from final_cuts, jsonb_array_elements(final_cuts.settings -> 'shots') as cut
+        where final_cuts.work_id = jobs.work_id and cut -> 'fieldSound' = 'true'::jsonb
+          and cut ->> 'fieldId' = heard.sound_id::text
+      )`.as('kept'),
+    )
     .select(['heard.sound_id', 'heard.talk_ms', 'heard.is_silent', 'heard.problem as trouble'])
     .select('media.duration_ms')
     .select(sql<string[]>`jobs.input->'sounds'`.as('sounds'))
@@ -90,15 +101,17 @@ async function readMade(
     return {
       ...{ jobId: row.id, owner: row.owner ?? '', status: row.status, sounds: row.sounds, heard },
       problem: row.trouble || row.problem,
+      pending: pendingOf(row),
       sound,
-      usable: heard === 'ok' ? sound : null,
+      usable: heard === 'ok' || row.kept ? sound : null,
     };
   });
   return Map.groupBy(made, ({ owner }) => owner);
 }
 
 /**
- * 这几个视频各用哪一条现场声。都像是有人在说话的，给最新的那一条，由主人听过再决定。没有的不在里面。
+ * 这几个视频各用哪一条现场声。都像是有人在说话的，给最新的那一条，由主人听过再决定；他决定放的照样写明，换一条就要
+ * 重新听。没有的不在里面。
  */
 export async function readFieldSounds(
   db: Kysely<Database>,
@@ -107,10 +120,10 @@ export async function readFieldSounds(
   const made = await readMade(db, 'source_job_id', videoJobIds);
   return new Map(
     [...made].flatMap(([jobId, all]) => {
-      const used = all.find(({ usable }) => usable)?.usable;
-      if (used) return [[jobId, { fieldId: used.mediaId }] as const];
-      const held = all.find(({ sound }) => sound)?.sound;
-      return held ? [[jobId, { fieldId: held.mediaId, fieldTalks: true }] as const] : [];
+      const own = all.find(({ usable }) => usable) ?? all.find(({ sound }) => sound);
+      if (!own?.sound) return [];
+      const talks = own.heard === 'talking' ? { fieldTalks: true as const } : {};
+      return [[jobId, { fieldId: own.sound.mediaId, ...talks }] as const];
     }),
   );
 }
@@ -165,9 +178,9 @@ export async function planSounds(
   const planned = drafts.map(({ made, job, ...item }) => {
     const [latest] = made;
     const state = stateOf(made, item);
+    const isUsed = state === 'done' || state === 'stale' || state === 'fallback';
     const isWanted =
-      ['none', 'failed', 'talking', 'silent'].includes(state) ||
-      (options.remake && (state === 'done' || state === 'stale'));
+      ['none', 'failed', 'talking', 'silent'].includes(state) || (options.remake && isUsed);
     const included =
       isWanted && job !== null && !item.problem && problem === null && !excluded.has(item.id);
     return {
@@ -175,7 +188,7 @@ export async function planSounds(
       item: {
         ...item,
         state,
-        problem: state === 'failed' ? (latest?.problem ?? '') : item.problem,
+        problem: explain(state, latest) ?? item.problem,
         jobId: latest?.jobId ?? null,
         mediaId: made.find(({ usable }) => usable)?.usable?.mediaId ?? null,
         included,
@@ -208,18 +221,37 @@ function stateOf(
 ): SoundState {
   const [latest] = made;
   const used = made.find(({ usable }) => usable);
-  if (latest && isGoing(latest.status)) return 'busy';
+  if (latest?.pending) return latest.pending;
   if (latest?.status === 'succeeded' && latest.heard === 'checking') return 'checking';
-  if (used) return latest !== used || isSoundStale(used.sounds, sounds) ? 'stale' : 'done';
+  if (used && latest !== used) return 'fallback';
+  if (used) return isSoundStale(used.sounds, sounds) ? 'stale' : 'done';
   if (problem) return 'blocked';
   if (!latest) return 'none';
   return latest.heard === 'talking' || latest.heard === 'silent' ? latest.heard : 'failed';
 }
-/** 状态不明、没有下载成的也要先处理，不能再做一条。 */
-const isGoing = (status: string) =>
-  (ACTIVE_STATUSES as readonly string[]).includes(status) ||
-  status === 'unknown' ||
-  status === 'download_failed';
+/** 交上去了还没有结果的现在怎么样。状态不明、没有下载成的也要先处理，不能再做一条。 */
+function pendingOf(
+  row: Pick<Selectable<Database['jobs']>, 'status' | 'attempts' | 'overdue_at' | 'problem'> &
+    Pick<Selectable<Database['jobs']>, 'provider_status' | 'stall'>,
+): Made['pending'] {
+  if (row.status === 'unknown' || row.status === 'download_failed') return 'attention';
+  if (!ACTIVE_STATUSES.includes(row.status)) return null;
+  const stall = stallOf(row);
+  if (stall) return stall === 'off' ? 'off' : 'stalled';
+  if (row.status === 'queued' && row.problem) return 'waiting';
+  return isStuck(row) ? 'attention' : 'busy';
+}
+
+/** 没有做成、在等什么、为什么没有用上。没有要另外说的为 undefined。 */
+function explain(state: SoundState, latest: Made | undefined): string | undefined {
+  if (!latest) return undefined;
+  if (state === 'fallback') {
+    if (latest.heard === 'talking') return '重做的那条里面像是有人在说话';
+    if (latest.heard === 'silent') return '重做的那条没有声音';
+    return latest.problem || '重做的那条没有做成';
+  }
+  return state === 'failed' || state === 'busy' || latest.pending ? latest.problem : undefined;
+}
 
 type ScopeSegments = Awaited<ReturnType<typeof readScope>>['segments'];
 interface Trouble {
@@ -354,7 +386,7 @@ async function draftBeds(
     const sound = location.sound.trim();
     const image = approved.images.find(({ purpose }) => purpose === 'wide') ?? approved.images[0];
     const problem = !sound
-      ? '没有写这个地点听得到什么，写在地点的“环境声”里，用英文'
+      ? '没有写这个地点听得到什么，写在地点的“听得到什么”里，用英文'
       : !isEnglish(sound)
         ? '听得到什么里有英文以外的字，会被念出来，请改成英文'
         : !image

@@ -33,6 +33,15 @@ export function describeMismatch(wanted: Weights, names: readonly string[]): str
   return `机器上现在是${NAMES[found]}，这里选的是“${CHOICES[wanted]}”。请改选“${CHOICES[found]}”，或者在机器上换成${NAMES[wanted]}`;
 }
 
+/** 只有原版能重做声音。认不出来的不拦。 */
+export function describeRedoMismatch(names: readonly string[]): string | null {
+  const found = weightsOf(names);
+  if (found === 'image' || found === 'other') return WRONG[found];
+  return found === 'fast'
+    ? '机器上现在是 FastH3（草稿），补声音要用原版 H3。换成原版之后会接着做'
+    : null;
+}
+
 const judge: VideoKit['judge'] = (names) => {
   const found = weightsOf(names);
   if (found === 'image' || found === 'other')
@@ -54,6 +63,7 @@ const kit = (weights: Weights): VideoKit => ({
     Number(seconds ?? undefined) || Number(frames ?? undefined) / FRAME_RATE,
   judge,
   mismatch: (names) => describeMismatch(weights, names),
+  ...(weights === 'full' ? { redoMismatch: describeRedoMismatch } : {}),
 });
 /** 自己部署的 MiniMax H3，两种权重接口一样。依据见 docs/research/minimax-h3-self-hosted.md。 */
 export const FASTH3_KIT = kit('fast');
@@ -102,6 +112,8 @@ async function toForm(
   return toMultipart(fields, await Promise.all(uploads));
 }
 
+/** 重做声音走 30 步：真的比过，和 50 步听不出差别，少用约四成的时间。 */
+const REDO_STEPS = 30;
 /** 声音的格子，每秒这么多格。 */
 const SOUND_STEPS_PER_SECOND = 40;
 
@@ -126,7 +138,7 @@ async function toRedoForm(
   return toMultipart(
     {
       ...{ prompt, size: SIZES[aspectRatio], fps: String(FRAME_RATE), num_frames: String(frames) },
-      ...{ num_inference_steps: '50', flow_shift: '12' },
+      ...{ num_inference_steps: String(REDO_STEPS), flow_shift: '12' },
       ...(seed === undefined ? {} : { seed: String(seed) }),
       extra_params: JSON.stringify({ task: 'ref2va', audio_flow_shift: 3 }),
     },

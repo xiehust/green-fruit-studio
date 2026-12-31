@@ -296,6 +296,23 @@ test('agent 写了英文之后只改运镜：说英文对不上了；一起重�
   expect(data.englishStale).toContain('运镜');
   const again = await edit({ cameraMove: 'push_in', size: 'close', english });
   expect(again.text).not.toContain('对不上');
+
+  // 只补写声音：原来写的画面不动，不用重写一遍。
+  const only = await edit({ english: { sound: 'steady rain, a door creaking' } });
+  expect(only.text).toContain('可能过期');
+  expect((await shotOf(shot.id)).english).toMatchObject({
+    ...{ text: english.text, sound: 'steady rain, a door creaking' },
+  });
+});
+
+test('agent 只给有台词的镜头写声音：不用写英文的画面，也说清视频不会过期', async () => {
+  const { shot } = await me.newReadyShot({ texts: ['走吧。'] });
+  const { version } = await shotOf(shot.id);
+  const written = await agent.use('edit_shot', {
+    ...{ shotId: shot.id, version, english: { sound: 'steady rain' } },
+  });
+  expect(written.text).toContain('拍好的视频不会过期');
+  expect((await shotOf(shot.id)).english).toMatchObject({ text: '', sound: 'steady rain' });
 });
 
 test('台词的字要主人说过才能改；有录音的台词不能去掉；改回去之后台词还是原来那几句', async () => {

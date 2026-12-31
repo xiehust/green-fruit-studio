@@ -4,6 +4,7 @@ import {
   applyVoices,
   CAPTION_PLACES,
   CAPTION_SIZES,
+  chooseField,
   DEFAULT_MUSIC,
   describeFinal,
   describeGaps,
@@ -13,6 +14,7 @@ import {
   type FinalExport,
   type FinalSettings,
   type FinalView,
+  fieldChoiceOf,
   gapsOf,
   isHeldBack,
   isPlainCut,
@@ -123,6 +125,7 @@ export const finalTools: Tool[] = [
           bothMax: limits.totalMs / 1000,
           ownSound: soundOf(shot, own),
           ...(shot.picture.fieldId ? { fieldSound: fieldOf(shot, own) } : {}),
+          ...(shot.hasBed && saved.bedVolume > 0 ? { bed: true } : {}),
           ...(shot.lines.length > 0 ? voiceIn(voiced, shot, saved.voices) : {}),
         };
       });
@@ -393,13 +396,11 @@ function describeState(
 const fieldOf = (shot: TimelineShot, own: ShotCut | undefined): string =>
   playsField(shot, own)
     ? '放着'
-    : shot.picture.kind === 'video' && shot.picture.fieldTalks && own?.fieldSound === undefined
+    : shot.picture.kind === 'video' &&
+        shot.picture.fieldTalks &&
+        fieldChoiceOf(shot, own) === undefined
       ? '像是有人说话，没有放，要主人听过再决定'
       : '关掉了';
-/** 选得和平常一样的不用记。 */
-const toField = (shot: TimelineShot, on: boolean | undefined): Pick<ShotCut, 'fieldSound'> =>
-  on === undefined || on === playsField(shot, undefined) ? {} : { fieldSound: on };
-
 /** 视频自己的声音现在放不放，能不能由主人选。 */
 function soundOf(shot: TimelineShot, own: ShotCut | undefined): string {
   const { picture, voice } = shot;
@@ -559,13 +560,14 @@ function withTrims(
     const old = shotCutOf(cuts, shot);
     const limits = trimLimits(shots, index);
     const now = limitTrim(old ?? { headMs: 0, tailMs: 0 }, limits);
-    const next: ShotCut = {
+    const plain: ShotCut = {
+      ...old,
       ...{ shotId, jobId },
       headMs: head === undefined ? now.headMs : toMs(head),
       tailMs: tail === undefined ? now.tailMs : toMs(tail),
       ownSound: ownSound ?? old?.ownSound ?? null,
-      ...toField(shot, fieldSound ?? old?.fieldSound),
     };
+    const next = fieldSound === undefined ? plain : chooseField(shot, plain, fieldSound);
     const fits = limitTrim(next, limits);
     if (fits.headMs !== next.headMs || fits.tailMs !== next.tailMs) {
       const { headMs, tailMs, totalMs } = limits;

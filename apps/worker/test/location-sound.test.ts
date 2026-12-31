@@ -12,7 +12,7 @@ import {
 import { beforeEach, expect, test } from 'vitest';
 import { readSamples } from '../../../packages/media/src/audio-video.ts';
 import { connectAgent } from '../../../test/support/agent.ts';
-import { FULL_H3 } from '../../../test/support/vllm-omni.ts';
+import { FASTH3, FULL_H3 } from '../../../test/support/vllm-omni.ts';
 import { join, speak, toWav } from '../../../test/support/voice.ts';
 import { change } from '../../api/test/support.ts';
 import { selfHostedForEachTest } from './self-hosted-support.ts';
@@ -103,7 +103,7 @@ test('给有台词的视频补现场声：画面和人声不动，只留下补�
   expect(request?.prompt).toContain(SOUND);
   expect(request?.prompt).toContain('No music');
   expect(request?.prompt).not.toMatch(/\p{Script=Han}/u);
-  expect(request).toMatchObject({ steps: '50', flowShift: '12', sourceAudio: null });
+  expect(request).toMatchObject({ steps: '30', flowShift: '12', sourceAudio: null });
   expect(request?.extra).toEqual({ task: 'ref2va', audio_flow_shift: 3 });
   expect(request?.redo).toMatchObject({ frames: 124, videoMask: 0 });
   // 录音是开头的一段，前后多留一点；后面都要重做。
@@ -129,7 +129,9 @@ test('给有台词的视频补现场声：画面和人声不动，只留下补�
   const { cut } = await readFinal();
   const url = `/api/episodes/${context.shot.episode.id}/final-cut`;
   const own = { shotId: context.shot.id, jobId: video.id, headMs: 0, tailMs: 0, ownSound: null };
-  const off = change(cut.version, { shots: [{ ...own, fieldSound: false }] });
+  const off = change(cut.version, {
+    shots: [{ ...own, fieldSound: false, fieldId: picture.fieldId }],
+  });
   expect((await context.me.send('PATCH', url, { body: off })).statusCode).toBe(200);
   expect(pictureOf(await readTimeline()).fieldId).toBeUndefined();
   const on = change(cut.version + 1, { shots: [], fieldSoundVolume: 50 });
@@ -149,7 +151,7 @@ test('给有台词的视频补现场声：画面和人声不动，只留下补�
   expect(pictureOf(await readTimeline()).fieldId).toBeUndefined();
 });
 
-test('做不了的都写明为什么：没有写英文的声音、写了中文、机器上是草稿；没有台词的段不列', async () => {
+test('做不了的都写明为什么：没有写英文的声音、写了中文；机器上是草稿的先等着，换成原版自动接着做', async () => {
   await film({ english: '' });
   expect((await quote()).items[0]).toMatchObject({
     ...{ state: 'blocked', included: false },
@@ -164,11 +166,57 @@ test('做不了的都写明为什么：没有写英文的声音、写了中文�
 
   context.omni.state.models = ['FastVideo/FastVideo-FastH3-Omni-8-Step-V1'];
   await submit();
-  await expect.poll(() => stateOf('field'), { timeout: 20_000 }).toBe('failed');
-  expect((await quote()).items[0]?.problem).toContain('FastH3');
+  // 每次再试的那一下不算等着，所以两样从同一次读到的看。
+  await expect
+    .poll(async () => (await quote()).items[0], { timeout: 20_000 })
+    .toMatchObject({ state: 'waiting', problem: expect.stringContaining('要用原版 H3') });
+  context.omni.state.models = [FULL_H3];
+  await expect.poll(() => stateOf('field'), { timeout: 40_000 }).toBe('done');
 });
 
-test('补出来的里面有人说话：不用，写明；重做一条好的才用上', async () => {
+test('拍好的台词镜头只补写声音：不用写画面，视频不过期，马上能补', async () => {
+  await film({ english: '' });
+  const latest = await context.me.readShot(context.shot.id);
+  const source = englishSourceOf(latest, {
+    ...{ time: latest.scene.time, blocking: latest.segment.blocking },
+  });
+  await context.me.saveShot(latest, { english: { text: '', sound: SOUND, source } });
+  expect((await context.me.shotJobs(latest.id)).candidates[0]).toMatchObject({
+    ...{ expired: false, changes: [] },
+  });
+  await submit({ beds: false });
+  await expect.poll(() => stateOf('field'), { timeout: 30_000 }).toBe('done');
+});
+
+test('状态不明的写成要处理，不说正在做；结束的那条又接着查，正好有另一条在做时说明原因', async () => {
+  await film();
+  context.omni.next('create', () => ({ status: 500, body: {} }));
+  await submit({ beds: false });
+  await expect.poll(() => stateOf('field'), { timeout: 20_000 }).toBe('attention');
+  const [item] = (await quote({ remake: true })).items;
+  expect(item).toMatchObject({ included: false, problem: expect.stringContaining('500') });
+  expect(
+    (await act({ id: item?.jobId ?? '' }, 'resolve', { action: 'not_submitted' })).statusCode,
+  ).toBe(200);
+
+  context.omni.state.runMs = null;
+  await submit({ beds: false });
+  const first = { id: (await quote()).items[0]?.jobId ?? '' };
+  await wait(first, 'submitted');
+  await context.omni.turnOff();
+  await expect.poll(() => stateOf('field'), { timeout: 20_000 }).toBe('off');
+  expect((await act(first, 'stop-waiting', { charged: false })).statusCode).toBe(200);
+  await wait(first, 'failed');
+  await context.omni.reconnect();
+  await submit({ beds: false });
+  const refused = await act(first, 'resume');
+  expect([refused.statusCode, refused.json().message]).toEqual([
+    409,
+    expect.stringContaining('正在做另一条'),
+  ]);
+});
+
+test('补出来的里面有人说话：不用，写明；主人听过留下的不再重做，重做出来的要另外听', async () => {
   await film();
   context.omni.state.replaceSound = toWav(join(2.2, speak(4, { seconds: 2.8 })));
   await submit({ beds: false });
@@ -179,13 +227,25 @@ test('补出来的里面有人说话：不用，写明；重做一条好的才�
   const { jobId } = pictureOf(timeline);
   expect(pictureOf(timeline)).toMatchObject({ fieldTalks: true });
   const own = { shotId: context.shot.id, jobId, headMs: 0, tailMs: 0, ownSound: null };
-  const body = change(cut.version, { shots: [{ ...own, fieldSound: true }] });
+  const { fieldId } = pictureOf(timeline);
+  const body = change(cut.version, { shots: [{ ...own, fieldSound: true, fieldId }] });
   const url = `/api/episodes/${context.shot.episode.id}/final-cut`;
   expect((await context.me.send('PATCH', url, { body })).statusCode).toBe(200);
-  expect(pictureOf(await readTimeline()).fieldId).toBeTruthy();
+  expect(pictureOf(await readTimeline()).fieldId).toBe(fieldId);
+  expect(await quote({ beds: false })).toMatchObject({
+    ...{ fingerprint: null, items: [{ state: 'done', included: false, mediaId: fieldId }] },
+  });
+  // 重做的一条里又有人说话：他没有听过，不放进成片，用的还是他留下的那条。
+  await submit({ beds: false, remake: true });
+  await expect.poll(() => stateOf('field'), { timeout: 30_000 }).toBe('fallback');
+  expect((await quote()).items[0]?.problem).toContain('有人在说话');
+  expect(pictureOf(await readTimeline()).fieldId).toBe(fieldId);
   context.omni.state.replaceSound = null;
-  await submit({ beds: false });
+  await submit({ beds: false, remake: true });
   await expect.poll(() => stateOf('field'), { timeout: 30_000 }).toBe('done');
+  const now = pictureOf((await readFinal()).timeline);
+  expect(now.fieldId).not.toBe(fieldId);
+  expect(now.fieldTalks).toBeUndefined();
 });
 
 test('地点的环境声：拍没有人的空镜头，统一响度，铺满这个地点；改了写的声音标出来', async () => {
@@ -299,6 +359,55 @@ test('打开“拍好自动补”之后，新拍好的自动补上；几个候�
   await expect.poll(async () => (await sounds()).length, { timeout: 20_000 }).toBe(2);
 });
 
+test('自动补：前面很多补不了的挡不住后面的；机器上是草稿时等换成原版；取消了的不再自动来', async () => {
+  const { me, studio } = context;
+  const { id: workId, version } = (
+    await me.send('GET', `/api/works/${context.shot.work.id}`)
+  ).json();
+  await me.send('PATCH', `/api/works/${workId}`, { body: change(version, { fillsSound: true }) });
+  await choose(context.shot, 'self-hosted-fasth3');
+  context.omni.state.models = [FASTH3];
+  const video = await film();
+  // 60 段写了中文的声音，补不了，排在前面。
+  const { rows } = await studio.pool.query(
+    `with own as (select shots.id as shot_id, shots.segment_id from shots where id = $1),
+      made as (
+        select gen_random_uuid() as segment, gen_random_uuid() as shot, n,
+          ('00000000-0000-7000-8000-' || lpad(n::text, 12, '0'))::uuid as job
+        from generate_series(1, 60) as n
+      ), segment as (
+        insert into segments select (jsonb_populate_record(null::segments, to_jsonb(old) || jsonb_build_object(
+          'id', segment, 'save_id', gen_random_uuid()))).* from made, own join segments as old on old.id = own.segment_id
+      ), shot as (
+        insert into shots select (jsonb_populate_record(null::shots, to_jsonb(old) || jsonb_build_object(
+          'id', shot, 'segment_id', segment, 'request_id', gen_random_uuid(), 'number', 1000 + n,
+          'position', 1000 + n, 'english', old.english || '{"sound": "脚步声"}'))).*
+        from made, own join shots as old on old.id = own.shot_id
+      )
+      insert into jobs select (jsonb_populate_record(null::jobs, to_jsonb(old) || jsonb_build_object(
+        'id', job, 'request_id', gen_random_uuid(), 'segment_id', segment, 'shot_id', shot,
+        'provider_job_id', 'copy-' || n))).* from made, jobs as old where old.id = $2 returning id`,
+    [context.shot.id, video.id],
+  );
+  expect(rows).toHaveLength(60);
+  const sounds = () =>
+    studio.db.selectFrom('jobs').select(['id', 'status']).where('kind', '=', 'sound').execute();
+  await new Promise((resolve) => setTimeout(resolve, 7000));
+  expect(await sounds()).toEqual([]);
+  // 刚看过的要等一分钟才再看，重新启动就马上看。
+  await stop();
+  context.omni.state.models = [FULL_H3];
+  context.omni.state.runMs = null;
+  await start();
+  await expect.poll(async () => (await sounds()).length, { timeout: 30_000 }).toBe(1);
+  const [made] = await sounds();
+  await wait({ id: made?.id ?? '' }, 'submitted');
+  await act({ id: made?.id ?? '' }, 'cancel');
+  await wait({ id: made?.id ?? '' }, 'cancelled');
+  await new Promise((resolve) => setTimeout(resolve, 7000));
+  expect(await sounds()).toHaveLength(1);
+});
+
 test('agent 只能提，主人批准之后才做；读得到结果，也能关掉', async () => {
   await film();
   await writeLocation('strong cold wind');
@@ -306,6 +415,7 @@ test('agent 只能提，主人批准之后才做；读得到结果，也能关�
   const input = { scope: { kind: 'episode', id: context.shot.episode.id }, sound: 'missing' };
   const seen = await agent.use('quote', input);
   expect(seen.text).toContain('能补1 段的现场声、1 个地点的环境声');
+  expect(seen.data.items).toHaveLength(2);
   const sent = await agent.use('generate', { ...input, owner_words: '补上现场声' });
   expect(sent.text).toContain('等主人批准');
   expect(sent.text).toContain('2 条现场声');

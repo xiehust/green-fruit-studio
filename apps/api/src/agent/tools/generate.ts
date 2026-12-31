@@ -111,10 +111,14 @@ export const generateTools: Tool[] = [
     run: async ({ call }, options) => {
       const sounds = await readSounds(call, options);
       if (sounds) {
-        const { items, next } = pageOf(sounds.items.map(describeSound), 0);
+        // 用着的不用管，放在后面，放不下时先看得到要处理的。
+        const sorted = sounds.items.toSorted(
+          (a, b) => Number(a.state === 'done') - Number(b.state === 'done'),
+        );
+        const { items, next } = pageOf(sorted.map(describeSound), 1);
         return {
-          text: `${describeSounds(sounds)}${sounds.fingerprint ? NEXT_REAL : ''}`,
-          data: { items, more: next === null ? 0 : sounds.items.length - items.length },
+          text: `${describeSounds(sounds)}${next === null ? '' : `只列了 ${items.length} 条，还有 ${sounds.items.length - items.length} 条没有列，scope 填 scene 一场一场地看。`}${sounds.fingerprint ? NEXT_REAL : ''}`,
+          data: { items },
         };
       }
       const { shots, images } = await readQuotes(call, options);
@@ -320,7 +324,7 @@ export const generateTools: Tool[] = [
                 ? `还有 ${state.unfinished} 个没有做完。${state.note}`
                 : state.failed > 0
                   ? `都有结果了，${state.failed} 个没有成功，原因见下面。`
-                  : '都做好了。用 view_candidates 看候选，或者用 read_episode 看整集。',
+                  : state.done,
             data: state.data,
           };
         }
@@ -354,7 +358,7 @@ function describeSounds({ items, problem, modelLabel }: SoundQuote): string {
   const stuck = items.filter((item) => item.state === 'blocked').length;
   return [
     what.length > 0
-      ? `能补${what.join('、')}，用${modelLabel}，每条和拍一段差不多久，不收钱，但要主人批准。`
+      ? `能补${what.join('、')}，用${modelLabel}，每条比拍一段快一些，不收钱，但要主人批准。`
       : '没有要补的。',
     stuck > 0 && `有 ${stuck} 条做不了，原因见 why，能补的先补好。`,
   ]
@@ -704,8 +708,14 @@ interface JobsState {
   failed: number;
   /** 等的时候要知道的，例如机器没有开。 */
   note: string;
+  /** 都做好了之后怎么办。 */
+  done: string;
   data: object;
 }
+
+const VIEW_NEXT = '都做好了。用 view_candidates 看候选，或者用 read_episode 看整集。';
+const SOUNDS_DONE =
+  '都做好了，成片里自动用上，不用选。过一会儿再用 quote 的 sound 看有没有听出有人在说话、没有用的，再请主人在成片页放一遍。';
 
 async function readJobs(
   call: Call,
@@ -728,6 +738,7 @@ async function readJobs(
       unfinished: queued + submitted,
       failed: failed + attention,
       note: noteOf(own),
+      done: batch.sound === batch.jobs ? SOUNDS_DONE : VIEW_NEXT,
       data: {
         ...{ queued, running: submitted, succeeded, failed, cancelled, attention, problem },
         cost: batch.simulated
@@ -750,6 +761,7 @@ async function readJobs(
     unfinished: jobs.filter(({ status }) => !FINISHED.has(status)).length,
     failed: jobs.filter(({ status }) => status === 'failed').length,
     note: noteOf(jobs),
+    done: jobs.length > 0 && jobs.every(({ kind }) => kind === 'sound') ? SOUNDS_DONE : VIEW_NEXT,
     data: {
       jobs: pageOf(
         jobs.map((job) => ({

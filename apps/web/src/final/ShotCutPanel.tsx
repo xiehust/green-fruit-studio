@@ -1,5 +1,6 @@
 import {
   type Ambience,
+  chooseField,
   isPlainCut,
   limitTrim,
   playsField,
@@ -76,11 +77,6 @@ export function ShotCutPanel({
     onChange(isPlainCut(next) ? rest : [...rest, next]);
   };
   const change = (changes: Partial<ShotCut>) => save({ ...cut, ...changes });
-  /** 选得和平常一样的不用记，以后重新补了还照平常的。 */
-  const setField = (on: boolean) => {
-    const { fieldSound, ...others } = cut;
-    save(on === playsField(shot, undefined) ? others : { ...others, fieldSound: on });
-  };
   /** 看着裁：改开头就停在新的开头，改结尾就停在新的结尾。换上新的清单之后才移得过去。 */
   const look = (insideMs: number) => {
     requestAnimationFrame(() => player.current?.seekTo({ shotId, insideMs }));
@@ -173,7 +169,11 @@ export function ShotCutPanel({
       )}
       {(picture.fieldId || picture.canAddField) && hasLines && (
         <div className="final-group">
-          <Switch checked={playsField(shot, cut)} disabled={!picture.fieldId} onChange={setField}>
+          <Switch
+            checked={playsField(shot, cut)}
+            disabled={!picture.fieldId}
+            onChange={(on) => save(chooseField(shot, cut, on))}
+          >
             放补的现场声
           </Switch>
           <p className="hint">

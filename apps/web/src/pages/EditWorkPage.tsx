@@ -152,7 +152,7 @@ function WorkEditor({ loaded, models }: { loaded: Work; models: VideoModelOption
           </Switch>
           <p className="hint">
             只有自部署 H3
-            拍的、有台词、写了英文声音的才补。每段会再用你的机器一次，和拍一段差不多久。一段拍了几个的，选用之后才补。平常不打开，在成片页的“现场声”里补。
+            拍的、有台词、写了英文声音的才补。每段会再用你的机器一次，比拍一段快一些。一段拍了几个的，选用之后才补。平常不打开，在成片页的“现场声”里补。
           </p>
         </div>
         <SaveSection editor={editor} describe={(work) => describe(work, models)} />

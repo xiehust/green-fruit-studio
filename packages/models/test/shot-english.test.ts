@@ -115,6 +115,28 @@ test('有台词的段照旧锁录音，动作有英文时用英文', () => {
   expect(request.prompt).toContain('<d>[Chinese] 结束了。</d>');
 });
 
+test('只写了声音：拍的时候当作没有写英文，提示词一个字都不变', () => {
+  const plain = fight([]);
+  const without = {
+    ...plain,
+    shots: plain.shots.map(({ english, ...one }) => one),
+  } as SegmentSnapshot;
+  const sound = { text: '', sound: 'boots on gravel' };
+  const { request, ownSound, inEnglish } = DRAFT.prepare(fight([sound, sound]));
+  expect(request).toEqual(DRAFT.prepare(without).request);
+  expect(inEnglish).toEqual([]);
+  expect(ownSound?.missing.join()).toContain('还没有英文的拍摄说明');
+});
+
+test('有台词的段用不上写的声音：那里有中文，画面照样照英文拍', () => {
+  const talk = fight([{ ...strike, sound: '脚步声' }]);
+  const spoken = {
+    ...talk,
+    shots: talk.shots.map((one) => ({ ...one, lines: [line('阿栀', '结束了。')], cast: ['阿栀'] })),
+  };
+  expect(DRAFT.prepare(spoken).request.prompt).toContain('sprints up the slope');
+});
+
 test('别的模型不看英文：写没写，提示词都一样', () => {
   const plain = fight([]);
   const without = {

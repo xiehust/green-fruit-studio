@@ -11,6 +11,8 @@ import {
   staleSources,
 } from '@green-fruit/shared';
 import { Check } from 'lucide-react';
+import { useLocation } from 'react-router';
+import { ENGLISH_ID } from '../links.ts';
 import type { ShotForm } from '../ShotFields.tsx';
 import { Badge } from '../ui/Badge.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -65,23 +67,28 @@ export function EnglishFields() {
   const { editor, preview } = useShot();
   const { form, edit } = editor;
   const { english, now, isFirst, stale } = useEnglish();
+  /** 从成片页的“现场声”过来写声音。 */
+  const isWanted = useLocation().hash === `#${ENGLISH_ID}`;
+  const isWritten = english.text !== '' || english.sound !== '';
   // 只有认得它的模型才用得上。写过的总要看得到。
-  if (!preview?.readsEnglish && !english.text && !english.sound) return null;
+  if (!preview?.readsEnglish && !isWritten && !isWanted) return null;
   const change = (changes: Partial<ShotForm['english']>) =>
     edit({ ...form, english: { ...english, ...changes } });
   const originals = (Object.keys(now) as EnglishSourceField[]).filter(
     (field) => now[field] && (field !== 'blocking' || isFirst),
   );
   return (
-    <details open={english.text !== '' || stale.length > 0}>
+    <details id={ENGLISH_ID} tabIndex={-1} open={isWritten || isWanted}>
       <summary>
         给模型看的英文 {stale.length > 0 && <Badge tone="warn">和现在的中文对不上</Badge>}
       </summary>
       <div className="fields">
         <p className="hint">
-          自部署的 H3
-          用英文拍得更准。整段没有台词、每个镜头都写齐了英文和声音时，会拍出打斗声、环境声；缺一样就没有声音。可以让
-          agent 写。景别和镜头怎样动也只照英文，不再另外加。
+          自部署的 H3 用英文拍得更准，景别和镜头怎样动也只照英文，不再另外加。
+          {form.lines.length > 0
+            ? '这个镜头有台词，拍出来只有配音；要有的声音在成片页补现场声时用，可以只写它，拍好的视频不会过期。'
+            : '整段没有台词、每个镜头都写齐了英文和声音时，会拍出打斗声、环境声；缺一样就没有声音。'}
+          可以让 agent 写。
         </p>
         {originals.length > 0 && (
           <dl className="english-source">

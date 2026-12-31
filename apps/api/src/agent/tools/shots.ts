@@ -5,6 +5,7 @@ import {
   CAMERA_MOVE_LABELS,
   describeDelivery,
   ENGLISH_SOURCE_LABELS,
+  type EnglishSource,
   type Episode,
   type EpisodeProgress,
   englishSourceOf,
@@ -17,6 +18,7 @@ import {
   SHOT_STAGE_LABELS,
   SHOT_TEXT_LABELS,
   type Shot,
+  type ShotEnglish,
   type ShotJobs,
   SPEECH_PAUSE_MAX_MS,
   SPEECH_PAUSE_MS,
@@ -296,11 +298,11 @@ export const shotTools: Tool[] = [
       eyeline: fields.eyeline,
       focus: fields.focus,
       english: z
-        .strictObject({ text: z.string(), sound: z.string() })
+        .strictObject({ text: z.string().optional(), sound: z.string() })
         .nullable()
         .optional()
         .describe(
-          '给自部署 H3 看的英文，先写好中文再写。text 写全动作（几秒做什么，从这个镜头开头算）、站位、光线、景别和镜头怎样动（写了就只照它，size 和 cameraMove 不再加），sound 写要有的声音。提到的人要在 cast 里，或者这个镜头有他的画外音；只有称呼能用中文，不要引号和对白。整段没有台词、每个镜头都有，才拍得出声音；中文改了要重写',
+          '给自部署 H3 看的英文，先写好中文再写。text 写全动作（几秒做什么，从这个镜头开头算）、站位、光线、景别和镜头怎样动（写了就只照它，size 和 cameraMove 不再加），sound 写要有的声音，只写它就不填 text。提到的人要在 cast 里，或者这个镜头有他的画外音；只有称呼能用中文，不要引号和对白。整段没有台词、每个镜头都有，才拍得出声音；中文改了要重写',
         ),
       cast: fields.cast.describe('完整的一份'),
       lines: z
@@ -347,7 +349,15 @@ export const shotTools: Tool[] = [
         { ...before, ...defined(rest) },
         { time: before.scene.time, blocking: blocking?.text ?? before.segment.blocking },
       );
-      const content = { ...rest, english: english && { ...english, source }, lines: newLines };
+      const content = {
+        ...rest,
+        english: english && withSource(english, before, source),
+        lines: newLines,
+      };
+      const hasOther =
+        blocking !== undefined ||
+        newLines !== undefined ||
+        Object.values(rest).some((value) => value !== undefined);
       const undo: UndoDraft[] = [];
       const settings = await readSettings(call, before.work.id);
       const names = namesIn(settings);
@@ -405,7 +415,10 @@ export const shotTools: Tool[] = [
             'english 提到了没有在这个镜头出场的角色，见 notInCast：在画面里的，先加进 cast；不在画面里的，改写成不提名字，不要加进 cast。',
           staleOf(after).length > 0 &&
             '英文的拍摄说明和现在的中文对不上了，不会拿去拍，要重写 english。',
-          '原来的候选可能过期了，用 read_shot 看；要重新生成先用 quote 报价。',
+          // 有台词的锁着配音拍，用不上写的声音。
+          english && english.text === undefined && !hasOther && after.lines.length > 0
+            ? '只改了要有的声音，拍好的视频不会过期。要补现场声，用 quote 的 sound 看。'
+            : '原来的候选可能过期了，用 read_shot 看；要重新生成先用 quote 报价。',
         ]
           .filter(Boolean)
           .join(''),
@@ -585,6 +598,16 @@ async function requireLineRules(
   }
 }
 
+/** 只改声音的，原来写的英文和它照着的中文都不动。 */
+const withSource = (
+  { text, sound }: { text?: string | undefined; sound: string },
+  { english: old }: Shot,
+  source: EnglishSource,
+): ShotEnglish =>
+  text === undefined && old?.text
+    ? { text: old.text, sound, source: old.source }
+    : { text: text ?? '', sound, source };
+
 /** 写好英文之后，中文又改了哪几样。没有写英文的为空。 */
 const staleOf = (shot: Shot): string[] =>
   shot.english
@@ -597,6 +620,7 @@ const staleOf = (shot: Shot): string[] =>
 /** 早先写的英文没有记景别和运镜，这个镜头又选了：可能没有写进英文里。 */
 const hasUnknownCamera = ({ english, size, cameraMove }: Shot): boolean =>
   english !== null &&
+  english.text !== '' &&
   ((size !== null && english.source.size === undefined) ||
     (cameraMove !== null && english.source.cameraMove === undefined));
 
@@ -607,7 +631,9 @@ const defined = <T extends object>(given: T) =>
 
 const toWords = (shot: Shot, names: Map<string, string>): Record<string, unknown> => ({
   ...shot,
-  english: shot.english && `${shot.english.text}\n声音：${shot.english.sound || '（没有写）'}`,
+  english:
+    shot.english &&
+    `${shot.english.text || '（只写了声音）'}\n声音：${shot.english.sound || '（没有写）'}`,
   size: shot.size && SHOT_SIZE_LABELS[shot.size],
   cameraMove: shot.cameraMove && CAMERA_MOVE_LABELS[shot.cameraMove],
   cast: shot.cast.map(

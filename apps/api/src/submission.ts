@@ -63,6 +63,7 @@ export const submit = (
   }).catch((error) => {
     if (error instanceof SubmissionError) explainRefusal(error);
     if (violatesUnique(error, 'jobs_one_pending_speech_per_line')) throw speechPending();
+    if (violatesUnique(error, 'jobs_one_pending_sound')) throw quoteChanged();
     // 报价之后、写入之前，镜头或台词刚好被删掉了。
     if (violatesForeignKey(error)) throw quoteChanged();
     throw error;
@@ -79,7 +80,12 @@ async function lockContent(
   trx: Transaction<Database>,
   { workId, jobs }: { workId: string; jobs: readonly NewJob[] },
 ) {
-  const ids = jobs.flatMap((job) => ('shotId' in job ? job.shotId : []));
+  const ids = jobs.flatMap((job) => {
+    if ('shotId' in job) return job.shotId;
+    return job.kind === 'sound' && job.field ? job.field.shot.id : [];
+  });
+  /** 做环境声的地点。 */
+  const places = jobs.flatMap((job) => (job.kind === 'sound' && job.locationId) || []);
   const lock = (
     table: 'episodes' | 'scenes' | 'segments' | 'shots' | 'lines' | 'looks' | 'locations',
     own: readonly string[],
@@ -142,15 +148,12 @@ async function lockContent(
     'looks',
     cast.map((row) => row.look_id),
   );
-  const places = await trx
+  const own = await trx
     .selectFrom('scenes')
     .select('location_id')
     .where('id', '=', anyOf(shots.map((row) => row.scene_id)))
     .execute();
-  await lock(
-    'locations',
-    places.map((row) => row.location_id),
-  );
+  await lock('locations', [...own.map((row) => row.location_id), ...places]);
 }
 
 export const speechPending = () =>
