@@ -64,9 +64,13 @@ export interface UsableEnglish {
   missing: string[];
 }
 
+/** 缺的只是要有什么声音时，那一条的结尾。照标准音说的不算缺。 */
+export const NO_SOUND = '没有写要有什么声音';
+
 export function pickEnglish(segment: SegmentSnapshot): UsableEnglish {
-  /** 有台词的锁着配音拍，用不上写的声音，那里写得不对也不影响画面照英文拍。 */
-  const usesSound = segment.shots.every(({ lines }) => lines.length === 0);
+  /** 有台词的锁着配音拍，用不上写的声音，那里写得不对也不影响画面照英文拍。声音一起拍出来的都用得上。 */
+  const usesSound =
+    segment.voice !== undefined || segment.shots.every(({ lines }) => lines.length === 0);
   // 只写了声音的，拍的时候当作没有写。
   const fresh = withEnglish(segment, ({ english }) => !english?.stale && isWritten(english));
   const hidden = hideNames(fresh).segment;
@@ -112,7 +116,7 @@ export function pickEnglish(segment: SegmentSnapshot): UsableEnglish {
     missing: [
       ...(unwritten.length > 0 ? [`镜头 ${numbers(unwritten)} 还没有英文的拍摄说明`] : []),
       ...rejected,
-      ...(soundless.length > 0 ? [`镜头 ${numbers(soundless)} 没有写要有什么声音`] : []),
+      ...(soundless.length > 0 ? [`镜头 ${numbers(soundless)} ${NO_SOUND}`] : []),
     ],
   };
 }

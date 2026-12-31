@@ -7,6 +7,7 @@ import { SELF_HOSTED_FASTH3, SELF_HOSTED_H3 } from './self-hosted-h3.ts';
 import { SELF_HOSTED_MAGI_2 } from './self-hosted-magi-2.ts';
 import { SIMULATED_FRAME_RATE } from './simulated/frame-rate.ts';
 import type { SegmentSnapshot } from './snapshot.ts';
+import type { VoiceInput } from './sound.ts';
 import type { TextPrice } from './text-price.ts';
 import type { VendorIdentity, VideoModel, VideoSubmission } from './video.ts';
 
@@ -61,6 +62,8 @@ export interface VideoInput {
     silent?: true;
     /** 每个人一段声音样本，各由他的哪几句配音接成，排在参考图后面。只有这样参考音色的模型才有。 */
     voices?: string[][];
+    /** 不用配音，照谁的标准音说，台词各在什么时候。照配音拍的没有。 */
+    voice?: VoiceInput;
     /** 这一次用的随机种子，每个候选都不同。只有自己选种子的模型才有。 */
     seed?: number;
   };

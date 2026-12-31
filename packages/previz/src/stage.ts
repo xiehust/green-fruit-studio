@@ -295,7 +295,7 @@ export interface SceneToStage {
 }
 /** 和 @green-fruit/shared 的 STAGE_PEOPLE_MAX 一样。 */
 const STAGE_PEOPLE_MAX = 8;
-const APART = 1.3;
+const APART = 1.4;
 const HEIGHT = 1.7;
 /** 小人的颜色，依次用没有人用的。 */
 const COLORS: readonly StagePerson['color'][] = [

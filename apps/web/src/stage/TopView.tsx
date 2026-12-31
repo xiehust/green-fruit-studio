@@ -10,7 +10,7 @@ import {
 } from 'react';
 import { classes } from '../ui/classes.ts';
 import { useLocked } from '../ui/locked.ts';
-import { describeAngle } from './form.ts';
+import { describeAngle, describeFacing } from './form.ts';
 import {
   axisOf,
   type Bounds,
@@ -18,8 +18,8 @@ import {
   cameraAt,
   cameraSpot,
   facingTo,
-  inFront,
   insideOf,
+  moveIn,
   placeAt,
   round,
   type Spot,
@@ -28,8 +28,8 @@ import {
 
 /** 图的宽和高之比，和 stage.css 里的一样。 */
 const RATIO = 1.2;
-/** 转身的箭头离人多远。 */
-const ARROW = 0.75;
+/** 转身的箭头离人的中间多少像素。不按米算，两个人面对面时才不会叠在一起。 */
+const ARROW = 22;
 /** 方向键一次走多远，按着 Shift 时走得多。 */
 const STEP = 0.1;
 const BIG_STEP = 0.5;
@@ -93,14 +93,10 @@ export function TopView({
       };
     },
   };
-  /** 他在这个镜头里另外站了地方的，改这个镜头的。 */
   const change = (person: StagePerson, next: Partial<Spot & { facing: number }>) => {
-    const actor = shot.actors.find(({ characterId }) => characterId === person.characterId);
-    if (actor?.x === undefined) return onPerson({ ...person, ...next });
-    onShot({
-      ...shot,
-      actors: shot.actors.map((one) => (one === actor ? { ...one, ...next } : one)),
-    });
+    const moved = moveIn(shot, person, next);
+    if ('shotId' in moved) onShot(moved);
+    else onPerson(moved);
   };
   const others = content.shots.filter(({ shotId }) => shotId !== shot.shotId);
 
@@ -118,13 +114,6 @@ export function TopView({
           className={classes('stand-view', flipped.has(shot.shotId) && 'flipped')}
           points={points(viewOf(shot.camera, standing, aspectRatio))}
         />
-        {standing.map((one) => (
-          <polyline
-            key={one.characterId}
-            className="stand-facing"
-            points={points([one, inFront(one, ARROW)])}
-          />
-        ))}
       </svg>
       <span className="stand-back">背景在这一边</span>
       {others.map((other) => (
@@ -178,8 +167,10 @@ export function TopView({
           <Dragged
             key={person.characterId}
             {...hold}
+            // 只给鼠标用。用键盘的在右边有“朝向”，离得再近也选得到。
+            isExtra
             className="stand-arrow"
-            style={{ ...place(inFront(own, ARROW)), rotate: `${-own.facing}deg` }}
+            style={{ ...place(own), ...arrowAt(own.facing) }}
             label={`${nameOf(person.characterId)}的朝向`}
             amount={own.facing}
             value={`${own.facing} 度，${describeFacing(own.facing)}`}
@@ -213,10 +204,11 @@ export function TopView({
   );
 }
 
-const describeFacing = (facing: number) =>
-  ['朝右', '朝右后方', '背对正面', '朝左后方', '朝左', '朝左前方', '朝着正面', '朝右前方'][
-    Math.round(facing / 45) % 8
-  ];
+const arrowAt = (facing: number): CSSProperties => {
+  const turned = (facing * Math.PI) / 180;
+  const [x, y] = [Math.cos(turned) * ARROW, -Math.sin(turned) * ARROW];
+  return { translate: `calc(-50% + ${x}px) calc(-50% + ${y}px)`, rotate: `${-facing}deg` };
+};
 
 /** 一米一格。 */
 function Grid({ bounds: { left, top, width, height } }: { bounds: Bounds }) {
@@ -275,6 +267,7 @@ function Dragged({
   onLetGo,
   onDrag,
   onStep,
+  isExtra = false,
   children,
 }: {
   className: string;
@@ -288,6 +281,8 @@ function Dragged({
   onLetGo: () => void;
   onDrag: (spot: Spot) => void;
   onStep: (x: number, z: number, isBig: boolean) => void;
+  /** 别处也能做的，不用 Tab 停在这里。 */
+  isExtra?: boolean;
   children?: ReactNode;
 }) {
   const isLocked = useLocked(false);
@@ -313,6 +308,7 @@ function Dragged({
       aria-label={label}
       title={`${label}：${value}`}
       disabled={isLocked}
+      {...(isExtra ? { tabIndex: -1, 'aria-hidden': true } : {})}
       className={className}
       style={style}
       onPointerDown={(event) => {

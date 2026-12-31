@@ -33,7 +33,9 @@ test('在窄条里选镜头，页面跟着换；在页面上选，窄条移过�
   await page.waitForTimeout(500);
   await heading(page, 2);
   await at(page, 2);
-  await list(page).getByRole('link').nth(1).click();
+  await list(page)
+    .getByRole('link', { name: /^镜头 1 / })
+    .click();
   await heading(page, 1);
   await at(page, 1);
 });

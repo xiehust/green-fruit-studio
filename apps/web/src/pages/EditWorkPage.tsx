@@ -1,5 +1,8 @@
 import {
   ASPECT_RATIO_LABELS,
+  SPEAKING_LABELS,
+  SPEAKINGS,
+  type Speaking,
   STYLE_TYPE_LABELS,
   VIDEO_MODE_LABELS,
   type VideoMode,
@@ -19,7 +22,7 @@ import { RefreshProblem } from '../RefreshProblem.tsx';
 import { SaveSection } from '../SaveSection.tsx';
 import { Page } from '../shell/Page.tsx';
 import { Button } from '../ui/Button.tsx';
-import { Switch } from '../ui/Field.tsx';
+import { Segmented, Switch } from '../ui/Field.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { useAction } from '../useAction.ts';
 import { changesInWork, useKeepFresh } from '../useKeepFresh.ts';
@@ -43,6 +46,7 @@ interface EditForm extends WorkForm {
   videoModel: string;
   videoMode: VideoMode;
   fillsSound: boolean;
+  speaking: Speaking;
 }
 
 const toForm = (work: Work): EditForm => ({
@@ -53,6 +57,7 @@ const toForm = (work: Work): EditForm => ({
   videoModel: work.videoModel,
   videoMode: work.videoMode,
   fillsSound: work.fillsSound,
+  speaking: work.speaking,
 });
 
 /** 只提交改过的字段。 */
@@ -67,6 +72,7 @@ function toChanges(form: EditForm, saved: Work) {
     videoModel: form.videoModel,
     videoMode: form.videoMode,
     fillsSound: form.fillsSound,
+    speaking: form.speaking,
   };
   const changed = Object.entries(next).filter(
     ([field, value]) => value !== saved[field as keyof Work],
@@ -84,6 +90,7 @@ const describe = (work: Work, models: VideoModelOption[]) => [
     value: models.find(({ id }) => id === work.videoModel)?.label ?? '已经没有的模型',
   },
   { label: '默认的生成方式', value: VIDEO_MODE_LABELS[work.videoMode] },
+  { label: '台词怎么拍', value: SPEAKING_LABELS[work.speaking] },
   { label: '拍好自动补现场声', value: work.fillsSound ? '打开' : '关闭' },
 ];
 
@@ -142,6 +149,13 @@ function WorkEditor({ loaded, models }: { loaded: Work; models: VideoModelOption
           videoModel={editor.form.videoModel}
           videoMode={editor.form.videoMode}
           onChange={(change) => editor.edit({ ...editor.form, ...change })}
+        />
+        <Segmented
+          label="台词怎么拍"
+          value={editor.form.speaking}
+          options={SPEAKINGS.map((value) => ({ value, label: SPEAKING_LABELS[value] }))}
+          onChange={(speaking) => editor.edit({ ...editor.form, speaking })}
+          hint="只对自部署的原版 H3 有用。照标准音说：不用先配音，画面和声音一次拍出来，要有每个角色定稿的标准音和英文的拍摄说明；还差东西、配音又配好了的，先照配音拍。照配音拍：先配音，视频照着它对口型。单个镜头能另选。"
         />
         <div className="field">
           <Switch

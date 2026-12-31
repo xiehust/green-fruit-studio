@@ -88,6 +88,14 @@ test('拖人，站位图马上跟着变；保存之后重新打开还在，开�
   await expect.poll(async () => (await whereIs(still(page, 1))).navy).toBeLessThan(0.5);
   await expect(page.getByRole('list', { name: '画面里从左到右' })).toHaveText(/陆沉.*阿栀/);
   expect((await read()).arranged).toBe(false);
+  // 箭头往上拖是背对正面，机位往左拖是从左边拍。
+  await drag(page, page.locator('.stand-arrow').first(), -22, -40);
+  await expect(page.getByRole('group', { name: '阿栀' })).toContainText('背对正面');
+  await drag(page, page.getByRole('slider', { name: '镜头 1 的机位' }), -60, 0);
+  await expect(page.getByRole('slider', { name: '镜头 1 的机位' })).toHaveAttribute(
+    'aria-valuetext',
+    /^左边/,
+  );
 
   await save(page);
   await expect(page.getByText('镜头 1、2、3 的“开场站位”也跟着写好了')).toBeVisible();
@@ -101,15 +109,15 @@ test('拖人，站位图马上跟着变；保存之后重新打开还在，开�
 
 test('只用键盘：走一步、转身、换姿势、挪机位；放弃的时候会先问', async ({ page }) => {
   const { read } = await openStage(page, '舞台键盘');
+  const actor = page.getByRole('group', { name: '陆沉' });
   const before = await read();
   await page.getByRole('slider', { name: '陆沉的位置' }).focus();
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('Shift+ArrowDown');
-  await page.getByRole('slider', { name: '陆沉的朝向' }).focus();
+  await actor.getByRole('slider', { name: '朝向' }).focus();
   await page.keyboard.press('ArrowRight');
   await page.getByRole('slider', { name: '从哪边拍' }).focus();
   await page.keyboard.press('ArrowRight');
-  const actor = page.getByRole('group', { name: '陆沉' });
   await choose(actor.getByRole('combobox', { name: '姿势' }), '坐着');
   await choose(actor.getByRole('combobox', { name: '手里拿着' }), '长棍');
   await save(page);
@@ -118,7 +126,7 @@ test('只用键盘：走一步、转身、换姿势、挪机位；放弃的时�
   const [old, now] = [before.people[1], after.people[1]];
   expect(now?.x).toBeCloseTo((old?.x ?? 0) + 0.1);
   expect(now?.z).toBeCloseTo((old?.z ?? 0) + 0.5);
-  expect(now?.facing).toBe(175);
+  expect(now?.facing).toBe(185);
   expect(after.shots[0]?.camera.angle).toBe((before.shots[0]?.camera.angle ?? 0) + 1);
   expect(after.shots[0]?.actors).toEqual([
     { characterId: now?.characterId, pose: 'sit', item: 'staff' },
@@ -188,8 +196,6 @@ test('没有人、没有镜头时说明先做什么；两种颜色都看得清',
   const { create, episodeId, locationId } = await openStage(page, '舞台样子');
   await expect.poll(() => drawn(still(page, 1))).toBeGreaterThan(0);
   for (const color of THEMES) {
-    // 先减少动画再换颜色，不然检查会等着换到一半的颜色。
-    await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.evaluate((next) => {
       document.documentElement.dataset.theme = next;
     }, color);

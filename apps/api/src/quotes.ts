@@ -6,11 +6,13 @@ import {
   modeOf,
   type PreparedVideo,
   previzOf,
+  type SegmentSnapshot,
   type SpeechInput,
   speechModelOf,
   type VideoInput,
   videoModelId,
   videoModelOf,
+  voiceInputOf,
   withoutEnglish,
 } from '@green-fruit/models';
 import { readMinimaxAccess } from '@green-fruit/models/minimax';
@@ -28,7 +30,7 @@ import {
 import type { Kysely } from 'kysely';
 import { anyOf } from './any-of.ts';
 import { fingerprintOf } from './freshness.ts';
-import type { SegmentContent } from './segments.ts';
+import { type SegmentContent, type SpokenPlan, snapshotToFilm } from './segments.ts';
 import { readLineTakes, toSpokenLine } from './takes.ts';
 import { describeMode } from './video-models.ts';
 import { findVoice, voiceProblem } from './voices.ts';
@@ -76,15 +78,15 @@ export function assembleQuote(
     modelChoice,
     videoMode,
     shots,
-    snapshot: written,
     location,
     looks,
     ready: approved,
     problems,
-    speechProblems,
     notes,
     links,
     takes,
+    speaking,
+    ...content
   }: SegmentContent,
   {
     access,
@@ -97,6 +99,12 @@ export function assembleQuote(
   },
 ): VideoQuote {
   const { label: modelLabel, simulated } = videoModel;
+  const { isUsed: isSpoken, isStuck } = speaking;
+  const written = snapshotToFilm({ ...content, speaking });
+  // 照标准音说的不用配音；两样都拍不了时，先说照标准音说还差什么。
+  const speechProblems = isSpoken || isStuck ? [] : content.speechProblems;
+  const stuck = isStuck ? speaking.missing.map(({ text }) => text) : [];
+  const lineCount = shots.reduce((sum, { lines }) => sum + lines.length, 0);
   // 不看英文的模型，英文改了也不影响报价和做出来的。
   const snapshot = videoModel.readsEnglish ? written : withoutEnglish(written);
   const usual = modeOf(videoModel, videoMode);
@@ -107,17 +115,24 @@ export function assembleQuote(
     modelLabel,
     readsEnglish: videoModel.readsEnglish === true,
     references: describeReferences({ snapshot, location, looks }),
+    speaking:
+      videoModel.speaks && lineCount > 0
+        ? {
+            ...{ own: speaking.own, workDefault: speaking.workDefault, isUsed: isSpoken },
+            missing: speaking.missing.map(({ text }) => text),
+          }
+        : null,
   };
   const [shot] = shots;
   if (!approved || !shot) {
     return {
-      unfilled: problems,
+      unfilled: [...problems, ...stuck],
       unspoken: speechProblems,
       job: null,
       preview: {
         request: null,
         ...model,
-        problems,
+        problems: [...problems, ...stuck],
         notes,
         links,
         replacements: [],
@@ -134,7 +149,7 @@ export function assembleQuote(
     };
   }
 
-  const inUse = [...takes.values()].flatMap(({ current }) =>
+  const inUse = (isSpoken ? [] : [...takes.values()]).flatMap(({ current }) =>
     current && !current.expired ? [current] : [],
   );
   const hasSimulated = !simulated && inUse.some((take) => take.simulated);
@@ -162,15 +177,17 @@ export function assembleQuote(
       imageIds,
       ...previzOf(materials),
       ...describeAudio(materials),
+      ...(isSpoken ? voiceInputOf(snapshot) : {}),
     },
   };
   const allProblems = [
     ...prepared.problems,
+    ...stuck,
     ...speechProblems,
     ...('problem' in access ? [access.problem] : []),
   ];
   // 称呼和别名只影响提示词，提示词已经算在里面。只改了别名、提示词没有变时，报价仍然有效。
-  const { names, ...content } = snapshot;
+  const { names, ...filmed } = snapshot;
   const offers = [usual, ...videoModel.modes.filter((mode) => mode !== usual)].map((spec) => {
     const cents = spec.cents({ seconds: durationSeconds, images: imageIds.length });
     const { model: name } = videoModel;
@@ -179,7 +196,7 @@ export function assembleQuote(
       cents,
       // 别的页面又提交过时，旧报价不能再用，不管那一个做完没有。
       fingerprint: fingerprintOf([
-        ...[name, simulated, spec.mode, content, input.request, cents],
+        ...[name, simulated, spec.mode, filmed, input.request, cents],
         pending.seen,
       ]),
     };
@@ -187,7 +204,7 @@ export function assembleQuote(
   const [{ mode, cents, fingerprint }] = offers as [VideoOffer];
   const isReady = allProblems.length === 0;
   return {
-    unfilled: prepared.problems,
+    unfilled: [...prepared.problems, ...stuck],
     unspoken: speechProblems,
     job:
       'providerId' in access && isReady
@@ -205,12 +222,16 @@ export function assembleQuote(
       ...model,
       notes: [
         ...notes,
+        ...describeSpeaking(speaking, snapshot, videoModel.speaks === true && lineCount > 0),
         ...(withoutSpeech && !isMixed ? [NOT_SENT[withoutVoice]] : []),
         ...describeOwnSound(ownSound),
         ...(simulated && input.request.previzId ? [NOT_FOLLOWED] : []),
         ...prepared.notes,
       ],
-      estimated: snapshot.shots.some((one) => one.lines.some((line) => line.speech === null)),
+      estimated:
+        !isSpoken &&
+        !isStuck &&
+        snapshot.shots.some((one) => one.lines.some((line) => line.speech === null)),
       quote: isReady ? { mode, cents, fingerprint, simulated } : null,
       pending: pending.summary,
       simulatedSpeech: hasSimulated && !withoutSpeech,
@@ -239,11 +260,38 @@ const describeOwnSound = (sound: PreparedVideo['ownSound']): string[] =>
     : sound.isHeard
       ? [HEARD_SHOT]
       : [`${SILENT_SHOT}。要拍出声音，还差：${sound.missing.join('；')}`];
+/** 有台词的会怎么拍，提交之前写明。 */
+const OWN_WAY = '不用配音：台词照标准音说，画面和声音一次拍出来，每句多长按字数估';
+const STILL_DUBBED = '还不能照标准音说，这一次照配音拍。还差：';
+function describeSpeaking(
+  { isUsed, isStuck, own, workDefault, missing }: SpokenPlan,
+  { voice, shots, characters }: SegmentSnapshot,
+  canSpeak: boolean,
+): string[] {
+  if (!canSpeak || isStuck) return [];
+  if (!isUsed) {
+    return (own ?? workDefault) === 'own' && missing.length > 0
+      ? [`${STILL_DUBBED}${missing.map(({ text }) => text).join('；')}`]
+      : [];
+  }
+  const speakers = new Set(shots.flatMap(({ lines }) => lines.map((line) => line.characterId)));
+  const name = characters.find(({ characterId }) => characterId === voice?.characterId)?.name ?? '';
+  return [
+    speakers.size === 1
+      ? OWN_WAY
+      : `${OWN_WAY}。这一段有 ${speakers.size} 个人说话，一次只能带一个人的标准音，先照${name}的；别人的声音拍好之后要在成片页的“声音”里再照各自的重说一遍`,
+  ];
+}
+
 /** 模拟的只看得出流程走得通。 */
 const NOT_FOLLOWED = '用的是模拟的模型，画面不会照着白模动，换成真的才会';
 /** 做出来的声音是什么样，单个生成和补齐都要写明。 */
 export const isSoundNote = (note: string) =>
-  note === HEARD_SHOT || note.startsWith(SILENT_SHOT) || Object.values(NOT_SENT).includes(note);
+  note === HEARD_SHOT ||
+  note.startsWith(OWN_WAY) ||
+  note.startsWith(STILL_DUBBED) ||
+  note.startsWith(SILENT_SHOT) ||
+  Object.values(NOT_SENT).includes(note);
 
 /** 声音怎么发。voices 和 locked 只有用得到时才写，别的模型的报价不会因此变。 */
 function describeAudio(materials: readonly RequestMaterial[]) {

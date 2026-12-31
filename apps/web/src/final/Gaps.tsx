@@ -26,7 +26,7 @@ export function Gaps({
   shots: readonly TimelineShot[];
   settings: FinalSettings;
   onChange: (cuts: ShotCut[]) => void;
-  /** 去补现场声。 */
+  /** 去“声音”里补现场声、重说台词。 */
   onFill: () => void;
   /** 在这一页打开一个镜头，听它的声音。 */
   onOpen: (shotId: string) => void;
@@ -39,13 +39,13 @@ export function Gaps({
       shots: [],
       isMinor: true,
       canPlay: false,
-      canFill: false,
+      fill: '',
       opensShot: false,
     });
   }
   return (
     <ul ref={list} tabIndex={-1} className="final-gaps" aria-label="还差什么">
-      {gaps.map(({ text, shots: own, isMinor, canPlay, canFill, opensShot }) => {
+      {gaps.map(({ text, shots: own, isMinor, canPlay, fill, opensShot }) => {
         const Icon = isMinor ? CircleCheck : TriangleAlert;
         return (
           <li key={text} className={classes(!isMinor && 'warn')}>
@@ -67,9 +67,9 @@ export function Gaps({
               ))}
               {own.length > SHOWN && ' 等'}
             </span>
-            {canFill && (
+            {fill && (
               <Button size="small" icon={AudioLines} unlocked onClick={onFill}>
-                去补
+                {fill}
               </Button>
             )}
             {canPlay && (

@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import {
   type CheckedLine,
+  findCutOff,
   isShortLine,
   judgeSpeech,
   splitBySpeaker,
@@ -58,6 +59,18 @@ test('字对得上、像本人才算好；听错一个字不算，连着错两�
   expect(judgeSpeech(null, () => '').verdict).toBe('unchecked');
   expect(worstOf(['ok', 'unchecked', 'bad'])).toBe('bad');
   expect(worstOf(['ok', 'unchecked'])).toBe('unchecked');
+});
+
+test('前一个人还没有说完、后一个人就开口的写明是哪几句；同一个人接着说的、只差一点的不算', () => {
+  const said = (lineId: string, speakerId: string, startMs: number, endMs: number) => ({
+    ...{ lineId, speakerId, startMs, endMs },
+  });
+  const [first, second] = [said('一', '甲', 500, 2000), said('二', '乙', 1700, 3000)];
+  expect(findCutOff([first, second, said('三', '乙', 2000, 4000)])).toEqual([
+    { line: first, next: second },
+  ]);
+  expect(findCutOff([first, { ...second, startMs: 1900 }])).toEqual([]);
+  expect(findCutOff([first])).toEqual([]);
 });
 
 test('几个人的声音在两句之间的空隙中间换；同一个人接着说的不换；没有空隙的从后一句开口换', () => {

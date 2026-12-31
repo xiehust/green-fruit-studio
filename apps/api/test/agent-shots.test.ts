@@ -311,7 +311,7 @@ test('agent 只给有台词的镜头写声音：不用写英文的画面，也�
   const written = await agent.use('edit_shot', {
     ...{ shotId: shot.id, version, english: { sound: 'steady rain' } },
   });
-  expect(written.text).toContain('拍好的视频不会过期');
+  expect(written.text).toContain('拍好的视频没有因此过期');
   expect((await shotOf(shot.id)).english).toMatchObject({ text: '', sound: 'steady rain' });
 });
 

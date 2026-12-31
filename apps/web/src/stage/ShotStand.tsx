@@ -22,9 +22,9 @@ import { shotPagePath } from '../links.ts';
 import { Checkbox } from '../ui/Field.tsx';
 import { Select } from '../ui/Select.tsx';
 import { Slider } from '../ui/Slider.tsx';
-import { describeAngle } from './form.ts';
+import { describeAngle, describeFacing } from './form.ts';
 import { colorOf } from './TopView.tsx';
-import { round } from './top-view.ts';
+import { moveIn, round } from './top-view.ts';
 
 const LENSES: Record<string, string> = { 24: '广', 50: '平常', 85: '长' };
 /** 焦距的说法，不懂摄影的也知道往哪边拖。 */
@@ -125,6 +125,8 @@ function Actor({
   const { aims } = shot.camera;
   const actor = shot.actors.find((one) => one.characterId === characterId);
   const { pose = 'stand', joints, item, away } = actor ?? {};
+  const isMoved = actor?.x !== undefined;
+  const facing = actor?.facing ?? person.facing;
   /** 和平常一样的不留着。 */
   const change = ({ ...next }: StageActor) => {
     const isPlain = Object.keys(next).length === 2 && next.pose === 'stand';
@@ -167,6 +169,24 @@ function Actor({
               }}
             />
           </div>
+          <div className="stand-slider">
+            <span aria-hidden>朝向</span>
+            <span aria-hidden>
+              {describeFacing(facing)}
+              {isMoved && '，只这个镜头'}
+            </span>
+            <Slider
+              label="朝向"
+              {...{ min: 0, max: 355, step: 5 }}
+              value={facing}
+              format={(value) => `${value} 度，${describeFacing(value)}`}
+              onChange={(value) => {
+                const next = moveIn(shot, person, { facing: value });
+                if ('shotId' in next) onShot(next);
+                else onPerson(next);
+              }}
+            />
+          </div>
           <Checkbox
             checked={aims.includes(characterId)}
             onChange={(isAimed) =>
@@ -184,11 +204,11 @@ function Actor({
             镜头对着他
           </Checkbox>
           <Checkbox
-            checked={actor?.x !== undefined}
-            onChange={(isMoved) => {
+            checked={isMoved}
+            onChange={(own) => {
               const { x: _x, z: _z, facing: _facing, ...rest } = now;
-              const { x, z, facing } = person;
-              change(isMoved ? { ...rest, x, z, facing } : rest);
+              const { x, z } = person;
+              change(own ? { ...rest, x, z, facing } : rest);
             }}
           >
             只在这个镜头里站到别处

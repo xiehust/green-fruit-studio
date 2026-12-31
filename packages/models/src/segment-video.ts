@@ -14,6 +14,7 @@ import { findForeign, pickEnglish, remindOfAbsent, withoutEnglish } from './engl
 import { findNames, hideNames, mapTexts } from './names.ts';
 import { type ScheduledShot, scheduleLines } from './schedule.ts';
 import type { ApprovedSnapshot, PrevizSnapshot, SegmentSnapshot } from './snapshot.ts';
+import type { VoiceInput } from './sound.ts';
 import {
   checkMaterials,
   type PreparedVideo,
@@ -36,6 +37,8 @@ export interface PromptContent {
    * 光线和站位写在英文里。
    */
   isHeard: boolean;
+  /** 有台词，不锁配音，照一段标准音把话和画面一次拍出来，见 ADR 0032。提示词里除了台词也不能有中文。 */
+  isSpoken: boolean;
 }
 
 /** 拼提示词时用的白模。 */
@@ -117,9 +120,13 @@ export function prepareVideo(
   const voices = withoutSpeech ? [] : chooseVoices(spec, segment);
   const hasLines = segment.shots.some((shot) => shot.lines.length > 0);
   const isHeard = !hasLines && english?.missing.length === 0;
+  const isSpoken = isSpokenBy(segment);
   const previz = describePreviz(spec, hidden);
   const isSilent = spec.locksSilence === true && !isHeard && (!hasLines || withoutSpeech);
-  const content = { segment: hidden, timeline, images, voices, previz, hasLines, isHeard };
+  const content = {
+    ...{ segment: hidden, timeline, images, voices, previz },
+    ...{ hasLines, isHeard, isSpoken },
+  };
   const request = {
     durationSeconds: (timeline.at(-1)?.endMs ?? 0) / 1000,
     prompt: spec.write(content),
@@ -139,15 +146,23 @@ export function prepareVideo(
         label: `${name} 的声音样本，只参考音色`,
         clips,
       })),
-      ...(hasLines && spec.speech !== 'voices' && !withoutSpeech
+      ...(isSpoken
         ? [
-            spec.speech === 'locked'
-              ? LOCKED_SPEECH
-              : { kind: 'audio' as const, label: '按时间排好的整段配音' },
+            {
+              kind: 'audio' as const,
+              label: `${nameOfVoice(segment)} 的标准音，只照它的音色说`,
+              voice: true as const,
+            },
           ]
-        : isSilent
-          ? [LOCKED_SILENCE]
-          : []),
+        : hasLines && spec.speech !== 'voices' && !withoutSpeech
+          ? [
+              spec.speech === 'locked'
+                ? LOCKED_SPEECH
+                : { kind: 'audio' as const, label: '按时间排好的整段配音' },
+            ]
+          : isSilent
+            ? [LOCKED_SILENCE]
+            : []),
     ],
   };
   return {
@@ -167,11 +182,11 @@ export function prepareVideo(
       // 没有台词的，缺什么由 ownSound 说。
       ...(hasLines ? (english?.rejected ?? []).map((one) => `${one}。这一次用中文的`) : []),
       ...remindOfAbsent(segment),
-      ...(isHeard ? remindOfQuotesInEnglish(segment) : []),
+      ...(isHeard || isSpoken ? remindOfQuotesInEnglish(segment) : []),
       ...remindOfForgottenCast(segment),
       ...remindOfSpeechInAction(segment),
       ...remindOfVoicesInAction(segment),
-      ...(withoutSpeech ? [] : remindOfLateStart(spec, timeline)),
+      ...(withoutSpeech || isSpoken ? [] : remindOfLateStart(spec, timeline)),
       ...remindOfStyle(segment),
       ...remindOfPreviz(spec, segment),
       ...(omitted.length > 0
@@ -240,6 +255,26 @@ function chooseImages(
     ),
     omitted: wanted.slice(maxImages).map((image) => image.label),
   };
+}
+
+// ---- 照标准音说 ----
+
+const isSpokenBy = ({ voice, shots }: SegmentSnapshot) =>
+  voice !== undefined && shots.some(({ lines }) => lines.length > 0);
+const nameOfVoice = ({ voice, characters }: SegmentSnapshot) =>
+  characters.find(({ characterId }) => characterId === voice?.characterId)?.name ?? '';
+
+/** 照谁的标准音说，每一句请它几时说。做好之后照这个核对，见 ADR 0031。不这样拍的没有。 */
+export function voiceInputOf(segment: SegmentSnapshot): { voice?: VoiceInput } {
+  const { voice } = segment;
+  if (!voice || !isSpokenBy(segment)) return {};
+  const { characterId: speakerId, referenceId, mediaId } = voice;
+  const lines = scheduleLines(segment.shots).flatMap((shot) =>
+    shot.lines.map(({ id, characterId, text, tone, offscreen, startMs, endMs }) => ({
+      ...{ lineId: id, characterId, text, tone, offscreen, startMs, endMs },
+    })),
+  );
+  return { voice: { speakerId, referenceId, mediaId, lines } };
 }
 
 // ---- 声音样本 ----
@@ -396,7 +431,7 @@ function checkLimits(
         : material.kind === 'video'
           ? // 白模和视频等长，和下面的配音一样由 checkDuration 说明。
             { role: 'reference_video' as const, seconds: audioSeconds }
-          : material.clips || material.locked
+          : material.clips || material.locked || material.voice
             ? []
             : { role: 'reference_audio' as const, seconds: audioSeconds },
     ),
@@ -711,8 +746,10 @@ export function checkPrompt(
   }
 
   // 没有锁住声音时，剩下的每一个中文字都会被念出来。
-  if (spec.locksSilence && !materials.some(({ kind }) => kind === 'audio')) {
-    const foreign = findForeign(prompt);
+  const isLocked = materials.some((one) => one.kind === 'audio' && !one.voice);
+  if (spec.locksSilence && !isLocked) {
+    // 本来就要念的台词除外。
+    const foreign = findForeign(withoutLines);
     if (foreign.length > 0) {
       const shown = foreign.slice(0, 3).join('”“');
       problems.push(`提示词里还有英文以外的文字“${shown}”，模型会念出来。这是程序的问题，请反馈`);
@@ -765,7 +802,7 @@ function findLeakedNames(
     segment,
     spec.write({
       ...{ segment: blank, timeline, images, voices: [...voices] },
-      ...{ previz, hasLines, isHeard },
+      ...{ previz, hasLines, isHeard, isSpoken: isSpokenBy(segment) },
     }),
   );
   const present = new Set(segment.characters.map(({ characterId }) => characterId));

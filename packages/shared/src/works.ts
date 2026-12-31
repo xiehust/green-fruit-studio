@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { Archived } from './archive.ts';
 import type { Activity, Budget } from './jobs.ts';
+import { SPEAKINGS, type Speaking } from './shots.ts';
 import { INTEGER_MAX, saveIdSchema, textSchema, versionSchema } from './text.ts';
 import { type VideoMode, videoModelSchema, videoModeSchema } from './video-models.ts';
 
@@ -45,6 +46,8 @@ const editableFields = {
   videoMode: videoModeSchema,
   /** 视频拍好之后自动补现场声，见 ADR 0030。平常是关的。 */
   fillsSound: z.boolean(),
+  /** 有台词的镜头平常怎么拍，见 ADR 0032。 */
+  speaking: z.enum(SPEAKINGS),
 };
 
 export const newWorkInputSchema = z.strictObject({
@@ -56,6 +59,7 @@ export const newWorkInputSchema = z.strictObject({
   videoModel: editableFields.videoModel.optional(),
   videoMode: editableFields.videoMode.optional(),
   fillsSound: editableFields.fillsSound.optional(),
+  speaking: editableFields.speaking.optional(),
 });
 export type NewWorkInput = z.input<typeof newWorkInputSchema>;
 
@@ -82,6 +86,8 @@ export interface Work {
   videoMode: VideoMode;
   /** 视频拍好之后自动补现场声。 */
   fillsSound: boolean;
+  /** 有台词的镜头平常怎么拍。单个生成段可以另选。 */
+  speaking: Speaking;
   /** 每次修改加 1。修改时要带上读到的版本号。 */
   version: number;
   /** 产生当前版本的那次保存的编号。新建时就是 requestId。 */

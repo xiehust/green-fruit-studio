@@ -36,6 +36,7 @@ import * as lineDelivery from './migrations/0033_line_delivery.ts';
 import * as shotEnglish from './migrations/0034_shot_english.ts';
 import * as locationSound from './migrations/0035_location_sound.ts';
 import * as characterVoices from './migrations/0036_character_voices.ts';
+import * as speaking from './migrations/0037_speaking.ts';
 import * as stages from './migrations/0038_stages.ts';
 import type { Database } from './schema.ts';
 
@@ -78,6 +79,7 @@ const migrations: Record<string, Migration> = {
   '0034_shot_english': shotEnglish,
   '0035_location_sound': locationSound,
   '0036_character_voices': characterVoices,
+  '0037_speaking': speaking,
   '0038_stages': stages,
 };
 

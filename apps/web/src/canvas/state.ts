@@ -101,7 +101,7 @@ export function marksOf(shot: ShotProgress): { speech: Mark | null; video: Mark;
       speech.lines === 0
         ? null
         : speech.ready === speech.lines
-          ? { tone: 'ok', text: '配音好了' }
+          ? { tone: 'ok', text: speech.isSpoken ? '不用配音，照标准音说' : '配音好了' }
           : {
               tone: speech.ready > 0 ? 'warn' : undefined,
               text: `还差 ${speech.lines - speech.ready} 句配音`,

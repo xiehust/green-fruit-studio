@@ -1,4 +1,4 @@
-import type { Candidate, Job, ShotJobs } from '@green-fruit/shared';
+import type { Candidate, Job, SegmentPreview, ShotJobs } from '@green-fruit/shared';
 import { summarizeChanges } from './FreshnessNotice.tsx';
 import { JumpButton } from './JumpButton.tsx';
 import { Badge } from './ui/Badge.tsx';
@@ -18,11 +18,14 @@ export function expiredCandidate({ candidates, selection }: ShotJobs): Candidate
 /** 视频过期之后怎么办：先看有没有影响，有影响时按配音、生成、选用的顺序做，写明现在到哪一步。 */
 export function NextSteps({
   jobs,
+  speaking,
   generating,
   paused,
   unsettled,
 }: {
   jobs: ShotJobs;
+  /** 有台词的怎么拍。照标准音说的不用配音，不能请他花这份钱。 */
+  speaking: SegmentPreview['speaking'];
   generating: boolean;
   /** 上一次的停着，等不到结果。 */
   paused: Job | undefined;
@@ -35,15 +38,29 @@ export function NextSteps({
   const name = candidateName(candidates, expired);
   const fresh = candidates.find((one) => !one.expired);
   const noBudget = budget.limitCents === null;
-  const speaking = lines.some((line) => !line.take);
+  const isUnspoken = lines.some((line) => !line.take);
+  const wantsOwn = speaking !== null && (speaking.own ?? speaking.workDefault) === 'own';
+  /** 想照标准音说，还差东西，配音又用不上：先补齐，不是去配音。 */
+  const lacks = wantsOwn && !speaking.isUsed && isUnspoken ? speaking.missing : [];
+  const isDubbed = lines.length > 0 && !speaking?.isUsed && lacks.length === 0;
   const steps = [
-    ...(lines.length > 0
+    ...(lacks.length > 0
+      ? [
+          {
+            what: '补齐标准音和英文',
+            how: `这一段照标准音说，不用配音。还差：${lacks.join('；')}`,
+            to: 'generate',
+            done: false,
+          },
+        ]
+      : []),
+    ...(isDubbed
       ? [
           {
             what: '处理配音',
             how: '每句过期的配音，选“没影响，继续用”或者“有影响，重做”',
             to: 'speech',
-            done: !speaking,
+            done: !isUnspoken,
           },
         ]
       : []),
@@ -79,7 +96,7 @@ export function NextSteps({
       done: false,
     },
   ];
-  // 已经有没过期的候选时，配音不用再管。
+  // 已经有没过期的候选时，前面几步不用再管。
   const current = fresh ? steps.length - 1 : steps.findIndex((step) => !step.done);
   return (
     <Panel
@@ -116,7 +133,7 @@ export function NextSteps({
           <JumpButton to={`job-${unsettled.id}`}>去处理那一次生成</JumpButton>
         </p>
       )}
-      {lines.length > 0 && (
+      {isDubbed && (
         <p className="muted">
           配音和视频是分开的：配音的“继续用”只表示可以拿它去生成视频；视频候选的“继续用”只管这一个视频。
         </p>

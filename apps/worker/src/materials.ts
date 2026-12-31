@@ -52,7 +52,9 @@ export async function prepareMaterials(context: Context, job: JobRow): Promise<M
   for (const clips of request.voices ?? []) {
     mediaIds.push(await mixVoice(context, job, clips, model.capabilities.minClipSeconds));
   }
-  if (request.audio && !request.voices) mediaIds.push(await mixDialogue(context, job));
+  // 照标准音说的，声音只带那一段。
+  if (request.voice) mediaIds.push(request.voice.mediaId);
+  else if (request.audio && !request.voices) mediaIds.push(await mixDialogue(context, job));
   await context.db
     .insertInto('job_files')
     .values(

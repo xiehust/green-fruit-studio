@@ -3,10 +3,13 @@ import {
   type ApprovedSnapshot,
   DEFAULT_VIDEO_MODEL_ID,
   findVideoModel,
+  isEnglish,
   type LineSpeechState,
   type NameEntry,
+  NO_SOUND,
   type Origin,
   type PrevizSnapshot,
+  pickEnglish,
   type SegmentSnapshot,
   type ShotSnapshot,
   type VideoModel,
@@ -17,12 +20,14 @@ import {
   ENGLISH_SOURCE_LABELS,
   englishSourceOf,
   estimateSpeechMs,
+  isShortLine,
   type ProblemLink,
   type Reference,
   type Segment,
   type ShotContent,
   type ShotEnglish,
   SPEECH_PAUSE_MS,
+  type Speaking,
   staleSources,
   type VideoMode,
 } from '@green-fruit/shared';
@@ -30,13 +35,21 @@ import type { Kysely } from 'kysely';
 import { anyOf } from './any-of.ts';
 import { readConsistently } from './consistent-read.ts';
 import { ApiError } from './errors.ts';
+import { readApprovedVoices } from './reference-voices.ts';
 import { readReferences } from './references.ts';
 import { type LineTakes, readLineTakes, toSpokenLine, voiceName } from './takes.ts';
 
 export async function findSegment(db: Kysely<Database>, id: string): Promise<Segment> {
   const segment = await db
     .selectFrom('segments')
-    .select(['id', 'blocking', 'video_model as videoModel', 'version', 'save_id as saveId'])
+    .select([
+      'id',
+      'blocking',
+      'video_model as videoModel',
+      'speaking',
+      'version',
+      'save_id as saveId',
+    ])
     .where('id', '=', id)
     .where('retired_shots', 'is', null)
     .executeTakeFirst();
@@ -85,6 +98,9 @@ export interface SegmentContent {
    * 不能拿去生成。
    */
   snapshot: SegmentSnapshot;
+  /** 照标准音说时用的那一份，见 SpokenPlan。没有台词的为 null。 */
+  spoken: SegmentSnapshot | null;
+  speaking: SpokenPlan;
   ready: boolean;
   location: Origin;
   looks: Map<string, Origin>;
@@ -98,6 +114,28 @@ export interface SegmentContent {
   notes: string[];
   links: ProblemLink[];
 }
+
+/** 有台词的怎么拍，见 ADR 0032。 */
+export interface SpokenPlan {
+  /** 这一段另选的，和作品默认的。 */
+  own: Speaking | null;
+  workDefault: Speaking;
+  /** 不用配音，照标准音说。 */
+  isUsed: boolean;
+  /**
+   * 想照标准音说还差什么。和用哪个模型无关。写齐了的、没有台词的是空的。
+   */
+  missing: ProblemLink[];
+  /** 选了照标准音说，还差东西，配音又没有配齐：两样都拍不了。 */
+  isStuck: boolean;
+}
+/** 这一次拍真正要用的那一份。 */
+export const snapshotToFilm = ({
+  snapshot,
+  spoken,
+  speaking,
+}: Pick<SegmentContent, 'snapshot' | 'spoken' | 'speaking'>): SegmentSnapshot =>
+  speaking.isUsed && spoken ? spoken : snapshot;
 
 export const readSegment = (db: Kysely<Database>, segmentId: string) =>
   readConsistently(db, (snapshot) => readSegmentIn(snapshot, segmentId));
@@ -198,6 +236,8 @@ async function loadSegments(
       'segments.scene_id',
       'segments.blocking',
       'segments.video_model as own_video_model',
+      'segments.speaking as own_speaking',
+      'works.speaking',
       'works.video_model',
       'works.video_mode',
       'scenes.time',
@@ -289,6 +329,7 @@ async function loadSegments(
     references: new Map([...looks, ...locations].map((one) => [one.id, one])),
     takes,
     names: await readNames(db, workIds, characters),
+    voices: await readApprovedVoices(db, unique(lines.map((line) => line.characterId))),
   };
   /** isOwn 决定哪些镜头属于这一段。joining 是假如再多一个人出场。 */
   const assemble = (
@@ -316,6 +357,8 @@ interface SegmentRows {
   characters: ReadonlyMap<string, CharacterRow>;
   references: ReadonlyMap<string, Reference>;
   takes: ReadonlyMap<string, LineTakes>;
+  /** 各个角色定稿的标准音。 */
+  voices: ReadonlyMap<string, { id: string; mediaId: string }>;
   /** 按作品。 */
   names: ReadonlyMap<string, NameEntry[]>;
 }
@@ -331,6 +374,8 @@ interface SegmentSource {
   id: string;
   work_id: string;
   own_video_model: string | null;
+  own_speaking: Speaking | null;
+  speaking: Speaking;
   video_model: string;
   video_mode: VideoMode;
   blocking: string;
@@ -467,6 +512,54 @@ function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentConte
     return texts;
   });
 
+  const snapshot: SegmentSnapshot = {
+    aspectRatio: source.aspect_ratio,
+    style: { type: source.style_type, description: source.style_description },
+    time: source.time,
+    blocking: source.blocking,
+    location,
+    characters,
+    shots: shots.map((shot, index) => ({
+      id: shot.id,
+      number: shot.number,
+      durationMs: shot.durationMs,
+      size: shot.size,
+      cameraMove: shot.cameraMove,
+      action: shot.action,
+      cameraPosition: shot.cameraPosition,
+      lens: shot.lens,
+      composition: shot.composition,
+      eyeline: shot.eyeline,
+      focus: shot.focus,
+      ...describeEnglish(shot, source, index === 0),
+      cast: shot.cast.map((member) => member.characterId),
+      lines: shot.lines.map(({ pauseMs, delivery, ...line }) => {
+        const take = usable(line.id);
+        return {
+          ...line,
+          ...(pauseMs === SPEECH_PAUSE_MS ? {} : { pauseMs }),
+          // 还没有能用的配音时，时长按字数估计。
+          durationMs: take?.result.durationMs ?? estimateSpeechMs(line.text),
+          speech: take ? { jobId: take.jobId, mediaId: take.result.mediaId } : null,
+        };
+      }),
+    })),
+    names: rows.names.get(source.work_id) ?? [],
+    ...(previz ? { previz } : {}),
+  };
+  const spoken = lines.length > 0 ? toSpoken(snapshot, shots, rows.voices) : null;
+  const missing = spoken ? findMissing(spoken, rows.voices) : [];
+  const wantsOwn =
+    lines.length > 0 &&
+    videoModel.speaks === true &&
+    (source.own_speaking ?? source.speaking) === 'own';
+  const speaking: SpokenPlan = {
+    ...{ own: source.own_speaking, workDefault: source.speaking, missing },
+    isUsed: wantsOwn && missing.length === 0,
+    isStuck: wantsOwn && missing.length > 0 && speechProblems.length > 0,
+  };
+  if (wantsOwn) links.push(...missing);
+
   return {
     id: source.id,
     workId: source.work_id,
@@ -496,42 +589,74 @@ function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentConte
         return [id, { voice, take: take ?? null }];
       }),
     ),
-    snapshot: {
-      aspectRatio: source.aspect_ratio,
-      style: { type: source.style_type, description: source.style_description },
-      time: source.time,
-      blocking: source.blocking,
-      location,
-      characters,
-      shots: shots.map((shot, index) => ({
-        id: shot.id,
-        number: shot.number,
-        durationMs: shot.durationMs,
-        size: shot.size,
-        cameraMove: shot.cameraMove,
-        action: shot.action,
-        cameraPosition: shot.cameraPosition,
-        lens: shot.lens,
-        composition: shot.composition,
-        eyeline: shot.eyeline,
-        focus: shot.focus,
-        ...describeEnglish(shot, source, index === 0),
-        cast: shot.cast.map((member) => member.characterId),
-        lines: shot.lines.map(({ pauseMs, delivery, ...line }) => {
-          const take = usable(line.id);
-          return {
-            ...line,
-            ...(pauseMs === SPEECH_PAUSE_MS ? {} : { pauseMs }),
-            // 还没有能用的配音时，时长按字数估计。
-            durationMs: take?.result.durationMs ?? estimateSpeechMs(line.text),
-            speech: take ? { jobId: take.jobId, mediaId: take.result.mediaId } : null,
-          };
-        }),
-      })),
-      names: rows.names.get(source.work_id) ?? [],
-      ...(previz ? { previz } : {}),
-    },
+    snapshot,
+    spoken,
+    speaking,
   };
+}
+
+/**
+ * 照标准音说的那一份：配音都不看，时长按字数估，语气换成英文的那一句。带谁的标准音：话最多的那个人，一样多的先说话的。一次
+ * 只能带一段，别人的拍好之后再照各自的重说。
+ */
+function toSpoken(
+  snapshot: SegmentSnapshot,
+  shots: readonly SegmentShot[],
+  voices: SegmentRows['voices'],
+): SegmentSnapshot {
+  const tones = new Map(
+    shots.flatMap(({ english }) =>
+      (english?.tones ?? []).map(({ lineId, tone }) => [lineId, tone] as const),
+    ),
+  );
+  const amounts = new Map<string, number>();
+  const spoken = snapshot.shots.map((shot) => ({
+    ...shot,
+    lines: shot.lines.map((line) => {
+      const durationMs = Math.max(
+        estimateSpeechMs(line.text),
+        // 吼一声，按字数算太短。
+        isShortLine(line.text) ? SHOUT_MIN_MS : 0,
+      );
+      amounts.set(line.characterId, (amounts.get(line.characterId) ?? 0) + durationMs);
+      return { ...line, durationMs, tone: tones.get(line.id)?.trim() ?? '', speech: null };
+    }),
+  }));
+  const most = Math.max(...amounts.values());
+  const [characterId = ''] = [...amounts].find(([, amount]) => amount === most) ?? [];
+  const { id: referenceId = '', mediaId = '' } = voices.get(characterId) ?? {};
+  return { ...snapshot, shots: spoken, voice: { characterId, referenceId, mediaId } };
+}
+const SHOUT_MIN_MS = 1000;
+
+/** 照标准音说还差什么：每个说话的人都要有标准音，每个镜头都要有能用的英文，语气也只能是英文。 */
+function findMissing(spoken: SegmentSnapshot, voices: SegmentRows['voices']): ProblemLink[] {
+  const { shots } = spoken;
+  const [first] = shots;
+  const speechless = new Map<string, string>();
+  for (const { number, lines } of shots) {
+    for (const [at, { characterId }] of lines.entries()) {
+      if (voices.has(characterId) || speechless.has(characterId)) continue;
+      const text = `镜头 ${number} 第 ${at + 1} 句说话的人还没有定稿的标准音`;
+      speechless.set(characterId, text);
+    }
+  }
+  const foreign = shots.filter(({ lines }) => lines.some(({ tone }) => !isEnglish(tone)));
+  const { missing } = pickEnglish(spoken);
+  return [
+    ...[...speechless].map(([id, text]) => ({ text, kind: 'character' as const, id })),
+    // 没有写要有什么声音的也能拍，由模型自己来。
+    ...missing
+      .filter((text) => !text.endsWith(NO_SOUND))
+      .map((text) => {
+        const own = shots.find(({ number }) => text.startsWith(`镜头 ${number}`)) ?? first;
+        return { text, kind: 'english' as const, id: own?.id ?? '' };
+      }),
+    ...foreign.map(({ id, number }) => ({
+      ...{ text: `镜头 ${number} 台词的语气里有英文以外的字，会被念出来`, id },
+      kind: 'english' as const,
+    })),
+  ];
 }
 
 /** 没有写英文的什么都不加，以前的快照和确认过的才不会变。 */

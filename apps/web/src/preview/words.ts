@@ -1,4 +1,5 @@
 import {
+  playsVideo,
   SHOT_SIZE_LABELS,
   type TimelinePicture,
   type TimelineShot,
@@ -34,7 +35,11 @@ export function describeSource(
   text: string;
   tone: Tone | undefined;
 }[] {
-  const spoken = lines.flatMap(({ speech }) => speech ?? []);
+  const isNative = picture.kind === 'video' && picture.isNative === true;
+  // 拍的时候就照标准音说的，放着它时和配音没有关系。
+  const spoken =
+    isNative && playsVideo(voice) && !isReplaced ? [] : lines.flatMap(({ speech }) => speech ?? []);
+  const isSilent = !playsVideo(voice) || isReplaced;
   return [
     describePicture(picture),
     ...(picture.kind === 'video' && picture.expired
@@ -45,10 +50,20 @@ export function describeSource(
     ...(hasExtraSound && !isReplaced
       ? [{ text: '视频里还有别的声音', tone: 'warn' as const }]
       : []),
-    ...(spoken.length < lines.length
+    ...(picture.kind === 'video' && picture.revoiced?.isPartial
+      ? [{ text: '还有人没有照标准音说', tone: 'warn' as const }]
+      : []),
+    ...(isSilent && isNative && spoken.length > 0
+      ? [{ text: '放的是以前的配音，和嘴形对不上', tone: 'warn' as const }]
+      : []),
+    ...(isSilent && spoken.length < lines.length
       ? [
           {
-            text: spoken.length === 0 ? '还没有配音，先静音' : '有台词还没有配音',
+            text: isNative
+              ? '照标准音拍的声音还没有放'
+              : spoken.length === 0
+                ? '还没有配音，先静音'
+                : '有台词还没有配音',
             tone: undefined,
           },
         ]
@@ -79,7 +94,7 @@ const VOICES: Partial<Record<TimelineVoice, { text: string; tone: Tone | undefin
   video: [{ text: '声音用视频里的配音', tone: 'ok' }],
   respoken: [{ text: '声音用视频里的，它照着配音重新说了一遍', tone: 'ok' }],
   chosen: [{ text: '声音用视频里的，是你选的', tone: 'ok' }],
-  revoiced: [{ text: '台词照角色的标准音重说过', tone: 'ok' }],
+  revoiced: [{ text: '台词照角色的标准音说', tone: 'ok' }],
   checking: [{ text: '正在核对口型', tone: undefined }],
   unmatched: [{ text: '视频里不是这段配音，口型可能对不上', tone: 'warn' }],
   partial: [{ text: '视频里有话没说完，放的是配音，口型可能对不上', tone: 'warn' }],

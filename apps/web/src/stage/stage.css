@@ -67,11 +67,6 @@
   stroke: var(--bad);
 }
 
-.stand-facing {
-  stroke: var(--text-2);
-  stroke-width: 2;
-}
-
 .stand-back {
   position: absolute;
   top: 6px;
@@ -148,14 +143,14 @@
 /* 转身的箭头：尖头朝着人看的方向。 */
 .stand-arrow {
   z-index: 3;
-  width: 24px;
-  height: 24px;
+  width: 18px;
+  height: 22px;
   border-radius: 50%;
 }
 
 .stand-arrow::before {
-  width: 13px;
-  height: 14px;
+  width: 10px;
+  height: 13px;
   background: var(--text);
   clip-path: polygon(0 0, 100% 50%, 0 100%);
   content: "";

@@ -10,6 +10,7 @@ import {
   type RescriptShot,
   type RescriptTarget,
   type ShotEdit,
+  type Speaking,
   sourceLinesOf,
   storedDelivery,
   type TargetLine,
@@ -278,7 +279,15 @@ class SegmentSplitter {
   ): Promise<SegmentSplitter> {
     const rows = await trx
       .selectFrom('segments')
-      .select(['id', 'scene_id', 'blocking', 'video_model', 'model_from_merge', 'retired_shots'])
+      .select([
+        'id',
+        'scene_id',
+        'blocking',
+        'video_model',
+        'speaking',
+        'model_from_merge',
+        'retired_shots',
+      ])
       .where('scene_id', '=', anyOf(episode.scenes.map((scene) => scene.id)))
       .orderBy('updated_at', 'desc')
       .orderBy('id', 'desc')
@@ -321,6 +330,7 @@ class SegmentSplitter {
         earlier,
         blocking: isStart ? source.blocking : (earlier?.blocking ?? ''),
         videoModel: model.video_model,
+        speaking: model.speaking,
         modelFromMerge: model.model_from_merge,
       },
     );
@@ -349,6 +359,7 @@ interface SegmentRow {
   scene_id: string;
   blocking: string;
   video_model: string | null;
+  speaking: Speaking | null;
   model_from_merge: boolean;
   retired_shots: string[] | null;
 }

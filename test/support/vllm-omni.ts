@@ -274,14 +274,18 @@ export async function startOmni({
       if (length < 2 || length > 15) return invalid('video');
     }
     const sound = text('audio_reference');
-    if ((sound !== null) !== (mode === 'lock_source')) return invalid('audio_mode');
+    // 不写 audio_mode 的，是只照着音色说的一段标准音，只有原版试过。
+    if (mode !== undefined && (mode !== 'lock_source' || sound === null))
+      return invalid('audio_mode');
+    if (sound && mode === undefined && isFast) return invalid('audio_reference');
     const url = sound && (JSON.parse(sound) as { audio_url?: string }).audio_url;
     const [, encoded] = /^data:audio\/wav;base64,(.+)$/.exec(url || '') ?? [];
     if (sound && !encoded) return invalid('audio_reference');
     return {
       ...{ prompt, seconds: duration, size: text('size') ?? '', fps: '24', steps, flowShift },
       ...{ seed: text('seed'), extra, references, audioMask: null },
-      sourceAudio: encoded ? Buffer.from(encoded, 'base64') : null,
+      sourceAudio: encoded && mode ? Buffer.from(encoded, 'base64') : null,
+      ...(encoded && !mode ? { voice: Buffer.from(encoded, 'base64') } : {}),
     };
   }
 

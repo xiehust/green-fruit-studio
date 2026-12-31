@@ -32,6 +32,7 @@ import { useSubmission } from '../useSubmission.ts';
 import { MachineStatus } from './MachineStatus.tsx';
 import { ModeCards } from './ModeCards.tsx';
 import { ModelPicker } from './ModelPicker.tsx';
+import { SpeakingPicker } from './SpeakingPicker.tsx';
 import { useRealModelConfirm } from './useRealModelConfirm.ts';
 
 export interface GeneratePanelProps {
@@ -155,6 +156,7 @@ export function GeneratePanel({
           await read();
         }}
       />
+      <SpeakingPicker segmentId={segmentId} preview={preview} onChanged={read} />
       {model && modes.length > 1 && (
         <ModeCards
           model={model}

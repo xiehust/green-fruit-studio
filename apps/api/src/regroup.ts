@@ -16,6 +16,7 @@ import {
   type RegroupInput,
   type RegroupPreview,
   type ShotLink,
+  type Speaking,
   seconds,
 } from '@green-fruit/shared';
 import { type Kysely, sql, type Transaction } from 'kysely';
@@ -33,6 +34,7 @@ interface Source {
   id: string;
   blocking: string;
   video_model: string | null;
+  speaking: Speaking | null;
   model_from_merge: boolean;
   /** 作品默认的模型。 */
   work_model: string;
@@ -48,10 +50,12 @@ interface Group {
   /** 开场站位只管第一帧，所以跟着第一个镜头走。 */
   blocking: string;
   videoModel: string | null;
+  /** 拍的方式跟着模型一起定。 */
+  speaking: Speaking | null;
   /** videoModel 是程序定的，见 chooseModel。 */
   modelFromMerge: boolean;
 }
-type Earlier = Pick<Source, 'id' | 'blocking' | 'video_model' | 'model_from_merge'>;
+type Earlier = Pick<Source, 'id' | 'blocking' | 'video_model' | 'speaking' | 'model_from_merge'>;
 interface Plan {
   sceneId: string;
   numbers: ReadonlyMap<string, number>;
@@ -118,7 +122,7 @@ async function planRegroup(db: Kysely<Database>, input: RegroupInput): Promise<P
   const rows = await db
     .selectFrom('segments')
     .innerJoin('works', 'works.id', 'segments.work_id')
-    .select(['segments.id', 'segments.blocking', 'segments.video_model'])
+    .select(['segments.id', 'segments.blocking', 'segments.video_model', 'segments.speaking'])
     .select(['segments.model_from_merge', 'works.video_model as work_model'])
     .where('segments.id', '=', anyOf(input.segments))
     .execute();
@@ -131,7 +135,7 @@ async function planRegroup(db: Kysely<Database>, input: RegroupInput): Promise<P
   });
   const retired = await db
     .selectFrom('segments')
-    .select(['id', 'blocking', 'video_model', 'model_from_merge', 'retired_shots'])
+    .select(['id', 'blocking', 'video_model', 'speaking', 'model_from_merge', 'retired_shots'])
     .where('scene_id', '=', sceneId)
     .where('retired_shots', 'is not', null)
     .orderBy('updated_at', 'desc')
@@ -162,15 +166,23 @@ async function planRegroup(db: Kysely<Database>, input: RegroupInput): Promise<P
 function chooseModel(
   from: readonly Source[],
   earlier: Earlier | null,
-): Pick<Group, 'videoModel' | 'modelFromMerge'> {
+): Pick<Group, 'videoModel' | 'speaking' | 'modelFromMerge'> {
   const [start, ...others] = from;
-  if (!start) return { videoModel: null, modelFromMerge: false };
+  if (!start) return { videoModel: null, speaking: null, modelFromMerge: false };
   if (others.length === 0) {
     const kept = start.model_from_merge && earlier ? earlier : start;
-    return { videoModel: kept.video_model, modelFromMerge: kept.model_from_merge };
+    return {
+      ...{ videoModel: kept.video_model, speaking: kept.speaking },
+      modelFromMerge: kept.model_from_merge,
+    };
   }
   const own = new Set(from.map((source) => source.video_model));
-  return { videoModel: own.size === 1 ? start.video_model : null, modelFromMerge: true };
+  const ways = new Set(from.map((source) => source.speaking));
+  return {
+    videoModel: own.size === 1 ? start.video_model : null,
+    speaking: ways.size === 1 ? start.speaking : null,
+    modelFromMerge: true,
+  };
 }
 
 function mustGet<K, V>(map: ReadonlyMap<K, V>, key: K | undefined): V {
@@ -560,11 +572,15 @@ export async function regroup(db: Kysely<Database>, input: RegroupInput): Promis
 export async function putInUse(
   trx: Transaction<Database>,
   { scene_id, work_id }: { scene_id: string; work_id: string },
-  group: Pick<Group, 'shotIds' | 'earlier' | 'blocking' | 'videoModel' | 'modelFromMerge'>,
+  group: Pick<
+    Group,
+    'shotIds' | 'earlier' | 'blocking' | 'videoModel' | 'speaking' | 'modelFromMerge'
+  >,
 ): Promise<string> {
   const content = {
     blocking: group.blocking,
     video_model: group.videoModel,
+    speaking: group.speaking,
     model_from_merge: group.modelFromMerge,
     save_id: crypto.randomUUID(),
   };
@@ -647,12 +663,12 @@ export async function tidySegments(
   } else {
     const current = await trx
       .selectFrom('segments')
-      .select(['work_id', 'blocking', 'video_model', 'model_from_merge'])
+      .select(['work_id', 'blocking', 'video_model', 'speaking', 'model_from_merge'])
       .where('id', '=', segmentId)
       .executeTakeFirstOrThrow();
     const earlier = await trx
       .selectFrom('segments')
-      .select(['id', 'blocking', 'video_model', 'model_from_merge'])
+      .select(['id', 'blocking', 'video_model', 'speaking', 'model_from_merge'])
       .where('scene_id', '=', scene_id)
       .where('retired_shots', '=', sql<string[]>`${left}::uuid[]`)
       .orderBy('updated_at', 'desc')
@@ -669,6 +685,7 @@ export async function tidySegments(
           earlier,
           blocking: isStart ? current.blocking : earlier.blocking,
           videoModel: kept.video_model,
+          speaking: kept.speaking,
           modelFromMerge: kept.model_from_merge,
         },
       );

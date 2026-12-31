@@ -37,7 +37,7 @@ const LINES = [
   { lineId: 'b', text: '你怎么现在才来？', isOwn: false, startMs: 3000, endMs: 4500 },
 ];
 const check = (heard: HeardWord[], lines = LINES) =>
-  checkSpeech({ words: heard, alike: 0.8 }, lines, (atMs) => atMs < 2600);
+  checkSpeech({ words: heard, alike: 0.8 }, lines);
 
 test('同音字、数字的写法、平翘舌都不算错；只看本人的几句，别人那几段说错、多说都不管', () => {
   const { lines, extra } = check([...words('末班车海有七分中', 400), ...words('完全别的话', 3200)]);
@@ -62,19 +62,35 @@ test('漏了几个字、说错了、多说了话，都写清是哪些；连着�
   expect(check([]).lines[0]).toMatchObject({ said: '', wrong: 8, wrongInRow: 8 });
 });
 
-test('字幕的时间：和请它说的差不多就照请它说的，差得多才照听写的；头尾没有听出来的那一头不猜', () => {
+test('字幕的时间：和请它说的差不多就照请它说的，差得多才照听写的；头尾没有听出来的那一头不猜，听得到还在说的都算', () => {
   const timeOf = (heard: HeardWord[]) => {
     const [line] = check(heard).lines;
     return [line?.startMs, line?.endMs];
   };
   expect(timeOf(words('末班车还有七分钟', 450))).toEqual([500, 2300]);
   // 晚了一秒才开口。
-  expect(timeOf(words('末班车还有七分钟', 1500))).toEqual([1660, 3000]);
-  expect(timeOf(words('班车还有七分', 1500))).toEqual([500, 2300]);
+  expect(timeOf(words('末班车还有七分钟', 1500))).toEqual([1660, 3120]);
+  expect(timeOf(words('班车还有七分', 700))).toEqual([500, 2300]);
+  expect(timeOf(words('班车还有七分', 1500))).toEqual([500, 2720]);
   // 大吼一个字，听写只给出开口的时刻，字幕要留到请它喊完的时候。
   const shout = { lineId: 'a', text: '长！', isOwn: true, startMs: 500, endMs: 2000 };
   expect(check(words('长', 440), [shout]).lines[0]).toMatchObject({ startMs: 500, endMs: 2000 });
   expect(check(words('长', 1200), [shout]).lines[0]).toMatchObject({ startMs: 1360, endMs: 2000 });
+});
+
+test('说得比请它说的慢，和后一句叠着也不截；时间只是估的，照真的说的记，别人的几句也记下', () => {
+  const slow = [...'末班车还有七分钟'].map((char, index) => ({
+    text: char,
+    atMs: 400 + index * 400,
+  }));
+  // 别人那几句没有听出来：不拿请他说的时间来截。
+  expect(check(slow).lines[0]).toMatchObject({ startMs: 500, endMs: 3420 });
+  const both = [...slow, ...words('你怎么现在才来', 3300)];
+  const estimated = checkSpeech({ words: both, alike: 0.8 }, LINES, { isEstimated: true });
+  expect(estimated).toMatchObject({
+    lines: [{ lineId: 'a', startMs: 560, endMs: 3420 }],
+    others: [{ lineId: 'b', startMs: 3460, endMs: 4720 }],
+  });
 });
 
 test('比标准音轻多少：只看正在说话的时候，停顿不算；一声没有的轻到底', async () => {

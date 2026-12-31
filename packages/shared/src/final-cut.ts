@@ -294,7 +294,12 @@ export function applyVoices(
     if (shot.picture.kind !== 'video' || !shot.picture.revoiced) continue;
     const { jobId, revoiced } = shot.picture;
     const choice = voiceChoiceOf(voices, shot);
-    const isWanted = choice && choice.use !== 'revoiced' ? false : revoiced.verdict === 'ok';
+    // 有一句没有配音，就没有别的声音能放：有问题也先放着，由 final-words.ts 写明要听。
+    const isOnly = sharingVideo(timeline.shots, jobId).some(({ lines }) =>
+      lines.some(({ speech }) => speech === null),
+    );
+    const isWanted =
+      choice && choice.use !== 'revoiced' ? false : revoiced.verdict === 'ok' || isOnly;
     if (choices.has(jobId) || !(isWanted || (choice && isCurrentRevoice(choice, shot)))) continue;
     const spoken = placeChosen(sharingVideo(timeline.shots, jobId), revoiced.lines, () => true);
     if (spoken) choices.set(jobId, { voice: 'revoiced', spoken });

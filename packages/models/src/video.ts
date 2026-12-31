@@ -141,6 +141,8 @@ export interface VideoModel {
   withoutVoice: 'sent' | 'spoken' | 'silent';
   /** 看英文的拍摄说明。不看的，写没写、改没改都不影响它。 */
   readsEnglish?: true;
+  /** 不用配音，照一段标准音把台词和画面一次拍出来，见 ADR 0032。不能的没有。 */
+  speaks?: true;
   /** 能给拍好的视频补现场声，也能给地点做环境声。不能的没有。 */
   sound?: SoundSpec;
   prepare(segment: SegmentSnapshot, options?: PrepareOptions): PreparedVideo;

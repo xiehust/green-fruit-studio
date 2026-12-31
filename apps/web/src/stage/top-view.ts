@@ -5,6 +5,7 @@ import {
   STAGE_FAR,
   type StageCamera,
   type StageContent,
+  type StagePerson,
   type StageShot,
 } from '@green-fruit/shared';
 
@@ -51,11 +52,19 @@ export function cameraAt(
 /** 箭头拖到这里，人朝着哪边。0 朝右，90 背对镜头那一边。每 5 度一格。 */
 export const facingTo = (from: Spot, to: Spot): number =>
   (Math.round(degrees(Math.atan2(from.z - to.z, to.x - from.x)) / 5) * 5 + 360) % 360;
-/** 他面前这么远的地方。 */
-export const inFront = ({ x, z, facing }: Pick<Standing, 'x' | 'z' | 'facing'>, far: number) => ({
-  x: x + Math.cos(turn(facing)) * far,
-  z: z - Math.sin(turn(facing)) * far,
-});
+/** 挪一个人，或者让他转身。他在这个镜头里另外站了地方的，改这个镜头的，不然改全场的。 */
+export function moveIn(
+  shot: StageShot,
+  person: StagePerson,
+  next: Partial<Spot & { facing: number }>,
+): StageShot | StagePerson {
+  const actor = shot.actors.find(({ characterId }) => characterId === person.characterId);
+  if (actor?.x === undefined) return { ...person, ...next };
+  return {
+    ...shot,
+    actors: shot.actors.map((one) => (one === actor ? { ...one, ...next } : one)),
+  };
+}
 export const placeAt = ({ x, z }: Spot): Spot => ({
   x: round(clamp(x, { min: -STAGE_FAR, max: STAGE_FAR })),
   z: round(clamp(z, { min: -STAGE_FAR, max: STAGE_FAR })),

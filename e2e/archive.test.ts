@@ -79,6 +79,8 @@ test('作品很多时，归档下面的一部：提示和“撤销”看得见�
   await newWork(page, '排在下面的');
   for (let count = 0; count < 16; count += 1) await newWork(page, `排在上面 ${count}`);
   const target = workCard(page, '排在下面的');
+  // 列表马上会跟着变，等最后建的也在里面了再滚，不然后来插进来的会把位置顶乱。
+  await expect(workCard(page, '排在上面 15')).toHaveCount(1);
   await expect(target).toHaveCount(1);
   await target.scrollIntoViewIfNeeded();
   await page.getByRole('button', { name: '选几部归档' }).click();

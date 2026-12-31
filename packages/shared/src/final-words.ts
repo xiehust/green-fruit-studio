@@ -39,6 +39,14 @@ const MISMATCHED: readonly TimelineVoice[] = [
 
 type Chosen = Pick<FinalSettings, 'shots' | 'voices' | 'music' | keyof SoundVolumes>;
 
+/** 照标准音直接拍的，拍好的声音还没有放。他自己选了放别的不算。 */
+const isHeldNative = (shot: TimelineShot, { voices }: Chosen) =>
+  videoOf(shot)?.isNative === true &&
+  shot.lines.length > 0 &&
+  !playsVideo(shot.voice) &&
+  voiceChoiceOf(voices, shot)?.use !== 'files';
+const isUndubbed = ({ lines }: TimelineShot) => lines.some(({ speech }) => speech === null);
+
 /** 没有台词的镜头，因为这个原因没有放视频自己的声音，主人也还没有选过放不放。 */
 const isUnheard = (shot: TimelineShot, cuts: FinalSettings['shots'], why: Ambience) =>
   videoOf(shot)?.ambience === why && (shotCutOf(cuts, shot)?.ownSound ?? null) === null;
@@ -48,15 +56,15 @@ export const isHeldBack = (shot: TimelineShot, { shots }: Chosen): boolean =>
   isUnheard(shot, shots, 'talking');
 
 /**
- * 还差什么。isMinor 的不影响，只是告诉主人；canPlay 的，点一下就能都放出来；canFill 的，去补现场声；opensShot 的，在成片
- * 页打开那个镜头：只有那里听得到、选得了。
+ * 还差什么。isMinor 的不影响，只是告诉主人；canPlay 的，点一下就能都放出来；fill 是按钮上的字，去“声音”里做；opensShot
+ * 的，在成片页打开那个镜头：只有那里听得到、选得了。
  */
 const KINDS: readonly {
   test: (shot: TimelineShot, settings: Chosen) => boolean;
   text: (count: number) => string;
   isMinor?: boolean | ((settings: Chosen) => boolean);
   canPlay?: true;
-  canFill?: true;
+  fill?: string;
   opensShot?: true;
 }[] = [
   {
@@ -72,8 +80,29 @@ const KINDS: readonly {
     text: (count) => `${count} 个镜头的视频可能过期`,
   },
   {
-    test: ({ lines, voice }) => !playsVideo(voice) && lines.some(({ speech }) => speech === null),
+    // 照标准音直接拍的不用配音，为什么没有声音在下面说。
+    test: (shot) => !playsVideo(shot.voice) && isUndubbed(shot) && videoOf(shot)?.isNative !== true,
     text: (count) => `${count} 个镜头有台词还没有配音，没有声音`,
+  },
+  {
+    test: (shot, settings) => isHeldNative(shot, settings) && !videoOf(shot)?.revoiced,
+    text: (count) => `${count} 个镜头照标准音拍好了，还没有听完里面的台词，先不放它的声音`,
+  },
+  {
+    // 核对过了，或者没有别的声音能放，却没有用上：台词对不上了。
+    test: (shot, settings) =>
+      isHeldNative(shot, settings) &&
+      (videoOf(shot)?.revoiced?.verdict === 'ok' ||
+        (videoOf(shot)?.revoiced !== undefined && isUndubbed(shot))),
+    text: (count) =>
+      `${count} 个镜头照标准音拍好之后，台词或者时长改过，拍好的声音用不上，要重新拍`,
+  },
+  {
+    test: (shot, { voices }) =>
+      videoOf(shot)?.revoiced?.isPartial === true &&
+      (voiceChoiceOf(voices, shot)?.use ?? 'revoiced') === 'revoiced',
+    text: (count) => `${count} 个镜头里还有人没有照自己的标准音说，不用配音，去照角色的声音重说`,
+    fill: '去重说',
   },
   {
     test: ({ voice }) => MISMATCHED.includes(voice),
@@ -87,10 +116,22 @@ const KINDS: readonly {
     // 他自己选过别的，就是听过了。
     test: (shot, { voices }) =>
       shot.voice !== 'revoiced' &&
+      !videoOf(shot)?.isNative &&
       (videoOf(shot)?.revoiced?.verdict ?? 'ok') !== 'ok' &&
       (voiceChoiceOf(voices, shot)?.use ?? 'revoiced') === 'revoiced' &&
       !hasUnusedVoice(voices, shot),
     text: (count) => `${count} 个镜头照角色的声音重说过，核对没有过或者没有核对，先不放，请听一遍`,
+    opensShot: true,
+  },
+  {
+    // 嘴是照标准音说的动的，和以前的配音对不上。
+    test: (shot, settings) =>
+      isHeldNative(shot, settings) &&
+      !isUndubbed(shot) &&
+      (videoOf(shot)?.revoiced?.verdict ?? 'ok') !== 'ok' &&
+      !hasUnusedVoice(settings.voices, shot),
+    text: (count) =>
+      `${count} 个镜头照标准音说的核对没有过或者没有核对，先放以前的配音，和嘴形对不上，请听一遍`,
     opensShot: true,
   },
   {
@@ -129,7 +170,7 @@ const KINDS: readonly {
       !(shot.hasBed && bedVolume > 0),
     text: (count) => `${count} 个有台词的镜头只有人声，说话之外是安静的，可以补现场声`,
     isMinor: true,
-    canFill: true,
+    fill: '去补',
   },
   {
     test: (shot, { shots }) =>
@@ -148,6 +189,15 @@ const KINDS: readonly {
     isMinor: true,
   },
   {
+    // 没有别的声音能放，所以先放着，但是导出之前要听。
+    test: (shot, { voices }) =>
+      shot.voice === 'revoiced' &&
+      (videoOf(shot)?.revoiced?.verdict ?? 'ok') !== 'ok' &&
+      voiceChoiceOf(voices, shot)?.use !== 'revoiced',
+    text: (count) => `${count} 个镜头的台词照标准音说，核对没有过或者没有核对，请听一遍`,
+    opensShot: true,
+  },
+  {
     test: (shot) => shot.voice === 'revoiced' && videoOf(shot)?.revoiced?.isOld === true,
     text: (count) => `${count} 个镜头的台词照的是以前的标准音`,
     isMinor: true,
@@ -162,11 +212,11 @@ const KINDS: readonly {
 /** 一集还差什么。没有的不列。shots 是没有裁过的，已经照主人选的换过声音。 */
 export const gapsOf = (shots: readonly TimelineShot[], settings: Chosen) =>
   KINDS.flatMap(
-    ({ test, text, isMinor = false, canPlay = false, canFill = false, opensShot = false }) => {
+    ({ test, text, isMinor = false, canPlay = false, fill = '', opensShot = false }) => {
       const own = shots.filter((shot) => test(shot, settings));
       if (own.length === 0) return [];
       const minor = typeof isMinor === 'function' ? isMinor(settings) : isMinor;
-      return [{ text: text(own.length), shots: own, isMinor: minor, canPlay, canFill, opensShot }];
+      return [{ text: text(own.length), shots: own, isMinor: minor, canPlay, fill, opensShot }];
     },
   );
 

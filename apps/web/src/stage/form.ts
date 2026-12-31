@@ -93,6 +93,12 @@ function describeActor(actor: StageActor, nameOf: (id: string) => string): strin
   ].filter(Boolean);
   return `${nameOf(actor.characterId)}${own.join('，')}`;
 }
+/** 人朝哪边。0 朝右，90 背对正面。 */
+export const describeFacing = (facing: number) =>
+  ['朝右', '朝右后方', '背对正面', '朝左后方', '朝左', '朝左前方', '朝着正面', '朝右前方'][
+    Math.round(facing / 45) % 8
+  ];
+
 /** 从哪一边拍。0 是正面，往右绕是正的。 */
 export function describeAngle(angle: number): string {
   const size = Math.abs(angle);

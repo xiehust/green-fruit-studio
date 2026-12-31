@@ -26,6 +26,8 @@ export const checkAccessibility =
         document
           .getAnimations()
           .filter(({ effect }) => effect?.getTiming().iterations !== Number.POSITIVE_INFINITY)
+          // 收起来的 details 里面的，浏览器不再往下算，会一直等不到。
+          .filter(({ effect }) => (effect as KeyframeEffect).target?.checkVisibility() ?? true)
           .map(({ finished }) => finished.catch(() => {})),
       ),
     );

@@ -234,6 +234,7 @@ function GenerateTab() {
       )}
       <NextSteps
         jobs={jobs}
+        speaking={preview.speaking}
         generating={running.length > 0}
         paused={paused[0]}
         unsettled={unsettled}
