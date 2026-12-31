@@ -221,7 +221,7 @@ export interface ScenePictures {
   sceneId: string;
   workId: string;
   /** 用哪台机器。没有接上出图的机器时为 null，原因在 problem 里。 */
-  model: { label: string; where: string } | null;
+  model: { id: string; label: string; where: string } | null;
   problem: string | null;
   plates: ScenePlate[];
   /** 先后和舞台的 shots 一样。 */

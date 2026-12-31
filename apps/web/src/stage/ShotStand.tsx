@@ -160,25 +160,28 @@ function PlateFields({
         }}
       />
       {current ? (
-        (
-          [
-            ['x', '背景左右', 0, 1],
-            ['y', '背景上下', 0, 1],
-            ['width', '背景取多宽', PLATE_CROP_MIN, 1],
-          ] as const
-        ).map(([field, label, min, max]) => (
-          <div key={field} className="stand-slider">
-            <span aria-hidden>{label}</span>
-            <span aria-hidden>{percent(crop[field])}</span>
-            <Slider
-              label={label}
-              {...{ min, max, step: 0.01 }}
-              value={crop[field]}
-              format={percent}
-              onChange={(value) => setCrop({ [field]: round(value, 0.01) })}
-            />
-          </div>
-        ))
+        <details open={own.crop !== undefined}>
+          <summary>挪背景（平常照机位自动取）</summary>
+          {(
+            [
+              ['x', '背景左右', 0, 1],
+              ['y', '背景上下', 0, 1],
+              ['width', '背景取多宽', PLATE_CROP_MIN, 1],
+            ] as const
+          ).map(([field, label, min, max]) => (
+            <div key={field} className="stand-slider">
+              <span aria-hidden>{label}</span>
+              <span aria-hidden>{percent(crop[field])}</span>
+              <Slider
+                label={label}
+                {...{ min, max, step: 0.01 }}
+                value={crop[field]}
+                format={percent}
+                onChange={(value) => setCrop({ [field]: round(value, 0.01) })}
+              />
+            </div>
+          ))}
+        </details>
       ) : (
         <p className="hint">这一面还没有空景，在下面出一张。</p>
       )}

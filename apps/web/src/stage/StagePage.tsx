@@ -462,7 +462,7 @@ function WhoIsIn({ opening: { people } }: { opening: ShotOpening }) {
   const extra = people.filter(({ isExtra }) => isExtra);
   return (
     <p>
-      视频的第一帧，选过的才算。
+      先看拍出来大概是什么样、前后接不接得上。现在拍视频还用不上它，从选好的这张开始拍以后才有。
       {people.length === 0
         ? '画面里没有人。'
         : `会画进去：${people.map(({ name }) => name).join('、')}。`}

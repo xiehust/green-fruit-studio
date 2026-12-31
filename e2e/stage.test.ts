@@ -283,6 +283,9 @@ test('没有人、没有镜头时说明先做什么；两种颜色都看得清',
   await stayBehind(page);
   const { create, episodeId, locationId } = await openStage(page, '舞台样子');
   await expect.poll(() => drawn(still(page, 1))).toBeGreaterThan(0);
+  // 没有接上图片机器：说清楚，不给出图的按钮，摆舞台照样能用。
+  await expect(page.getByText('还没有接上自己部署的图片机器')).toBeVisible();
+  await expect(page.getByRole('button', { name: /出没有的|出开场图|出空景/ })).toHaveCount(0);
   for (const color of THEMES) {
     await page.evaluate((next) => {
       document.documentElement.dataset.theme = next;

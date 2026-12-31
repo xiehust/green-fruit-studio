@@ -116,7 +116,8 @@
 }
 
 .stand-person {
-  z-index: 2;
+  /* 在箭头上面：两个人站得很近时，抓到的是人，不是旁边那个人的箭头。 */
+  z-index: 3;
   width: 30px;
   height: 30px;
   border-radius: 50%;
@@ -152,7 +153,7 @@
 
 /* 转身的箭头：尖头朝着人看的方向。 */
 .stand-arrow {
-  z-index: 3;
+  z-index: 2;
   width: 18px;
   height: 22px;
   border-radius: 50%;
@@ -249,8 +250,8 @@
   object-fit: contain;
 }
 
-/* 还没有选过的淡一些，看得出来不算数。 */
-.stand-opening.unchosen {
+/* 还没有选过的淡一些，看得出来不算数。放大对着看的时候不淡。 */
+.stand-strip .stand-opening.unchosen {
   opacity: 0.6;
 }
 
@@ -332,6 +333,22 @@
 
 .stand-wall .stand-strip {
   grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+}
+
+.stand-wall .stand-strip .stand-opening.unchosen {
+  opacity: 1;
+}
+
+.stand-about {
+  display: grid;
+  gap: 8px;
+}
+
+.stand-about .thumb,
+.stand-about img {
+  width: 180px;
+  max-width: 100%;
+  border-radius: var(--radius-small);
 }
 
 .stand-wall .stand-strip[data-ratio="9:16"] {
@@ -505,5 +522,10 @@
     position: sticky;
     top: -20px;
     z-index: 5;
+  }
+
+  /* 用键盘走到的，不能躲在固定的那一块下面。 */
+  .stand-top :is(.stand-person, .stand-camera) {
+    scroll-margin-top: 50vh;
   }
 }

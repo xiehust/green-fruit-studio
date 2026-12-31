@@ -8,8 +8,10 @@ import {
 import { expect, test } from 'vitest';
 import {
   completeStage,
+  createRenderer,
   decodeTrack,
   encodeTrack,
+  framePlate,
   reviewStage,
   seenIn,
   spotsOf,
@@ -157,4 +159,62 @@ test('存过的照存的；后来加的人站到边上，不出场了的、删�
       shots: [expect.objectContaining({ actors: [] })],
     },
   );
+});
+
+test('背后的空景：不出图的边；从右边拍背景往左挪，镜头越长取得越小，俯拍的往下取；绕到背后用反方向的', () => {
+  for (const ratio of ['16:9', '9:16'] as const) {
+    const frame = (camera: Partial<StageShot['camera']>) => framePlate(shot('1', camera), ratio);
+    for (const angle of [-180, -120, -60, 0, 60, 120, 180]) {
+      for (const lens of [18, 35, 100]) {
+        for (const height of [0.2, 1.4, 6]) {
+          const { crop } = frame({ angle, lens, height });
+          // 空景和画幅一样宽高，所以高和宽占的一样多。
+          expect(crop.x).toBeGreaterThanOrEqual(0);
+          expect(crop.y).toBeGreaterThanOrEqual(0);
+          expect(crop.x + crop.width).toBeLessThanOrEqual(1);
+          expect(crop.y + crop.width).toBeLessThanOrEqual(1);
+          expect(crop.width).toBeGreaterThan(0.25);
+        }
+      }
+    }
+    const plain = frame({ lens: 50 });
+    expect(plain.side).toBe('front');
+    expect(frame({ lens: 85 }).crop.width).toBeLessThan(plain.crop.width);
+    expect(frame({ lens: 50, angle: 15 }).crop.x).toBeLessThan(plain.crop.x);
+    expect(frame({ lens: 50, angle: -15 }).crop.x).toBeGreaterThan(plain.crop.x);
+    expect(frame({ lens: 50, height: 2 }).crop.y).toBeGreaterThan(plain.crop.y);
+    expect(frame({ angle: 170 }).side).toBe('back');
+    expect(frame({ angle: -170 }).side).toBe('back');
+  }
+  // 自己定过的照自己的，太大的收进来。
+  const own = {
+    ...shot('1'),
+    plate: { side: 'back' as const, crop: { x: 0.9, y: 0, width: 0.5 } },
+  };
+  expect(framePlate(own, '16:9')).toEqual({ side: 'back', crop: { x: 0.5, y: 0, width: 0.5 } });
+});
+
+test('只画人的那种：地面和天空是透明的，人不透明，边上没有灰圈', () => {
+  const track = stageTrack(PAIR, shot('1'), '16:9');
+  const size = { width: 224, height: 128, fine: true };
+  const cut = createRenderer(track, { ...size, isCutout: true }).draw(0);
+  const full = createRenderer(track, size).draw(0);
+  const count = { clear: 0, solid: 0, edge: 0 };
+  for (let at = 0; at < cut.length; at += 4) {
+    const alpha = cut[at + 3] ?? 0;
+    if (alpha === 0) count.clear += 1;
+    else if (alpha === 255) {
+      count.solid += 1;
+      expect([cut[at], cut[at + 1]]).toEqual([
+        expect.toSatisfy((one: number) => Math.abs(one - (full[at] ?? 0)) <= 1),
+        expect.toSatisfy((one: number) => Math.abs(one - (full[at + 1] ?? 0)) <= 1),
+      ]);
+    } else count.edge += 1;
+  }
+  expect(cut[3]).toBe(0);
+  expect(cut[cut.length - 1]).toBe(0);
+  expect(count.solid).toBeGreaterThan(400);
+  expect(count.clear).toBeGreaterThan(count.solid * 3);
+  expect(count.edge).toBeGreaterThan(50);
+  expect(full.every((one, at) => at % 4 !== 3 || one === 255)).toBe(true);
 });

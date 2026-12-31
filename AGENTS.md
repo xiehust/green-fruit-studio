@@ -96,10 +96,16 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 舞台（[ADR 0033](docs/adr/0033-stages-are-data-shared-by-a-scene.md)）：人站的地方全场共用，存在 `stages`，一场一行；是数据，不用解释器。
   - 摆成画面、谁在画面里、有没有越轴、没有摆过时怎样先排，都在 `packages/previz/src/stage.ts`，网页、接口和 agent 用同一份，别处不另外算。它把舞台换成白模里的一帧，所以画法和小人不另写。网页也用它，不能导入 Node 的东西。
   - 读舞台只用 `apps/api/src/scene-stages.ts` 的 `readStage`：出场的人和镜头随时会变，它每次照现在的补齐。`save_id` 等于场的编号就是没有存过，用 `arranged` 看有没有摆过，`placed` 看哪几个镜头自己摆过；存的只有摆过的。
-  - 照得到的地方站着人，画面里就有他，不看出场里有没有写；以后照站位图画图，也要把他写上。
+  - 照得到的地方站着人，画面里就有他，不看出场里有没有写；照站位图画开场图也一样。
   - 存的时候顺带写各段的开场站位，写法在 `writeSpots`；加了改了站位会受影响的东西，要在 `planSpots` 里想好该不该换，不换的写进 `kept`。只写出场里有的人；哪些是舞台写的记在 `blockings`，一字不差才换，不能看格式去猜。
   - 加一种姿势或选项：写进 `packages/shared/src/stage.ts`，在 `stage.ts` 里做，写进插件的 `references/stage.md`，`apps/api/test/stage.test.ts` 会核对。
   - 舞台页（`apps/web/src/stage`）的表单里一个人、一个镜头各是一项（`form.ts`），显示的由 `contentOf` 合出来。改什么都用 `useSteps` 的 `change`，才能撤回。选中的镜头不写进地址，不然没保存时换镜头也会先问。
+- 空景和开场图（[ADR 0034](docs/adr/0034-openings-are-drawn-over-the-stage.md)）是任务表里的图片，`image_target` 是 `plate` 和 `opening`：
+  - 现在怎么样、能不能出、照着什么出，都由 `apps/api/src/scene-pictures.ts` 的 `planPictures` 算，网页、提交、批准和 agent 用同一份。属于哪个镜头写在 `opening_shot_id`；读 `shot_id` 的地方说的是配音和视频，看不到它。
+  - 图1 由后台照任务里写定的 `still` 贴（`apps/worker/src/images.ts` 的 `drawStill`），不读舞台现在的样子。只画人、别的透明，用 `createRenderer` 的 `isCutout`。
+  - 过期靠 `OpeningSnapshot` 和 `compareOpenings`。开场图用到了新的东西，要加进这两处，说得出是哪样变了。选用（`picture_choices`）只增不改，记着选的时候是什么样。
+  - 从数据库读出来的 JSON，字段的先后会变：要比较、要算指纹的先用 `toStable`。
+  - 背景取哪一块用 `framePlate`，用到空景的地方都带着 `view`。提示词在 `packages/models/src/opening-prompt.ts`，骨架的英文是试出来的，改了要拿真的机器重新看。
 - 界面读取数据用 `useLoad` 和 `LoadedView`，分开显示“没有数据”和“读取失败”，读取失败时不显示表单。
 - 属于某部作品的表都带 `work_id`，并放进外键：`foreign key (work_id, xxx_id)`，由数据库拒绝跨作品引用。照着 `0002_characters_and_locations.ts` 写。
 - 归档和删除作品（[ADR 0029](docs/adr/0029-archived-works-are-guarded-by-the-database.md)）：

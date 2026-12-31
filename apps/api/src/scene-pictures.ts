@@ -336,7 +336,10 @@ export async function planPictures(
   return {
     view: {
       ...{ sceneId, workId: stage.workId },
-      model: machine && { label: machine.model.label, where: machine.provider.name },
+      model: machine && {
+        ...{ id: machine.model.id, label: machine.model.label },
+        where: machine.provider.name,
+      },
       problem: 'problem' in found ? found.problem : null,
       ...{ plates, openings },
     },

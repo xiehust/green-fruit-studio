@@ -178,7 +178,12 @@ export const stageChangesSchema = z.strictObject({
   shots: stageFields.shots.optional(),
   /** 改回去的时候用：整份换成以前存的，不按编号合。开场站位的文字另外改回去，这里不写。 */
   restores: z
-    .strictObject({ ...stageFields, blockings: z.record(z.uuid(), z.string()) })
+    .strictObject({
+      ...stageFields,
+      // 暂时不出场的也在里面，所以可能不止舞台上放得下的那几个。
+      people: z.array(stagePersonSchema).max(200),
+      blockings: z.record(z.uuid(), z.string()),
+    })
     .optional(),
 });
 

@@ -11,6 +11,7 @@ import { Check, ImagePlus, PencilLine } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { BudgetMissing } from '../BudgetSummary.tsx';
+import { MachineStatus } from '../generate/MachineStatus.tsx';
 import { modelSettingsPath } from '../links.ts';
 import { Picture as Thumbnail } from '../MediaPlayer.tsx';
 import { Problem } from '../Problems.tsx';
@@ -48,6 +49,7 @@ export function PictureProblems({ pictures }: { pictures: Pictures }) {
       {data && !data.problem && data.budget.limitCents === null && (
         <BudgetMissing workId={data.workId} />
       )}
+      {data?.model && <MachineStatus model={data.model.id} />}
     </>
   );
 }
@@ -307,12 +309,14 @@ export function PlatePanels({ pictures, data }: { pictures: Pictures; data: Scen
           title={`${PLATE_SIDE_LABELS[side]}的空景`}
           about={
             side === 'front' ? (
-              <p>
-                开场图的背景。
-                {current?.isLocation
-                  ? '现在直接用地点的定稿图；里面有人、光线不对的，再另外出一张。'
-                  : ''}
-              </p>
+              <>
+                <p>
+                  开场图的背景。
+                  {current?.isLocation &&
+                    '现在直接用地点的定稿图；里面有人、光线不对的，再另外出一张。'}
+                </p>
+                {current?.isLocation && <Thumbnail id={current.mediaId} width={320} />}
+              </>
             ) : (
               <p>正反打时，朝另一头拍的镜头用它，照着正面的空景画。没有这种镜头不用出。</p>
             )

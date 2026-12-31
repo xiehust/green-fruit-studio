@@ -74,6 +74,7 @@ Claude Code / Codex
 | 镜头     | 看整集、看一个镜头、改、挪拆合                                                                                                          |
 | 白模     | 写、改几个数、换回以前的一版，看拼成一张图的几帧（[ADR 0028](adr/0028-previz-code-runs-in-an-interpreter.md)）                          |
 | 舞台     | 用名字和镜头编号摆一场的站位和机位，看每个镜头的站位图（[ADR 0033](adr/0033-stages-are-data-shared-by-a-scene.md)）；和白模是同两个工具 |
+| 开场图   | 出空景和开场图、和站位图对照着看、主人说了再选（[ADR 0034](adr/0034-openings-are-drawn-over-the-stage.md)）；和别的图是同几个工具       |
 | 配音     | 用录音；接上 AI 配音之后生成                                                                                                            |
 | 生成     | 报价、提交、看进度、等结果、取消                                                                                                        |
 | 候选     | 看画面（把几帧和定稿拼在一起给它看）、写意见、选用                                                                                      |
