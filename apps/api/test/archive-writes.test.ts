@@ -400,6 +400,10 @@ const WRITES: Record<string, (story: Story) => Promise<Attempt> | Attempt> = {
     url: `/api/segments/${third.segment.id}/video-model`,
     body: { videoModel: 'simulated:magi-2', replaces: null },
   }),
+  'PATCH /api/scenes/:id/stage': ({ scene }) => ({
+    url: `/api/scenes/${scene.id}/stage`,
+    body: { version: 1, saveId: id(), note: '面对面站着' },
+  }),
   'POST /api/segments/:id/previz': ({ second }) => ({
     url: `/api/segments/${second.segment.id}/previz`,
     body: { requestId: id(), replaces: null, code: PREVIZ },

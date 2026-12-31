@@ -72,6 +72,18 @@ export function AgentCanPrevisualize({ isMade }: { isMade: boolean }) {
   );
 }
 
+/** 主人只写想怎么站，由 agent 摆。hasNote 是已经写了。 */
+export function AgentCanStage({ hasNote }: { hasNote: boolean }) {
+  const say = hasNote ? '照我写的，摆好我正在看的这一场的舞台' : '摆好我正在看的这一场的舞台';
+  return (
+    <AgentCan say={say}>
+      <strong>不想自己拖：</strong>
+      {hasNote ? '保存之后，' : '写好上面的“想怎么站”、保存，再'}在 Claude Code 或 Codex 里说“{say}
+      ”，它摆好这里马上跟着变，不花钱。
+    </AgentCan>
+  );
+}
+
 function AgentCan({ say, children }: { say: string; children: ReactNode }) {
   const { data } = useAgent();
   const [open, setOpen] = useState(false);

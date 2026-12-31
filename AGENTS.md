@@ -93,6 +93,13 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 拍的时候：快照里是 `snapshot.previz`，没有时不写这一项。能照着拍的模型在 `PromptSpec.marks.video` 里写明怎样指它，没有写的只把按秒动作（`beatsIn`）放进提示词，并提醒这一次不带。带着时，站位、景别、构图和运镜都不写镜头里的，免得和白模打架；加了这类字段，也要在这时去掉。任务里记的是哪一版（`request.previzId`），后台用到时由 `renderPreviz` 画成视频，排在参考图后面。
   - 跑代码和画拼图都排同一个队（`thread.ts` 的 `inTurn`）。agent 的一步占着数据库连接和停下用的锁，里面要算很久的，都要接上 `request.stopSignal`，不然“让它停下”停不下来。
   - 后台只画正在用的那一版的视频，换掉了就停。
+- 舞台（[ADR 0033](docs/adr/0033-stages-are-data-shared-by-a-scene.md)）：人站的地方全场共用，存在 `stages`，一场一行；是数据，不用解释器。
+  - 摆成画面、谁在画面里、有没有越轴、没有摆过时怎样先排，都在 `packages/previz/src/stage.ts`，网页、接口和 agent 用同一份，别处不另外算。它把舞台换成白模里的一帧，所以画法和小人不另写。网页也用它，不能导入 Node 的东西。
+  - 读舞台只用 `apps/api/src/scene-stages.ts` 的 `readStage`：出场的人和镜头随时会变，它每次照现在的补齐。`save_id` 等于场的编号就是没有存过，用 `arranged` 看有没有摆过，`placed` 看哪几个镜头自己摆过；存的只有摆过的。
+  - 照得到的地方站着人，画面里就有他，不看出场里有没有写；以后照站位图画图，也要把他写上。
+  - 存的时候顺带写各段的开场站位，写法在 `writeSpots`；加了改了站位会受影响的东西，要在 `planSpots` 里想好该不该换，不换的写进 `kept`。只写出场里有的人；哪些是舞台写的记在 `blockings`，一字不差才换，不能看格式去猜。
+  - 加一种姿势或选项：写进 `packages/shared/src/stage.ts`，在 `stage.ts` 里做，写进插件的 `references/stage.md`，`apps/api/test/stage.test.ts` 会核对。
+  - 舞台页（`apps/web/src/stage`）的表单里一个人、一个镜头各是一项（`form.ts`），显示的由 `contentOf` 合出来。改什么都用 `useSteps` 的 `change`，才能撤回。选中的镜头不写进地址，不然没保存时换镜头也会先问。
 - 界面读取数据用 `useLoad` 和 `LoadedView`，分开显示“没有数据”和“读取失败”，读取失败时不显示表单。
 - 属于某部作品的表都带 `work_id`，并放进外键：`foreign key (work_id, xxx_id)`，由数据库拒绝跨作品引用。照着 `0002_characters_and_locations.ts` 写。
 - 归档和删除作品（[ADR 0029](docs/adr/0029-archived-works-are-guarded-by-the-database.md)）：

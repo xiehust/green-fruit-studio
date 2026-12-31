@@ -2,6 +2,22 @@ export { axesOf, type Camera } from './filming.ts';
 export { cameraMarks, type Orbit, orbitCamera, SIDES, type Side } from './orbit.ts';
 export { cameraOf, createRenderer, type Extra, type Renderer } from './render.ts';
 export {
+  aimOf,
+  cameraSpot,
+  completeStage,
+  isLeftOf,
+  pairOf,
+  reviewStage,
+  type SceneToStage,
+  type SeenPerson,
+  type StageNotes,
+  type Standing,
+  seenIn,
+  spotsOf,
+  stageTrack,
+  standingIn,
+} from './stage.ts';
+export {
   decodeTrack,
   encodeTrack,
   NUMBERS,
@@ -11,4 +27,12 @@ export {
   type Track,
 } from './track.ts';
 export type { ShotViews, View } from './views.ts';
-export { type Beat, COLORS, type Color, FPS, type ShotSpan } from './vocabulary.ts';
+export {
+  type Beat,
+  COLORS,
+  type Color,
+  FPS,
+  readJoints,
+  type ShotSpan,
+  VocabularyError,
+} from './vocabulary.ts';

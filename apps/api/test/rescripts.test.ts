@@ -12,6 +12,7 @@ import {
   type RescriptPreview,
   type SegmentPreviz,
   type Shot,
+  type Stage,
   type WorkSummary,
 } from '@green-fruit/shared';
 import { afterAll, beforeAll, expect, test } from 'vitest';
@@ -963,6 +964,51 @@ test('中间加了标题：建新的一场，后面的镜头挪进去', async ()
   const { scenes } = await settings.readEpisode(episode.id);
   expect(scenes.map((scene) => scene.location.name)).toEqual(['旧站台', '末班车厢', '医院天台']);
   expect(scenes[2]?.shots[0]?.id).toBe(shot.id);
+});
+
+const readStage = async (sceneId: string): Promise<Stage> =>
+  (await settings.send('GET', `/api/scenes/${sceneId}/stage`)).json();
+async function arrange(sceneId: string): Promise<Stage> {
+  const { version, people } = await readStage(sceneId);
+  const response = await settings.send('PATCH', `/api/scenes/${sceneId}/stage`, {
+    body: change(version, { people: people.map((one) => ({ ...one, x: one.x + 0.5 })) }),
+  });
+  expect([response.statusCode, response.body]).toEqual([200, expect.anything()]);
+  return response.json();
+}
+
+test('去掉的一场摆过舞台：撤销之后回来，和原来一样', async () => {
+  const story = await newEpisode();
+  const { episode } = story;
+  const [, second] = (await settings.readEpisode(episode.id)).scenes;
+  const { version, saveId, people, shots } = await arrange(second?.id ?? '');
+  const nextId = await importNext(story, (text) => {
+    text.splice(6, 1);
+  });
+  const { plan } = await compare(story, nextId);
+  const { records } = await rescript(episode.id, nextId, follow(plan.changes));
+  expect((await settings.send('GET', `/api/scenes/${second?.id}/stage`)).statusCode).toBe(404);
+  expect((await undo(records[0]?.id ?? '')).statusCode).toBe(200);
+  expect(await readStage(second?.id ?? '')).toMatchObject({
+    ...{ arranged: true, version, saveId, people, shots },
+  });
+});
+
+test('新加的一场摆过舞台之后，不能再撤销，写明原因', async () => {
+  const story = await newEpisode();
+  const { episode } = story;
+  const nextId = await importNext(story, (text) => {
+    text.splice(9, 0, '1-3 医院天台 清晨 外');
+  });
+  const { plan } = await compare(story, nextId);
+  const { records } = await rescript(episode.id, nextId, follow(plan.changes));
+  const added = (await settings.readEpisode(episode.id)).scenes[2];
+  const noted = await settings.send('PATCH', `/api/scenes/${added?.id}/stage`, {
+    body: change(1, { note: '两个人都靠着栏杆' }),
+  });
+  expect([noted.statusCode, noted.body]).toEqual([200, expect.anything()]);
+  const refused = await undo(records[0]?.id ?? '');
+  expect([refused.statusCode, refused.body]).toEqual([409, expect.stringContaining('舞台')]);
 });
 
 test('两个窗口先后确认：后一个说明别处改过，不说主人漏了', async () => {

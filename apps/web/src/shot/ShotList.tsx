@@ -30,7 +30,14 @@ import { BudgetMissing } from '../BudgetSummary.tsx';
 import { BatchDialog, type BatchDialogProps } from '../batch/BatchDialog.tsx';
 import { shotsLabel } from '../batch/words.ts';
 import { planMove } from '../canvas/moving.ts';
-import { attentionPath, canvasPath, comparePath, episodeShotsPath, IMPORTING } from '../links.ts';
+import {
+  attentionPath,
+  canvasPath,
+  comparePath,
+  episodeShotsPath,
+  IMPORTING,
+  stagePath,
+} from '../links.ts';
 import { VideoThumb } from '../MediaPlayer.tsx';
 import { describeBoth, describeBriefly, describeShots } from '../money.ts';
 import { Problem } from '../Problems.tsx';
@@ -362,6 +369,7 @@ function SceneGroup({
 }) {
   const label = sceneLabel(index + 1, scene.location.name, scene.time);
   const name = `第 ${index + 1} 场`;
+  const { pathname } = useLocation();
   const actions = useMoves(`/api/scenes/${scene.id}`, index, sceneIds, run);
   const confirm = useConfirm();
   const total = scene.shots.reduce((sum, shot) => sum + shot.durationMs, 0);
@@ -382,6 +390,17 @@ function SceneGroup({
           {label}
         </h2>
         <span className="muted">{seconds(total)} 秒</span>
+        {scene.shots.length > 0 && (
+          <Link
+            to={stagePath(scene.id)}
+            className="stage-link"
+            aria-current={pathname === stagePath(scene.id) ? 'page' : undefined}
+            aria-label={`${name}的舞台`}
+            title="这一场的人站在哪里，每个镜头从哪边拍"
+          >
+            舞台
+          </Link>
+        )}
         <NewShot scene={scene} name={name} />
         <Menu
           align="end"

@@ -1,0 +1,381 @@
+/* 舞台：俯视图、站位图、整场一排，和右边的机位、姿势 */
+.stand-title {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: baseline;
+}
+
+.stand-undo {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.stand-title > .muted {
+  flex-basis: 100%;
+}
+
+.stand-both {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.stand-both[data-ratio="9:16"] {
+  grid-template-columns: minmax(0, 6fr) minmax(0, 4fr);
+}
+
+.stand-both .panel,
+.stand-both .panel-header {
+  min-width: 0;
+}
+
+/* 比例和 TopView.tsx 的 RATIO 一样。 */
+.stand-top {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 1.2;
+  background: var(--bg-control);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  user-select: none;
+}
+
+.stand-top > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.stand-top > svg > * {
+  vector-effect: non-scaling-stroke;
+}
+
+.stand-grid {
+  stroke: var(--line);
+}
+
+.stand-wrong {
+  fill: var(--bad-soft);
+}
+
+.stand-axis {
+  stroke: var(--text-3);
+  stroke-dasharray: 5 5;
+}
+
+.stand-view {
+  fill: var(--accent-soft);
+  stroke: var(--accent-line);
+}
+
+.stand-view.flipped {
+  fill: var(--bad-soft);
+  stroke: var(--bad);
+}
+
+.stand-back {
+  position: absolute;
+  top: 6px;
+  left: 8px;
+  color: var(--text-2);
+  font-size: var(--size-small);
+  pointer-events: none;
+}
+
+.stand-person,
+.stand-arrow,
+.stand-camera {
+  position: absolute;
+  display: grid;
+  padding: 0;
+  color: var(--text);
+  background: none;
+  border: 0;
+  /* 不用 transform：箭头还要转，先转了再挪会挪歪。 */
+  translate: -50% -50%;
+  touch-action: none;
+  place-items: center;
+}
+
+.stand-person,
+.stand-arrow,
+.stand-camera.current {
+  cursor: grab;
+}
+
+.stand-top :is(.stand-person, .stand-arrow, .stand-camera):active {
+  cursor: grabbing;
+}
+
+.stand-top :is(button):disabled {
+  cursor: default;
+}
+
+.stand-person {
+  z-index: 2;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+}
+
+.stand-person > i {
+  width: 26px;
+  height: 26px;
+  border: 2px solid var(--text);
+  border-radius: 50%;
+}
+
+.stand-top b {
+  position: absolute;
+  top: 100%;
+  padding: 0 4px;
+  font-weight: 600;
+  font-size: var(--size-small);
+  line-height: 1.4;
+  white-space: nowrap;
+  background: var(--bg-panel);
+  border-radius: 4px;
+  pointer-events: none;
+}
+
+.stand-person.gone {
+  z-index: 1;
+}
+
+.stand-person.gone > i {
+  border: 2px dashed var(--text-3);
+}
+
+/* 转身的箭头：尖头朝着人看的方向。 */
+.stand-arrow {
+  z-index: 3;
+  width: 18px;
+  height: 22px;
+  border-radius: 50%;
+}
+
+.stand-arrow::before {
+  width: 10px;
+  height: 13px;
+  background: var(--text);
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+  content: "";
+}
+
+/* 名字放在人的上面：机位多半在下面，不会盖住。 */
+.stand-person > b {
+  top: auto;
+  bottom: 100%;
+}
+
+.stand-camera {
+  z-index: 1;
+  width: 26px;
+  height: 26px;
+  color: var(--text-2);
+  border-radius: var(--radius-small);
+  cursor: pointer;
+}
+
+/* 一台小摄影机：方的机身，上面那一头是镜头。 */
+.stand-camera > i {
+  width: 16px;
+  height: 20px;
+  background: var(--text-3);
+  clip-path: polygon(0 35%, 25% 35%, 10% 0, 90% 0, 75% 35%, 100% 35%, 100% 100%, 0 100%);
+}
+
+.stand-camera.current {
+  z-index: 4;
+  color: var(--accent-text);
+}
+
+.stand-camera.current > i {
+  background: var(--accent);
+}
+
+.stand-camera.flipped {
+  color: var(--bad);
+}
+
+.stand-camera.flipped > i {
+  background: var(--bad);
+}
+
+.stand-still {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1344 / 768;
+  background: var(--bg-active);
+  border-radius: var(--radius-small);
+}
+
+.stand-still[data-ratio="9:16"] {
+  max-height: 36vh;
+  aspect-ratio: 768 / 1344;
+  object-fit: contain;
+}
+
+.stand-seen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stand-seen li {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.stand-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stand-strip[data-ratio="9:16"] {
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+}
+
+.stand-tile {
+  position: relative;
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 4px;
+  color: var(--text);
+  text-align: left;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.stand-tile:hover {
+  background: var(--bg-control);
+}
+
+.stand-tile.current {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+
+.stand-number {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 0 6px;
+  color: var(--on-media);
+  font-size: var(--size-small);
+  background: var(--media-shade);
+  border-radius: 4px;
+}
+
+.stand-tile-note {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2px;
+  font-size: var(--size-small);
+}
+
+.stand-tile-note svg {
+  color: var(--warn);
+}
+
+.stand-heading {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: baseline;
+}
+
+.stand-heading a {
+  margin-left: auto;
+}
+
+.stand-action {
+  white-space: pre-line;
+}
+
+.stand-group {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.stand-actor {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.stand-actor .choice {
+  min-height: 24px;
+}
+
+.stand-actor legend {
+  display: flex;
+  float: left;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  padding: 0;
+  font-weight: 600;
+}
+
+.stand-slider {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+}
+
+.stand-slider > :nth-child(2) {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.stand-slider > .slider {
+  grid-column: 1 / -1;
+}
+
+.stand-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  align-items: start;
+}
+
+@media (max-width: 1200px) {
+  .stand-both,
+  .stand-both[data-ratio="9:16"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* 站位图排到上面，拖下面的时候一直看得到。 */
+  .stand-both > :last-child {
+    position: sticky;
+    top: -20px;
+    z-index: 5;
+    order: -1;
+  }
+
+  .stand-both .stand-still {
+    max-height: 26vh;
+    object-fit: contain;
+  }
+}
