@@ -26,12 +26,7 @@
 
 ```js
 const wukong = person('孙悟空', { color: 'orange', at: [-4, 0] });
-const bone = person('白骨精', {
-  color: 'white',
-  height: 1.8,
-  at: [2.7, 0],
-  face: wukong,
-});
+const bone = person('白骨精', { color: 'white', height: 1.8, at: [2.7, 0], face: wukong });
 wukong.hold('staff', { hands: 2 });
 rocks([-9, -7], [12, -5], { count: 9, height: [3, 6] });
 
