@@ -248,7 +248,15 @@ test('开场图：先挪人再出整场，马上看得到画到哪里；机器�
   const strip = page.getByRole('list', { name: '整场的开场图' });
   await page.getByRole('slider', { name: '阿栀的位置' }).focus();
   await page.keyboard.press('Shift+ArrowLeft');
+  // 刚保存好、还没有照新的舞台重新读到时，先不能点，不然会说“刚刚变了”。
+  const held = Promise.withResolvers<void>();
+  await page.route('**/api/scenes/*/pictures', async (route) => {
+    if (route.request().method() === 'GET') await held.promise;
+    await route.continue();
+  });
   await save(page);
+  await expect(button(page, '出没有的 2 张')).toBeDisabled();
+  held.resolve();
   await button(page, '出没有的 2 张').click();
   await expect(strip).toBeVisible();
   await expect(strip.getByRole('button', { name: /^镜头 2 .*1 张等你选$/ })).toBeVisible(SLOW);

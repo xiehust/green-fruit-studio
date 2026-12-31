@@ -259,6 +259,8 @@ export interface ShotOpening extends PictureSlot {
 export interface ScenePictures {
   sceneId: string;
   workId: string;
+  /** 照着舞台的第几版看的。比页面上的舞台旧时，指纹对不上，先不能出。 */
+  stageVersion: number;
   /** 用哪台机器。没有接上出图的机器时为 null，原因在 problem 里。 */
   model: { id: string; label: string; where: string } | null;
   problem: string | null;

@@ -111,8 +111,11 @@ function Opened({ loaded }: { loaded: Stage }) {
   const steps = useSteps(form, saved.version, editor.edit);
   const set = <K extends keyof StageForm>(what: K, value: StageForm[K]) =>
     steps.change(what, { ...form, [what]: value });
-  const pictures = usePictures(loaded.sceneId, loaded.workId, loaded.episodeId);
-  const { data } = pictures;
+  const own = usePictures(loaded.sceneId, loaded.workId, loaded.episodeId);
+  const { data } = own;
+  // 舞台刚保存好，这里还没有照新的重新读到：这时出图会被当成别处改过，先等一下。
+  const isBehind = data !== null && data.stageVersion < newest.version;
+  const pictures = { ...own, busy: own.busy || isBehind };
   /** 出开场图，顺便换过来看：刚挪过人的还停在站位图上，看不到画到哪里。 */
   const drawOpenings: typeof pictures.draw = (...wanted) => {
     setView('opening');

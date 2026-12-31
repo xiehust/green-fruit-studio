@@ -336,7 +336,7 @@ export async function planPictures(
 
   return {
     view: {
-      ...{ sceneId, workId: stage.workId },
+      ...{ sceneId, workId: stage.workId, stageVersion: stage.version },
       model: machine && {
         ...{ id: machine.model.id, label: machine.model.label },
         where: machine.provider.name,
