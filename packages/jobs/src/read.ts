@@ -33,6 +33,8 @@ export async function readJobs(
     | { workId: string; kind?: JobKind }
     | { scriptEpisodeId: string; isPartial?: boolean }
     | { reference: { kind: ReferenceKind; id: string } }
+    /** 一场的空景，和里面各个镜头的开场图。 */
+    | { sceneId: string }
     | { shotId: string; segmentId: string },
 ): Promise<Job[]> {
   const query = db
@@ -41,9 +43,11 @@ export async function readJobs(
     .leftJoin('agent_activities', 'agent_activities.id', 'jobs.agent_activity_id')
     .leftJoin('agent_sessions', 'agent_sessions.id', 'agent_activities.session_id')
     .leftJoin('agent_approvals', 'agent_approvals.id', 'jobs.approval_id')
+    .leftJoin('shots as opening_shot', 'opening_shot.id', 'jobs.opening_shot_id')
     .selectAll('jobs')
     .select(['users.username', 'agent_activities.quote', 'agent_sessions.client'])
     .select('agent_approvals.allowance_id')
+    .select('opening_shot.scene_id as opening_scene_id')
     .orderBy('jobs.created_at', 'desc')
     .orderBy('jobs.id', 'desc');
   const rows = await ('id' in filter
@@ -69,19 +73,31 @@ export async function readJobs(
                   '=',
                   filter.reference.id,
                 )
-            : query.where((eb) =>
-                eb.or([
-                  eb('jobs.shot_id', '=', filter.shotId),
-                  eb('jobs.segment_id', '=', filter.segmentId),
-                  // 合成一段或拆开之前，拍过这个镜头的。
-                  eb('jobs.segment_id', 'in', (inner) =>
-                    inner
-                      .selectFrom('segments')
-                      .select('segments.id')
-                      .where('retired_shots', '@>', sql<string[]>`array[${filter.shotId}]::uuid[]`),
-                  ),
-                ]),
-              )
+            : 'sceneId' in filter
+              ? query.where((eb) =>
+                  // 镜头挪到别的场去了，它的开场图跟着走。
+                  eb.or([
+                    eb('jobs.scene_id', '=', filter.sceneId),
+                    eb('opening_shot.scene_id', '=', filter.sceneId),
+                  ]),
+                )
+              : query.where((eb) =>
+                  eb.or([
+                    eb('jobs.shot_id', '=', filter.shotId),
+                    eb('jobs.segment_id', '=', filter.segmentId),
+                    // 合成一段或拆开之前，拍过这个镜头的。
+                    eb('jobs.segment_id', 'in', (inner) =>
+                      inner
+                        .selectFrom('segments')
+                        .select('segments.id')
+                        .where(
+                          'retired_shots',
+                          '@>',
+                          sql<string[]>`array[${filter.shotId}]::uuid[]`,
+                        ),
+                    ),
+                  ]),
+                )
   ).execute();
   const ids = rows.map((row) => row.id);
   if (ids.length === 0) return [];
@@ -150,6 +166,7 @@ export async function readJobs(
     shotId: row.shot_id,
     text: textOf(row),
     reference: referenceOf(row),
+    stage: stageOf(row),
     imageTarget: row.image_target,
     waitingForPrompt: isWaitingForPrompt(row),
     scriptEpisodeId: row.script_episode_id,
@@ -244,6 +261,16 @@ export const imageInputOf = ({
   final_input,
 }: Pick<Selectable<Database['jobs']>, 'prompt_job_id' | 'input' | 'final_input'>) =>
   (prompt_job_id ? final_input : input) as ImageInput | null;
+
+/** 空景和开场图在哪一场，开场图是哪个镜头的。 */
+const stageOf = (row: {
+  scene_id: string | null;
+  opening_shot_id: string | null;
+  opening_scene_id: string | null;
+}): Job['stage'] => {
+  const sceneId = row.scene_id ?? row.opening_scene_id;
+  return sceneId ? { sceneId, shotId: row.opening_shot_id } : null;
+};
 
 /** 图片和提示词是为哪个造型或地点做的。 */
 export const referenceOf = ({

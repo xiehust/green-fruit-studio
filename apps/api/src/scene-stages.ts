@@ -36,7 +36,7 @@ export const readStage = (db: Kysely<Database>, sceneId: string): Promise<Stage>
   readConsistently(db, (snapshot) => readStageIn(snapshot, sceneId));
 
 /** 一场戏的舞台，连同这一场现在有哪些镜头和人。没有摆过的，是程序先排的。 */
-async function readStageIn(db: Kysely<Database>, sceneId: string): Promise<Stage> {
+export async function readStageIn(db: Kysely<Database>, sceneId: string): Promise<Stage> {
   const scene = await db
     .selectFrom('scenes')
     .innerJoin('works', 'works.id', 'scenes.work_id')

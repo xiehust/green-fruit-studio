@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { imageInputOf, transitions } from '@green-fruit/jobs';
-import { fitImage } from '@green-fruit/media';
+import { composeStill, fitImage, inspectImage } from '@green-fruit/media';
 import {
   EDIT_FIT,
   type ImageInput,
@@ -14,6 +14,9 @@ import {
   RetryLaterError,
   readImageAsset,
 } from '@green-fruit/models';
+import { encodeTrack, stageTrack } from '@green-fruit/previz';
+import { drawStills } from '@green-fruit/previz/node';
+import { type AspectRatio, PREVIZ_SIZES } from '@green-fruit/shared';
 import { type Context, isDatabaseError, type JobRow, messageOf, persist } from './context.ts';
 import { fitForModel } from './materials.ts';
 import { backoff, findReceived, saveResult } from './results.ts';
@@ -118,20 +121,78 @@ export async function resumeImage(context: Context, job: JobRow): Promise<void> 
 async function readImages(
   context: Context,
   job: JobRow,
-  { base, references = [], operation }: ImageInput,
+  { base, references = [], operation, still, opening, aspectRatio }: ImageInput,
 ): Promise<Uint8Array[]> {
   // 按用量收费，送多大的图和报价要对得上。模拟的不收费，照原来的大小画。
   const fit =
     !job.simulated && (operation === 'sheet' || operation === 'place') ? REFERENCE_FIT : EDIT_FIT;
   const images: Uint8Array[] = [
-    'asset' in base
-      ? ((await fitImage(imageAssetPath(base.asset), fit)) ?? (await readImageAsset(base.asset)))
-      : await readMaterial(context, job, base.mediaId, 1, fit),
+    still && opening && aspectRatio && 'mediaId' in base
+      ? await drawStill(context, job, { base, still, opening, aspectRatio })
+      : 'asset' in base
+        ? ((await fitImage(imageAssetPath(base.asset), fit)) ?? (await readImageAsset(base.asset)))
+        : await readMaterial(context, job, base.mediaId, 1, fit),
   ];
   for (const { mediaId } of references) {
     images.push(await readMaterial(context, job, mediaId, images.length + 1, REFERENCE_FIT));
   }
   return images;
+}
+
+/**
+ * 开场图的图1：从空景里取一块，把舞台上的小人贴上去，和视频一样大。照提交时写定的画，不读舞台现在的样子。贴好的存一份，
+ * 出来的图不对时，看得出是站位不对还是没有照做。
+ */
+async function drawStill(
+  context: Context,
+  job: JobRow,
+  {
+    base,
+    still,
+    opening,
+    aspectRatio,
+  }: Required<Pick<ImageInput, 'still' | 'opening'>> & {
+    base: { mediaId: string };
+    aspectRatio: AspectRatio;
+  },
+): Promise<Uint8Array> {
+  const { db, media, signal } = context;
+  const size = PREVIZ_SIZES[aspectRatio];
+  const [figures] = await drawStills(
+    [encodeTrack(stageTrack(still.people, still.shot, aspectRatio))],
+    { ...size, isCutout: true },
+    signal,
+  );
+  if (!figures) throw new Error('站位图没有画出来');
+  const bytes = await composeStill(media.localPath(base.mediaId), opening.plate.crop, size, {
+    data: figures,
+    ...size,
+  });
+  const info = await inspectImage(bytes);
+  const id = crypto.randomUUID();
+  await media.write(id, bytes);
+  await db.transaction().execute(async (trx) => {
+    await trx
+      .insertInto('media_files')
+      .values({
+        ...{ id, request_id: crypto.randomUUID(), work_id: job.work_id },
+        ...{ content_type: info.contentType, byte_size: info.byteSize },
+        ...{ width: info.width, height: info.height },
+      })
+      .execute();
+    // 上次准备到一半停下的，用新画的这一张。
+    await trx
+      .insertInto('job_files')
+      .values({
+        ...{ job_id: job.id, work_id: job.work_id, role: 'material', position: 1 },
+        media_id: id,
+      })
+      .onConflict((conflict) =>
+        conflict.columns(['job_id', 'role', 'position']).doUpdateSet({ media_id: id }),
+      )
+      .execute();
+  });
+  return bytes;
 }
 
 /** 作品里的一张图。记下实际发出去的是哪一份，太大的先缩小。 */

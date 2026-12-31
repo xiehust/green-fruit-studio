@@ -50,10 +50,18 @@ export const cameraOf = ({ camera, frames }: Track, frame: number): Camera => {
   return { at: [x, y, z], look: [lx, ly, lz], roll, view };
 };
 
-/** fine：每个点分成四个画，边缘不毛糙，慢四倍。 */
+/**
+ * fine：每个点分成四个画，边缘不毛糙，慢四倍。isCutout：只画人和手里的东西，地面和天空是透明的，好贴到别的图上；地上的
+ * 影子也不画。
+ */
 export function createRenderer(
   track: Track,
-  { width, height, fine = false }: { width: number; height: number; fine?: boolean },
+  {
+    width,
+    height,
+    fine = false,
+    isCutout = false,
+  }: { width: number; height: number; fine?: boolean; isCutout?: boolean },
 ): Renderer {
   const [wide, tall] = fine ? [width * 2, height * 2] : [width, height];
   const meshes = track.parts.map(meshOf);
@@ -63,6 +71,8 @@ export function createRenderer(
   const palette = Float32Array.from(colors.flat());
   const moving = track.parts.flatMap(({ fixed }, index) => (fixed ? [] : index));
   const still = track.parts.flatMap(({ fixed }, index) => (fixed ? index : []));
+
+  const isStill = Uint8Array.from(track.parts, ({ fixed }) => (fixed ? 1 : 0));
 
   const near = new Float32Array(wide * tall);
   const owner = new Uint16Array(wide * tall);
@@ -330,7 +340,9 @@ export function createRenderer(
         const at = row * wide + column;
         const out = at * 4;
         const w = near[at] as number;
-        pixels[out + 3] = 255;
+        // 固定不动的部件里有地面。
+        const isHidden = isCutout && (w <= farthest || isStill[owner[at] as number] === 1);
+        pixels[out + 3] = isHidden ? 0 : 255;
         if (w <= farthest) {
           pixels[out] = sky[0];
           pixels[out + 1] = sky[1];
@@ -372,12 +384,25 @@ export function createRenderer(
     }
   }
 
+  /** 透明的点不算颜色，不然人的边上会有一圈灰。 */
+  function mixCutout(four: readonly number[], to: number) {
+    const own = four.filter((at) => pixels[at + 3] === 255);
+    for (let one = 0; one < 3; one += 1) {
+      const sum = own.reduce((total, at) => total + (pixels[at + one] as number), 0);
+      result[to + one] = own.length > 0 ? Math.round(sum / own.length) : 0;
+    }
+    result[to + 3] = Math.round((own.length / 4) * 255);
+  }
   function halve() {
     for (let row = 0; row < height; row += 1) {
       for (let column = 0; column < width; column += 1) {
         const from = (row * 2 * wide + column * 2) * 4;
         const below = from + wide * 4;
         const to = (row * width + column) * 4;
+        if (isCutout) {
+          mixCutout([from, from + 4, below, below + 4], to);
+          continue;
+        }
         for (let one = 0; one < 3; one += 1) {
           result[to + one] =
             ((pixels[from + one] as number) +

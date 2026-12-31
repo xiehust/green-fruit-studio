@@ -13,7 +13,7 @@ import { type Beat, type ShotSpan, VocabularyError } from './vocabulary.ts';
 export type Request =
   | { make: { code: string; shots: readonly ShotSpan[]; aspect: number } }
   /** 先准备好，后面一帧一帧地要。 */
-  | { open: { track: Uint8Array; width: number; height: number } }
+  | { open: { track: Uint8Array; width: number; height: number; isCutout?: boolean } }
   | Shown;
 /** 画哪一帧。 */
 export interface Shown {

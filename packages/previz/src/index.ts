@@ -4,6 +4,7 @@ export { cameraOf, createRenderer, type Extra, type Renderer } from './render.ts
 export {
   aimOf,
   completeStage,
+  framePlate,
   reviewStage,
   type SceneToStage,
   type SeenPerson,

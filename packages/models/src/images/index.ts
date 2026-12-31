@@ -2,6 +2,7 @@
 export {
   type ChosenImageModel,
   chooseImageModel,
+  findOpeningMachine,
   type ImageJobIdentity,
   openImageVendor,
 } from './open.ts';

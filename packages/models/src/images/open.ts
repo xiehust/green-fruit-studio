@@ -14,6 +14,7 @@ import { openMinimaxKey } from '../minimax/open.ts';
 import { openVideoKey } from '../sand-ai/open.ts';
 import type { ModelRuntime } from '../sand-ai/settings.ts';
 import { createSelfHostedImageVendor } from '../self-hosted/index.ts';
+import { SELF_HOSTED_H3_IMAGE } from '../self-hosted-h3-image.ts';
 import type { VendorIdentity } from '../video.ts';
 
 /** 出图现在用哪个模型。problem 是用不了的原因：选了但用不了时，不悄悄换成模拟的。 */
@@ -79,6 +80,34 @@ export async function chooseImageModel(
   const { provider } = opened;
   const problem = provider.disabled_at ? `供应商“${provider.name}”已经停用` : null;
   return { model, provider: { id: provider.id, name: provider.name }, problem, missing: false };
+}
+
+/**
+ * 出空景和开场图的机器：接上了的自己部署的图片机器，有几台就用先接上的。它要照着站位图一点不动地换人，现在只试过这一种
+ * （ADR 0034），所以不跟着“造型和地点用哪个图片模型”走。没有时说明原因。
+ */
+export async function findOpeningMachine(
+  db: Kysely<Database>,
+  runtime: ModelRuntime,
+): Promise<{ model: ImageModel; provider: { id: string; name: string } } | { problem: string }> {
+  const rows = await db
+    .selectFrom('providers')
+    .select('id')
+    .where('protocol', '=', 'self_hosted_h3_image')
+    .where('disabled_at', 'is', null)
+    .orderBy('created_at')
+    .orderBy('id')
+    .execute();
+  let problem = '还没有接上自己部署的图片机器（H3-Image），现在只能看站位图，照以前的办法拍';
+  for (const { id } of rows) {
+    const opened = await openProvider(db, runtime, id);
+    if (!('problem' in opened)) {
+      const { provider } = opened;
+      return { model: SELF_HOSTED_H3_IMAGE, provider: { id: provider.id, name: provider.name } };
+    }
+    problem = opened.problem ?? problem;
+  }
+  return { problem };
 }
 
 /** 任务里和供应商有关的部分。 */

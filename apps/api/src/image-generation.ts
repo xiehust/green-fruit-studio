@@ -38,6 +38,7 @@ import {
   TARGETS_OF,
 } from '@green-fruit/shared';
 import { type Expression, type Kysely, sql } from 'kysely';
+import { anyOf } from './any-of.ts';
 import { fingerprintOf } from './freshness.ts';
 import { OWNER_COLUMNS } from './references.ts';
 
@@ -218,6 +219,21 @@ const simulatedJobOf = (db: Kysely<Database>, mediaId: Expression<unknown>) =>
     .where('made.role', '=', 'result')
     .where('maker.simulated', '=', true)
     .where(sql<boolean>`made.media_id = ${mediaId}`);
+/** 这几张里，哪些是模拟的图，或者从模拟的图里裁出来的。 */
+export async function findSimulated(
+  db: Kysely<Database>,
+  mediaIds: readonly string[],
+): Promise<Set<string>> {
+  const rows = await db
+    .selectFrom('media_files as media')
+    .select('media.id')
+    .where('media.id', '=', anyOf([...new Set(mediaIds)]))
+    .where(({ exists }) =>
+      exists(simulatedJobOf(db, sql`any(array[media.id, media.derived_from])`)),
+    )
+    .execute();
+  return new Set(rows.map(({ id }) => id));
+}
 const isSimulated = async (db: Kysely<Database>, mediaId: string) =>
   (await simulatedJobOf(db, sql`${mediaId}::uuid`).executeTakeFirst()) !== undefined;
 const isTooNarrow = (
@@ -342,7 +358,8 @@ export async function readImageGeneration(
     return [
       {
         jobId: row.id,
-        target: row.image_target ?? 'wide',
+        // 造型和地点的任务里只有这几种。
+        target: (row.image_target as ImageTarget | null) ?? 'wide',
         image: {
           id,
           contentType: row.content_type as ImageContentType,

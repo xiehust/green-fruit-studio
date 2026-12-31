@@ -2,6 +2,7 @@ import type {
   AspectRatio,
   BlockingFacing,
   BlockingSpot,
+  PlateCrop,
   ShotSize,
   StageActor,
   StageCamera,
@@ -246,6 +247,59 @@ export function spotsOf(
     isBack: far > nearest * BACK,
     facing,
   }));
+}
+
+// ---- 背后的空景 ----
+
+/** 空景平常像是站在正面、用这么广的镜头拍的全景。地点的定稿图没有记是怎样拍的，这是估的。 */
+const PLATE_LENS = 26;
+/** 到了另一头这么多度，就用反方向的空景。 */
+const TURNED = 100;
+/** 机位多大的角度，转成 -180 到 180。 */
+const within = (angle: number) => ((((angle + 180) % 360) + 360) % 360) - 180;
+
+/**
+ * 这个镜头的背景是空景里的哪一块。人定过的照人定的，没有定的照机位算：镜头越长，取得越小；从右边拍，背景往左挪；俯拍的，
+ * 地平线在画面上面。左右只能估个大概，所以人和 agent 都能改。ratio 是空景的宽和高之比，不知道时当作和画幅一样。
+ */
+export function framePlate(
+  shot: StageShot,
+  aspectRatio: AspectRatio,
+  ratio = ASPECTS[aspectRatio],
+): { side: 'front' | 'back'; crop: PlateCrop } {
+  const { angle, lens, distance, height, aimHeight } = shot.camera;
+  const turned = within(angle);
+  const side = shot.plate?.side ?? (Math.abs(turned) > TURNED ? 'back' : 'front');
+  const aspect = ASPECTS[aspectRatio];
+  /** 取这么宽时，高占空景的几成。 */
+  const tallOf = (width: number) => (width * ratio) / aspect;
+  const given = shot.plate?.crop;
+  if (given) return { side, crop: fitCrop(given, tallOf) };
+  const own = (18 / lens) * Math.min(1, aspect);
+  const all = (18 / PLATE_LENS) * Math.min(1, ratio);
+  const width = Math.min(1, Math.max(PLATE_MIN, own / all), 1 / tallOf(1));
+  const rest = side === 'front' ? turned : within(turned - 180);
+  const across = Math.tan(radians(Math.min(80, Math.max(-80, rest))));
+  // 往下看多少，地平线就在画面中间的上面多少。
+  const rise = (height - aimHeight) / distance / ((own / aspect) * 2);
+  const crop = {
+    x: 0.5 - across / (all * 2) - width / 2,
+    y: 0.5 - (0.5 - rise) * tallOf(width),
+    width,
+  };
+  return { side, crop: fitCrop(crop, tallOf) };
+}
+/** 和 @green-fruit/shared 的 PLATE_CROP_MIN 差不多，算出来的再小就太糊。 */
+const PLATE_MIN = 0.3;
+function fitCrop({ x, y, width }: PlateCrop, tallOf: (width: number) => number): PlateCrop {
+  const own = Math.min(width, 1 / tallOf(1));
+  const inside = (value: number, size: number) => Math.min(1 - size, Math.max(0, value));
+  const fine = (value: number) => Math.floor(value * 1000) / 1000;
+  return {
+    x: fine(inside(x, own)),
+    y: fine(inside(y, Math.min(1, tallOf(own)))),
+    width: fine(own),
+  };
 }
 
 /** 看舞台时要写明的。 */

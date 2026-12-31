@@ -28,6 +28,7 @@ export * from './images.ts';
 export * from './jobs.ts';
 export { levelAt } from './level.ts';
 export * from './media.ts';
+export * from './openings.ts';
 export * from './pack.ts';
 export * from './previz.ts';
 export * from './providers.ts';
