@@ -90,7 +90,7 @@ export const STEPS: readonly Step[] = [
         : episodeId
           ? episodeShotsPath(episodeId)
           : `/works/${workId}/episodes`,
-    owns: /^\/(episodes\/[^/]+\/shots|shots)(\/|$)/,
+    owns: /^\/(episodes\/[^/]+\/shots|scenes|shots)(\/|$)/,
     locked: needsConfirm,
     mark: ({ progress }) => {
       if (!progress || progress.shots.length === 0) return null;

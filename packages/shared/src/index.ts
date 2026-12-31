@@ -50,6 +50,7 @@ export * from './shot-texts.ts';
 export * from './shots.ts';
 export * from './sounds.ts';
 export * from './speech-timing.ts';
+export * from './stage.ts';
 export * from './text.ts';
 export * from './timeline.ts';
 export * from './usd.ts';

@@ -33,6 +33,8 @@ export interface BeforeRescript extends EpisodeRows {
   }[];
   /** 删掉的段上的白模。有白模之前存下的没有这一项。 */
   previzes?: { id: string; segment_id: string }[];
+  /** 各场的舞台。场删掉时跟着没有，撤销时放回来。有舞台之前存下的没有这一项。 */
+  stages?: Record<string, unknown>[];
 }
 
 export async function readRows(db: Kysely<Database>, episodeId: string): Promise<EpisodeRows> {
@@ -114,7 +116,7 @@ export async function whyNotUndo(
   if (hashOf(now) !== after_hash && hashOf(withoutNewColumns(before, now)) !== after_hash) {
     return { text: '之后又改过这一集，撤销会丢掉那些修改', place: null };
   }
-  const added = (table: 'shots' | 'segments' | 'lines') => {
+  const added = (table: 'scenes' | 'shots' | 'segments' | 'lines') => {
     const old = new Set(before[table].map((row) => row.id));
     return now[table].flatMap((row) => (old.has(row.id) ? [] : row.id));
   };
@@ -160,6 +162,16 @@ export async function whyNotUndo(
     if (previz) {
       const text = `换剧本时新加或分出来的内容，在镜头 ${previz.number} 上已经做了白模，撤销之后就没有了`;
       return { text, place: null };
+    }
+    const staged = await db
+      .selectFrom('stages')
+      .select('scene_id')
+      .where('scene_id', '=', anyOf(added('scenes')))
+      .where(sql<boolean>`save_id <> scene_id`)
+      .limit(1)
+      .executeTakeFirst();
+    if (staged) {
+      return { text: '换剧本时新加的一场已经摆了舞台，撤销之后就没有了', place: null };
     }
     // 换剧本时接着用了以前的一段，撤销会让它又不再用。
     const membersOf = ({ shots }: EpisodeRows, id: string) =>
@@ -215,7 +227,7 @@ export async function findUndoable(
       break;
     }
     found.push(before);
-    const { links: _, selections: __, previzes: ___, ...restored } = before;
+    const { links: _, selections: __, previzes: ___, stages: ____, ...restored } = before;
     state = restored;
   }
   return found;
@@ -265,6 +277,17 @@ export async function readLinks(
   const previzes = await sql<{ id: string; segment_id: string }>`
     select id, segment_id from previzes where segment_id = ${anyOf(segmentIds)}`.execute(db);
   return { links, selections: selections.rows, previzes: previzes.rows };
+}
+
+/** 这一集各场的舞台。 */
+export async function readStageRows(
+  db: Kysely<Database>,
+  episodeId: string,
+): Promise<Record<string, unknown>[]> {
+  const { rows } = await sql<{ row: Record<string, unknown> }>`
+    select to_jsonb(stages) as row from stages
+      where scene_id in (select id from scenes where episode_id = ${episodeId})`.execute(db);
+  return rows.map(({ row }) => row);
 }
 
 /** 换剧本会改的列，撤销时改回去。别的列没有变。 */
@@ -352,6 +375,10 @@ export async function restoreRows(
     update previzes set segment_id = old.segment_id
     from jsonb_to_recordset(${toJson(before.previzes ?? [])}) as old (id uuid, segment_id uuid)
     where previzes.id = old.id`.execute(trx);
+  if (before.stages && before.stages.length > 0) {
+    // 场还在的，舞台也还在，之后可能又摆过，不动。
+    await sql`${insertRows('stages', before.stages)} on conflict do nothing`.execute(trx);
+  }
   if (before.selections.length > 0) {
     await trx
       .insertInto('selections')

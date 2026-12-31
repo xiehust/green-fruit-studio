@@ -10,18 +10,21 @@ import {
 import { z } from 'zod';
 import { ApiError } from '../../errors.ts';
 import type { Call } from '../call.ts';
-import { readTool, type Tool, writeTool } from './tool.ts';
+import { SHOWN_STAGE, saveStage, stageInputSchema, viewStage } from './stage.ts';
+import { fromSchema, readTool, type Tool, writeTool } from './tool.ts';
 
 const HOW = '写法见 references/previz.md';
 
 export const previzTools: Tool[] = [
   readTool({
     name: 'view_previz',
-    title: '看白模',
+    title: '看白模和舞台',
     description:
-      '看镜头所在那一段的白模（定动作和运镜的 3D 小人动画）：拼成一张图的几帧，和它的代码、有哪几版。',
+      '填 shotId 看那一段的白模（定动作和运镜的 3D 小人动画）：几帧拼图、代码、有哪几版。填 sceneId 看那一场的舞台（人站哪里，每个镜头的机位和开场姿势）。',
     input: z.strictObject({
-      shotId: z.uuid(),
+      shotId: z.uuid().optional(),
+      sceneId: z.uuid().optional(),
+      from: fromSchema,
       times: z
         .array(z.number().min(0))
         .min(1)
@@ -30,7 +33,11 @@ export const previzTools: Tool[] = [
         .describe('看哪几秒，不填就平均取'),
       side: z.enum(PREVIZ_SIDES).optional().describe('不从镜头里看，在外面从这一边看，检查站位'),
     }),
-    run: async ({ call }, { shotId, times, side }) => {
+    run: async ({ call }, { shotId, sceneId, from, times, side }) => {
+      if (sceneId && !shotId) return viewStage(call, sceneId, from);
+      if (!shotId || sceneId) {
+        throw new ApiError(400, 'invalid_input', 'shotId 和 sceneId 要正好填一样');
+      }
       const { shot, previz } = await readOf(call, shotId);
       if (!previz.current) {
         return {
@@ -60,10 +67,10 @@ export const previzTools: Tool[] = [
 
   writeTool({
     name: 'save_previz',
-    title: '写白模',
-    description: `给镜头所在的那一段写白模，马上用上，网页跟着变；返回拼成一张图的几帧，不对就接着改。先读 references/previz.md。code 是整份；只改几个数时用 edits，在现在这一版里找到 from 换成 to。version 是换回第几版，0 是不用白模。三样填一样。`,
+    title: '写白模，摆舞台',
+    description: `填 shotId 是给那一段写白模，马上用上；返回几帧拼图，不对就接着改。先读 references/previz.md。code 是整份；只改几个数时用 edits，在这一版里找到 from 换成 to。version 是换回第几版，0 是不用白模。三样填一样。只填 stage 是摆一场的舞台，先读 references/stage.md，只写要改的。`,
     input: z.strictObject({
-      shotId: z.uuid(),
+      shotId: z.uuid().optional(),
       code: z.string().optional(),
       edits: z
         .array(z.strictObject({ from: z.string().min(1), to: z.string() }))
@@ -71,9 +78,16 @@ export const previzTools: Tool[] = [
         .max(30)
         .optional(),
       version: z.int().min(0).optional(),
+      stage: stageInputSchema.optional(),
     }),
-    run: async ({ call, activityId }, { shotId, code, edits, version }) => {
-      if ([code, edits, version].filter((one) => one !== undefined).length !== 1) {
+    shown: { stage: SHOWN_STAGE },
+    run: async ({ call, activityId }, { shotId, code, edits, version, stage }) => {
+      const parts = [code, edits, version, stage].filter((one) => one !== undefined);
+      if (stage && parts.length === 1 && !shotId) return saveStage({ call, activityId }, stage);
+      if (!shotId || stage) {
+        throw new ApiError(400, 'invalid_input', '写白模填 shotId，摆舞台只填 stage');
+      }
+      if (parts.length !== 1) {
         throw new ApiError(400, 'invalid_input', 'code、edits 和 version 要正好填一样');
       }
       const { shot, previz } = await readOf(call, shotId);

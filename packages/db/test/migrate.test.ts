@@ -59,6 +59,7 @@ test('同时执行和重复执行迁移都安全，已有数据保留', async ()
     '0035_location_sound',
     '0036_character_voices',
     '0037_speaking',
+    '0038_stages',
   ]);
 
   await db

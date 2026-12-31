@@ -23,6 +23,10 @@ export const shotPagePath = (shotId: string) => `/shots/${shotId}`;
 /** 一个镜头所在那一段的白模。 */
 export const previzPath = (shotId: string) => `${shotPagePath(shotId)}#previz`;
 
+/** 一场戏的舞台，可以直接选中一个镜头。 */
+export const stagePath = (sceneId: string, shotId?: string) =>
+  `/scenes/${sceneId}/stage${shotId ? `?shot=${shotId}` : ''}`;
+
 /** 一集的场和镜头：新建、调整先后和删除。 */
 export const episodeShotsPath = (episodeId: string) => `/episodes/${episodeId}/shots`;
 
@@ -168,6 +172,8 @@ export function agentPath(target: AgentTarget): string {
       return shotPagePath(target.shotId);
     case 'previz':
       return previzPath(target.shotId);
+    case 'stage':
+      return stagePath(target.id);
     case 'final':
       return finalPath(target.episodeId);
     case 'jobs':

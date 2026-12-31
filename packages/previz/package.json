@@ -7,6 +7,7 @@
     "./node": "./src/node.ts"
   },
   "dependencies": {
+    "@green-fruit/shared": "*",
     "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
     "quickjs-emscripten-core": "0.32.0"
   }

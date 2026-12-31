@@ -13,6 +13,7 @@ import {
   type Restored,
   type Shot,
   STYLE_TYPES,
+  type Stage,
   spentCents,
   type Viewing,
   type Work,
@@ -62,12 +63,18 @@ const WORK_LABELS = {
 const fields = newWorkInputSchema.shape;
 
 const TARGETS =
-  '打开哪里和要填的编号。work（workId）：作品设置，填预算；script（workId、scriptEpisodeId）：剧本页；settings（workId）：角色和地点；character、look、location（id）：其中一个；episode（episodeId，可加 shotId）：画布；shot（shotId）：分镜页；previz（shotId）：它的白模；final（episodeId）：成片页；jobs（workId）：生成记录；approval（id）：等他批准的一份';
+  '打开哪里和要填的编号。work（workId）：作品设置，填预算；script（workId、scriptEpisodeId）：剧本页；settings（workId）：角色和地点；character、look、location（id）：其中一个；episode（episodeId，可加 shotId）：画布；shot（shotId）：分镜页；previz（shotId）：它的白模；stage（id）：一场的舞台；final（episodeId）：成片页；jobs（workId）：生成记录；approval（id）：等他批准的一份';
 
 /** 剧本页看的是哪一集剧本，只写在地址里。 */
 function describeViewing(viewing: Viewing | null) {
-  const scriptEpisodeId = viewing && /\/script\?episode=([\da-f-]{36})/.exec(viewing.path)?.[1];
-  return scriptEpisodeId ? { ...viewing, scriptEpisodeId } : viewing;
+  if (!viewing) return null;
+  const scriptEpisodeId = /\/script\?episode=([\da-f-]{36})/.exec(viewing.path)?.[1];
+  const sceneId = /^\/scenes\/([\da-f-]{36})\/stage/.exec(viewing.path)?.[1];
+  return {
+    ...viewing,
+    ...(scriptEpisodeId ? { scriptEpisodeId } : {}),
+    ...(sceneId ? { sceneId } : {}),
+  };
 }
 
 export const workTools: Tool[] = [
@@ -299,7 +306,6 @@ export const workTools: Tool[] = [
           ),
         },
         required: ['page'],
-        additionalProperties: false,
       },
     },
     run: async ({ call }, { target, message }) => {
@@ -356,6 +362,9 @@ async function workOf(
   target: z.infer<typeof agentTargetSchema>,
 ): Promise<string> {
   if ('workId' in target) return (await call<Work>('GET', `/api/works/${target.workId}`)).id;
+  if (target.page === 'stage') {
+    return (await call<Stage>('GET', `/api/scenes/${target.id}/stage`)).workId;
+  }
   const url =
     target.page === 'episode' || target.page === 'final'
       ? `/api/episodes/${target.episodeId}`
