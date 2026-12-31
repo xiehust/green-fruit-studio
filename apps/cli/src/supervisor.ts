@@ -46,7 +46,7 @@ import {
   servicesIn,
   writeState,
 } from './state.ts';
-import { ensureSpeechModels } from './tools.ts';
+import { ensureSpeechModels, speechDownloadsOf } from './tools.ts';
 import { programVersion } from './version.ts';
 
 /** 已经有另一个在运行时的退出码。 */
@@ -209,7 +209,7 @@ export async function supervise(home: Home, { check = false } = {}): Promise<num
         console.log(`能用了：http://127.0.0.1:${state.port}`);
         // 上次没有下载成的，在旁边再试一次，不用等它。
         if (!check && isPackaged(home) && wantsSpeechModels(home)) {
-          void ensureSpeechModels(home, { directory: join(home.tools, 'speech.downloading') });
+          void ensureSpeechModels(home, { directory: speechDownloadsOf(home) });
         }
         await aborted(stop.signal);
       }

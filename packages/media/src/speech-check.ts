@@ -1,4 +1,9 @@
-import type { CheckedLine, SpeechCheck, TimeSpan } from '@green-fruit/shared';
+import {
+  type CheckedLine,
+  isShortLine,
+  type SpeechCheck,
+  type TimeSpan,
+} from '@green-fruit/shared';
 import { pinyin } from 'pinyin-pro';
 import type { Heard, HeardWord } from './ears.ts';
 
@@ -116,6 +121,8 @@ export function checkSpeech(
       line,
       own.map(({ heard: at, isSame }) => (isSame && at !== null ? heard[at]?.atMs : undefined)),
     );
+    // 大吼一声，听写只给出开口的时刻，人还在喊，所以至少到请它说完的时候。
+    const endMs = isShortLine(line.text) ? Math.max(placed.endMs, line.endMs) : placed.endMs;
     const next = lines[index + 1];
     return [
       {
@@ -123,7 +130,7 @@ export function checkSpeech(
         missed: own.map(({ char, isSame }) => (isSame ? '' : char)).join(''),
         ...{ total: own.length, wrong: own.filter(({ isSame }) => !isSame).length, wrongInRow },
         startMs: placed.startMs,
-        endMs: next ? Math.min(placed.endMs, Math.max(line.endMs, next.startMs)) : placed.endMs,
+        endMs: next ? Math.min(endMs, Math.max(line.endMs, next.startMs)) : endMs,
       },
     ];
   });

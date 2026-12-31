@@ -176,7 +176,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 只要现场声的，写明 `speaker_id is null`，不然会把重说的算进去。现在怎么样、能不能做由 `apps/api/src/revoicing.ts` 的 `draftVoices` 算，接在 `planSounds` 里；报价和提交时 `voices` 不能和 `fields`、`beds` 一起写。
   - 台词、几时说都照拍好的那条视频的快照，不读现在的；现在的改过就不让做。提示词里 `<d>` 以外只能有英文，语气用 `english.tones`，它不进视频的快照，所以不会让视频过期。
   - 听写和相似度由后台在 `apps/worker/src/revoicing.ts` 做，结果存 `heard_voices.speech`，**存的是量出来的，算不算有问题每次由 `judgeSpeech` 判断**，改界线不用重新听。`problems` 只有编号和数字，能写进给 agent 的说明；有台词内容的在 `details`，只放进 `data`。
-  - 核对没有过的由 `retryOnce` 自动换种子再做一次，`voice.isRetry` 记着是自动做的，不会再有第三次。改了它，记得批准时的说明也写着。
+  - 核对没有过的由 `retryOnce` 自动换种子再做一次，`voice.retryOf` 记着是照哪一条自动做的，不会再有第三次。主人听过选定的（`isKeptVoice`）不自动重做，自动重做的、补着核对以前的，也都不替换它，由 `readCombined` 去掉；他自己再点的才换。改了它，记得批准时的说明也写着。
   - 几个人的接成一条存在 `revoicings`，选哪几条在 `combineTakes`，成片用哪一条在 `readRevoiced`。放不放由 `final-cut.ts` 的 `applyVoices` 决定，主人选过的跟着 `soundId` 走，别处不另外判断。
   - 听写在单独的进程里（`packages/media/src/ears-child.ts`），用 `openEars` 打开，没有模型时是 `null`，要写成“没有核对”，不能当成核对过了。测试给假的 `openEars`，不用真的模型；换了模型或者对字的办法（`speech-check.ts`），拿真的片子重新量，数字写进 ADR。
   - 标准音做一段、定稿都只有主人能做（`apps/api/src/reference-voices.ts`），agent 只能看。

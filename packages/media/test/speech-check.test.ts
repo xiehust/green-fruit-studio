@@ -15,6 +15,7 @@ import {
 import { EAR_MODELS } from '../src/ear-models.ts';
 import { type HeardWord, openEars } from '../src/ears.ts';
 import { spokenIn } from '../src/location-sound.ts';
+import { measureQuietness } from '../src/quietness.ts';
 import { composeVoices, joinVoice } from '../src/reference-voice.ts';
 import { checkSpeech } from '../src/speech-check.ts';
 
@@ -70,6 +71,25 @@ test('字幕的时间：和请它说的差不多就照请它说的，差得多�
   // 晚了一秒才开口。
   expect(timeOf(words('末班车还有七分钟', 1500))).toEqual([1660, 3000]);
   expect(timeOf(words('班车还有七分', 1500))).toEqual([500, 2300]);
+  // 大吼一个字，听写只给出开口的时刻，字幕要留到请它喊完的时候。
+  const shout = { lineId: 'a', text: '长！', isOwn: true, startMs: 500, endMs: 2000 };
+  expect(check(words('长', 440), [shout]).lines[0]).toMatchObject({ startMs: 500, endMs: 2000 });
+  expect(check(words('长', 1200), [shout]).lines[0]).toMatchObject({ startMs: 1360, endMs: 2000 });
+});
+
+test('比标准音轻多少：只看正在说话的时候，停顿不算；一声没有的轻到底', async () => {
+  const voice = speak(3, { seconds: 2 });
+  const reference = await save('normal.wav', join(1, voice, 1));
+  const said = await save(
+    'said.wav',
+    join(1, voice, 1, worsen(voice, { volume: 0.1 }), 1, worsen(voice, { volume: 2 }), 2),
+  );
+  const spans = [1000, 4000, 7000, 9100].map((startMs) => ({ startMs, endMs: startMs + 1900 }));
+  const [same, faint, loud, silent] = await measureQuietness(said, reference, spans);
+  expect(Math.abs(same ?? 9)).toBeLessThanOrEqual(1);
+  expect(Math.abs((faint ?? 0) - 20)).toBeLessThanOrEqual(1);
+  expect(Math.abs((loud ?? 0) + 6)).toBeLessThanOrEqual(1);
+  expect(silent).toBeGreaterThan(60);
 });
 
 test('压小的视频：帧数和声音都不变，小得多', async () => {

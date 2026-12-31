@@ -127,6 +127,25 @@ const good: Ears = async () => ({
   words: [...words(FIRST, 600), ...words(SECOND, 4600)],
   alike: 0.78,
 });
+/** 漏了字，又不像。 */
+const bad: Ears = async (request) => ({
+  ...(await good(request)),
+  words: [...words('末班车还有', 600), ...words(SECOND, 4600)],
+  alike: 0.4,
+});
+/** 主人听过现在这一条，说就用它。 */
+async function keep() {
+  const { jobId, revoiced } = pictureOf(await readTimeline());
+  const soundId = revoiced?.soundId ?? '';
+  await saveFinal({ voices: [{ jobId, use: 'revoiced', soundId, lines: [] }] });
+  return soundId;
+}
+/** 现在用着的就是这一条，没有在另外做。 */
+async function expectUsed(soundId: string) {
+  expect(await readItem()).toMatchObject({ state: 'done', included: false, mediaId: soundId });
+  const { shots } = await readTimeline();
+  expect(shots[0]).toMatchObject({ voice: 'revoiced', picture: { soundId } });
+}
 
 test('先要有定稿的标准音：用配音接成，太短的说清；听过定稿才算，再做一段的先不用', async () => {
   await film();
@@ -236,11 +255,6 @@ test('一个人一条，照各自的标准音说；接成一条，核对过才�
   expect((await readItem())?.state).toBe('unchecked');
 
   // 有了模型就补着核对。漏了字、又不像的标出来，不放。
-  const bad: Ears = async (request) => ({
-    ...(await good(request)),
-    words: [...words('末班车还有', 600), ...words(SECOND, 4600)],
-    alike: 0.4,
-  });
   await stop();
   await check(bad);
   // 自动换个种子再做一次，每人一条。
@@ -391,4 +405,84 @@ test('一个人的没有做成，另一个的留着，再点只补他的；agent
   // 照他的声音重说过的角色不能删。
   const gone = await context.me.send('DELETE', `/api/characters/${speakers.second}`);
   expect(gone.statusCode).toBe(409);
+});
+
+test('主人听过、选定的，自动重做的合格了也不换掉它；他自己再点重做的，合格了才换', async () => {
+  await film();
+  await giveVoice(speakers.first);
+  await giveVoice(speakers.second);
+  await submit();
+  await becomes('unchecked');
+  await stop();
+  await check(bad);
+  // 正在自动重做的时候，主人听了现在这条，觉得对。
+  expect((await readItem())?.state).toBe('busy');
+  const kept = await keep();
+  await start();
+  await becomes('done');
+  await stop();
+  await check(good);
+  expect(voiceRequests()).toHaveLength(4);
+  await expectUsed(kept);
+  // 不选了，才用自动重做的那条。
+  await saveFinal({ voices: [] });
+  expect((await readItem())?.mediaId).not.toBe(kept);
+  await saveFinal({
+    voices: [
+      { jobId: pictureOf(await readTimeline()).jobId, use: 'revoiced', soundId: kept, lines: [] },
+    ],
+  });
+  await expectUsed(kept);
+
+  await start();
+  await submit({ remake: true });
+  await becomes('fallback');
+  await stop();
+  await check(good);
+  const { mediaId } = (await readItem()) ?? {};
+  expect(mediaId).not.toBe(kept);
+  await expectUsed(mediaId ?? '');
+});
+
+test('没有模型时选定的，后来补着核对没有过，不自动重做；以前那条核对合格了，也不换掉它', async () => {
+  await film();
+  await giveVoice(speakers.first);
+  await giveVoice(speakers.second);
+  await submit();
+  await becomes('unchecked');
+  await submit({ remake: true });
+  await becomes('unchecked');
+  await stop();
+  const kept = await keep();
+  // 新做好的先核对：选定的两条不好，以前的两条都好。
+  let asked = 0;
+  await check((request) => {
+    asked += 1;
+    return (asked <= 2 ? bad : good)(request);
+  });
+  expect([asked, voiceRequests().length]).toEqual([4, 4]);
+  await expectUsed(kept);
+});
+
+test('轻得像耳语的，字对、音色也像也不放；台词已经改过的，不再自动重做', async () => {
+  await film();
+  await giveVoice(speakers.first);
+  await giveVoice(speakers.second);
+  context.omni.state.replaceSound = await makeRecording({
+    ...{ seconds: 10, options: ['-af', 'volume=-25dB'] },
+  });
+  await submit();
+  await becomes('unchecked');
+  await stop();
+  const { me } = context;
+  const { lines } = await me.readShot(context.shot.id);
+  await me.saveShot(await me.readShot(context.shot.id), {
+    lines: lines.map((line, at) => (at === 0 ? { ...line, text: '还有八分钟。' } : line)),
+  });
+  await check(good);
+  await me.saveShot(await me.readShot(context.shot.id), { lines });
+  expect(await readItem()).toMatchObject({
+    ...{ state: 'doubtful', problem: expect.stringContaining('声音太轻，像耳语') },
+  });
+  expect((await readTimeline()).shots[0]?.voice).not.toBe('revoiced');
 });

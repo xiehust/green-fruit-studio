@@ -28,7 +28,13 @@ import { checkSocketPath } from '../src/postgres.ts';
 import { isDiskFull } from '../src/problem.ts';
 import { refuseRoot } from '../src/setup.ts';
 import tools from '../src/tools.json' with { type: 'json' };
-import { ensurePostgres, ensureSpeechModels, PLATFORMS, speechModelsOf } from '../src/tools.ts';
+import {
+  ensurePostgres,
+  ensureSpeechModels,
+  PLATFORMS,
+  speechDownloadsOf,
+  speechModelsOf,
+} from '../src/tools.ts';
 
 const run = promisify(execFile);
 vi.setConfig({ testTimeout: 90_000 });
@@ -260,7 +266,7 @@ plain(
         ...{ ...site.file, url: site.file.url.replace('tool.tar.xz', name) },
       }));
       const said: string[] = [];
-      const ensure = (options: { offline?: string; signal?: AbortSignal } = {}) =>
+      const ensure = (options: Partial<Parameters<typeof ensureSpeechModels>[1]> = {}) =>
         ensureSpeechModels(home, { files, say: (text) => said.push(text), ...options });
       expect(await ensure({ offline: directory })).toBe(false);
       expect(site.ranges).toHaveLength(0);
@@ -272,7 +278,9 @@ plain(
       expect(said.at(-1)).toContain('等得太久，先不等了');
       isBroken = false;
       const asked = site.ranges.length;
-      expect(await ensure()).toBe(true);
+      // 装好之后下载的目录就删掉，启动之后在另一个目录里接着下。
+      await rm(home.downloads, { recursive: true, force: true });
+      expect(await ensure({ directory: speechDownloadsOf(home) })).toBe(true);
       // 第一个上次已经下好。
       expect(site.ranges.length - asked).toBe(2);
       expect(readdirSync(speechModelsOf(home)).toSorted()).toEqual([

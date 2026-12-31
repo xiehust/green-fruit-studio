@@ -18,6 +18,11 @@ test('字对得上、像本人才算好；听错一个字不算，连着错两�
   expect(judge()).toEqual({ verdict: 'ok', problems: [], details: [] });
   expect(judge({ lines: [line({ wrong: 1, wrongInRow: 1, missed: '七' })] }).verdict).toBe('ok');
   expect(judge({ extra: '嗯' }).verdict).toBe('ok');
+  // 字都对，也像本人，但是轻得像耳语。
+  expect(judge({ lines: [line({ quieterDb: 9 })] }).verdict).toBe('ok');
+  expect(judge({ lines: [line({ quieterDb: 10 })] })).toMatchObject({
+    ...{ verdict: 'bad', problems: ['镜头 3 第 1 句声音太轻，像耳语'] },
+  });
   // 说得太短、量不准的不算不像。
   expect(judge({ alike: null }).verdict).toBe('ok');
 

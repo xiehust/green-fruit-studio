@@ -148,6 +148,8 @@ export async function ensureFfmpeg(
 /** 下载来的三个文件，按 tools.json 里的先后，各叫什么名字。 */
 const SPEECH_FILES = [EAR_MODELS.words, EAR_MODELS.tokens, EAR_MODELS.voice];
 export const speechModelsOf = (home: Home) => directoryOf(home, 'speech');
+/** 启动之后在旁边下载时放在这里。安装和更新时没有下完的也挪过来，因为 home.downloads 装好就删掉。 */
+export const speechDownloadsOf = (home: Home) => join(home.tools, 'speech.downloading');
 
 /**
  * 听写和认声音用的模型，核对重说的台词时用，见 ADR 0031。没有它别的都照常，所以没有下载成只说一声，返回 false，下次启动
@@ -186,15 +188,29 @@ export async function ensureSpeechModels(
       await rename(path, join(own, SPEECH_FILES[index] ?? fileNameOf(files[index] as Download)));
     }
     await rename(own, target);
+    await rm(speechDownloadsOf(home), { recursive: true, force: true }).catch(() => {});
     return true;
   } catch (error) {
     await rm(own, { recursive: true, force: true }).catch(() => {});
     if (existsSync(target)) return true;
+    // 挪不过去也没关系，只是启动之后从头下。
+    if (directory === home.downloads) await keepSpeechDownloads(home, files).catch(() => {});
     say(
       `听写用的模型没有下载好：${messageOf(error).split('\n')[0]}。别的都不影响，下次启动或者更新时再试；没有它，照角色声音重说的台词要你自己听一遍`,
     );
     return false;
   }
+}
+
+/** 已经有了的不动：可能是还在运行的旧的一版正在往里面下。 */
+async function keepSpeechDownloads(home: Home, files: readonly Download[]): Promise<void> {
+  const kept = speechDownloadsOf(home);
+  const made = files
+    .flatMap((file) => [fileNameOf(file), `${fileNameOf(file)}.part`])
+    .filter((name) => existsSync(join(home.downloads, name)));
+  if (existsSync(kept) || made.length === 0) return;
+  await mkdir(kept, { recursive: true, mode: 0o700 });
+  for (const name of made) await rename(join(home.downloads, name), join(kept, name));
 }
 
 async function pointTo(home: Home, { ffmpeg, ffprobe }: FfmpegPair): Promise<void> {

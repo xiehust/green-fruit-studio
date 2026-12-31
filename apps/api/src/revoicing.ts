@@ -1,5 +1,5 @@
 import type { Database } from '@green-fruit/db';
-import type { NewJob } from '@green-fruit/jobs';
+import { isKeptVoice, type NewJob } from '@green-fruit/jobs';
 import {
   isEnglish,
   isSoundStale,
@@ -60,13 +60,15 @@ async function readLineNames(
 
 /** 接好的一条，和它用的几条各自核对得怎么样。 */
 interface Combined extends Revoiced {
+  /** 用了哪几条，每人一条。 */
+  takeIds: string[];
   /** 主人听过，选了放它。 */
   isKept: boolean;
   /** 主人选了放别的：视频自己的声音，或者录音。 */
   isReplaced: boolean;
 }
 
-/** 这几个视频接好的，新的在前。 */
+/** 这几个视频接好的，新的在前。主人选定过的，程序自己做出来的别的不在里面。 */
 async function readCombined(
   db: Kysely<Database>,
   videoJobIds: readonly string[],
@@ -75,14 +77,7 @@ async function readCombined(
   const rows = await db
     .selectFrom('revoicings')
     .select(['source_job_id', 'take_ids', 'media_id', 'lines'])
-    // 主人听过、选了的，跟着这一条声音走：重新说的要另外听过。
-    .select(
-      sql<boolean>`exists (
-        select from final_cuts, jsonb_array_elements(final_cuts.settings -> 'voices') as choice
-        where final_cuts.work_id = revoicings.work_id and choice ->> 'use' = 'revoiced'
-          and choice ->> 'soundId' = revoicings.media_id::text
-      )`.as('kept'),
-    )
+    .select(isKeptVoice.as('kept'))
     .select(
       sql<boolean>`exists (
         select from final_cuts, jsonb_array_elements(final_cuts.settings -> 'voices') as choice
@@ -99,6 +94,7 @@ async function readCombined(
     .innerJoin('heard_voices as heard', 'heard.job_id', 'jobs.id')
     .select(['jobs.id', 'jobs.speaker_id', 'heard.speech'])
     .select(sql<string | null>`jobs.input #>> '{voice,referenceId}'`.as('reference_id'))
+    .select(sql<string | null>`jobs.input #>> '{voice,retryOf}'`.as('retry_of'))
     .where('jobs.id', '=', anyOf([...new Set(rows.flatMap((row) => row.take_ids))]))
     .execute();
   const takeOf = new Map(takes.map((take) => [take.id, take]));
@@ -109,13 +105,24 @@ async function readCombined(
     db,
     takes.flatMap(({ speech }) => speech?.lines.map(({ lineId }) => lineId) ?? []),
   );
-  const combined = rows.map((row) => {
+  /** 和主人选定的那条比，有没有他自己又点了重做的。程序自动重做的、补着核对以前的，都不算。 */
+  const isRemade = (row: { take_ids: string[] }, kept: { take_ids: string[] }) =>
+    row.take_ids.some((id) => {
+      const [take, before] = [
+        takeOf.get(id),
+        kept.take_ids.find((own) => takeOf.get(own)?.speaker_id === takeOf.get(id)?.speaker_id),
+      ];
+      return id > (before ?? '') && !kept.take_ids.includes(take?.retry_of ?? '');
+    });
+  const kept = rows.filter((row) => row.kept);
+  const usable = rows.filter((row) => row.kept || kept.every((one) => isRemade(row, one)));
+  const combined = usable.map((row) => {
     const own = row.take_ids.flatMap((id) => takeOf.get(id) ?? []);
     const judged = own.map(({ speech }) => judgeSpeech(speech, nameOf));
     const isOld = own.some((take) => approved.get(take.speaker_id ?? '')?.id !== take.reference_id);
     return {
       jobId: row.source_job_id,
-      ...{ soundId: row.media_id, lines: row.lines },
+      ...{ soundId: row.media_id, lines: row.lines, takeIds: row.take_ids },
       ...{ isKept: row.kept, isReplaced: row.replaced },
       verdict: worstOf(judged.map(({ verdict }) => verdict)),
       problems: judged.flatMap(({ problems }) => problems),
@@ -144,7 +151,7 @@ export async function readRevoiced(
     [...(await readCombined(db, videoJobIds))].flatMap(([jobId, all]) => {
       const own = pickCombined(all);
       if (!own) return [];
-      const { isKept: _, isReplaced: __, ...revoiced } = own;
+      const { isKept: _, isReplaced: __, takeIds: ___, ...revoiced } = own;
       return [[jobId, revoiced] as const];
     }),
   );
@@ -288,8 +295,7 @@ export async function draftVoices(
     const trouble = whyNotRedo(video) ?? whyNotVoice({ content, detail, lines, sounds, approved });
     const speakerIds = [...new Set(lines.map(({ characterId }) => characterId))];
     const made = takes.get(video?.id ?? '') ?? [];
-    const all = combined.get(video?.id ?? '') ?? [];
-    const picked = pickCombined(all);
+    const picked = pickCombined(combined.get(video?.id ?? ''));
     const states = speakerIds.map((speakerId) => {
       const own = made.filter((take) => take.speakerId === speakerId);
       const state = stateOfSpeaker(own, ({ voice, sounds: then }) => {
@@ -313,6 +319,13 @@ export async function draftVoices(
       now.every(
         ({ id, text }, at) => picked.lines[at]?.lineId === id && picked.lines[at].text === text,
       );
+    /** 选定之后他自己又重做过，没有换上。程序自动重做的不用提。 */
+    const isRemadeInVain = states.some(
+      ({ latest }) =>
+        latest &&
+        !picked?.takeIds.includes(latest.jobId) &&
+        !picked?.takeIds.includes(latest.voice.retryOf ?? ''),
+    );
     const isBusy = worst && (isSoundPending(worst.state) || worst.state === 'checking');
     const state: SoundState = isBusy
       ? worst.state
@@ -323,7 +336,7 @@ export async function draftVoices(
           ? 'replaced'
           : // 主人听过、选了的就算好了，几个人各自核对得怎样不再提。
             isUsed && picked.isKept
-            ? picked !== all[0]
+            ? isRemadeInVain
               ? 'fallback'
               : picked.isOld
                 ? 'stale'

@@ -312,8 +312,8 @@ export async function startOmni({
     return readFile(output);
   }
 
-  /** 画面不变，要重做的地方换成一片沙沙声，或者 state.replaceSound；保留的地方还是原来的声音。 */
-  async function remake({ redo, audioMask }: OmniRequest, output: string): Promise<Buffer> {
+  /** 画面不变，要重做的地方换成一片沙沙声，或者 state.replaceSound；照标准音说的和说话一样响。保留的地方还是原来的声音。 */
+  async function remake({ redo, audioMask, voice }: OmniRequest, output: string): Promise<Buffer> {
     if (!redo) throw new Error('不是重做声音的');
     const [source, sound] = [`${output}.source.mp4`, `${output}.wav`];
     await writeFile(source, redo.video);
@@ -334,7 +334,12 @@ export async function startOmni({
         ...['-i', source],
         ...(state.replaceSound
           ? ['-i', sound]
-          : ['-f', 'lavfi', '-i', `anoisesrc=amplitude=0.05:duration=${length}:sample_rate=32000`]),
+          : [
+              '-f',
+              'lavfi',
+              '-i',
+              `anoisesrc=amplitude=${voice ? 0.3 : 0.05}:duration=${length}:sample_rate=32000`,
+            ]),
         '-filter_complex',
         `[0:a]volume='if(${isGap},0,1)':eval=frame[kept];[1:a]apad,volume='if(${isGap},1,0)':eval=frame[made];[kept][made]amix=2:duration=first:normalize=0[all]`,
         ...['-map', '0:v:0', '-map', '[all]', '-c:v', 'copy', '-c:a', 'aac', '-ar', '32000'],

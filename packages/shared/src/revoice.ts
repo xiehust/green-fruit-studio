@@ -72,6 +72,8 @@ export interface CheckedLine extends TimeSpan {
   total: number;
   wrong: number;
   wrongInRow: number;
+  /** 比标准音轻多少分贝，更响的是负数。 */
+  quieterDb?: number;
 }
 /** 对一条重说的声音听写、量相似度的结果。只有这个人自己的几句。 */
 export interface SpeechCheck {
@@ -92,6 +94,11 @@ export const SAME_VOICE = 0.65;
 /** 听写自己也会错，所以错这么多以内的不算，但是连着错两个字的算。 */
 const WRONG_SHARE = 0.15;
 const WRONG_IN_ROW = 2;
+/**
+ * 比标准音轻这么多分贝，就像耳语：画面里嘴张得很小的，字和音色可能照样算对。真的机器上重说的 84 句，正常的最多轻 1 分贝，没
+ * 有音高的 10 句轻 11 到 30 分贝。
+ */
+export const WHISPER_DB = 10;
 /** 多出一个字，多半是把别的声音听成了字。 */
 const EXTRA_MAX = 1;
 
@@ -121,9 +128,11 @@ export function judgeSpeech(
   // 只听得懂中文，一个汉字都没有的对不了。
   const unread = lines.filter(({ total }) => total === 0);
   const hasExtra = [...extra].length > EXTRA_MAX;
+  const faint = lines.filter(({ quieterDb = 0 }) => quieterDb >= WHISPER_DB);
   const isOther = alike !== null && alike < SAME_VOICE;
   const problems = [
     ...wrong.map(({ lineId }) => `${numberOf(lineId)}像是漏了字或者说错了`),
+    ...faint.map(({ lineId }) => `${numberOf(lineId)}声音太轻，像耳语`),
     ...(hasExtra ? ['像是多说了台词里没有的话'] : []),
     ...(isOther
       ? [

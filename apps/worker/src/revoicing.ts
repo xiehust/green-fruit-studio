@@ -2,8 +2,13 @@ import { createReadStream } from 'node:fs';
 import { rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { RevoicingsTable } from '@green-fruit/db';
-import { submitJobs } from '@green-fruit/jobs';
-import { checkSpeech, composeVoices, inspectAudioVideo } from '@green-fruit/media';
+import { isKeptVoice, submitJobs } from '@green-fruit/jobs';
+import {
+  checkSpeech,
+  composeVoices,
+  inspectAudioVideo,
+  measureQuietness,
+} from '@green-fruit/media';
 import { type SoundInput, type VoiceInput, withSeed } from '@green-fruit/models';
 import {
   isShortLine,
@@ -12,7 +17,7 @@ import {
   type SpeechCheck,
   splitBySpeaker,
 } from '@green-fruit/shared';
-import type { Insertable } from 'kysely';
+import { type Insertable, sql } from 'kysely';
 import { type Context, isDatabaseError, messageOf } from './context.ts';
 
 /*
@@ -60,7 +65,9 @@ export async function checkTake(
       lines.map((line) => ({ ...line, isOwn: line.characterId === speakerId })),
       (atMs) => parts.findLast(({ startMs }) => startMs <= atMs)?.speakerId === speakerId,
     );
-    return { speech, problem: '' };
+    const gaps = await measureQuietness(sound, media.localPath(mediaId), speech.lines, signal);
+    const measured = speech.lines.map((line, at) => ({ ...line, quieterDb: gaps[at] ?? 0 }));
+    return { speech: { ...speech, lines: measured }, problem: '' };
   } catch (error) {
     if (signal.aborted || isDatabaseError(error)) throw error;
     console.error(`任务 ${id} 重说的台词没有核对成`, messageOf(error));
@@ -77,7 +84,7 @@ interface Take {
 
 /**
  * 核对没有过的，换一个种子自动再做一次：真的机器上，二十句里有一句会完全说成别人的声音，换个种子就好。只再做一次，还不行
- * 就等主人听。已经有好的、标准音换过、别处又做过的都不做。
+ * 就等主人听。已经有好的、标准音换过、台词改过、别处又做过的都不做，主人听过选定的也不做。
  */
 export async function retryOnce({ db }: Pick<Own, 'db'>, job: RevoicedJob): Promise<void> {
   const row = await db
@@ -90,7 +97,7 @@ export async function retryOnce({ db }: Pick<Own, 'db'>, job: RevoicedJob): Prom
     .executeTakeFirst();
   const input = job.input as SoundInput;
   const { voice } = input;
-  if (row?.kind !== 'sound' || !voice || voice.isRetry) return;
+  if (row?.kind !== 'sound' || !voice || voice.retryOf) return;
   if (judgeSpeech(row.speech, () => '').verdict !== 'bad') return;
   const others = await db
     .selectFrom('jobs')
@@ -116,6 +123,25 @@ export async function retryOnce({ db }: Pick<Own, 'db'>, job: RevoicedJob): Prom
   if (isDone || approved?.id !== voice.referenceId || !segmentId || !shotId || number === null) {
     return;
   }
+  const now = await db
+    .selectFrom('lines')
+    .innerJoin('shots', 'shots.id', 'lines.shot_id')
+    .select(['lines.id', 'lines.text'])
+    .where('shots.segment_id', '=', segmentId)
+    .execute();
+  const isSame =
+    now.length === voice.lines.length &&
+    now.every(({ id, text }) =>
+      voice.lines.some((line) => line.lineId === id && line.text === text),
+    );
+  const kept = await db
+    .selectFrom('revoicings')
+    .select('id')
+    .where('source_job_id', '=', job.sourceJobId)
+    .where(sql<boolean>`${job.id} = any(take_ids)`)
+    .where(isKeptVoice)
+    .executeTakeFirst();
+  if (!isSame || kept) return;
   const { model, model_label: label, simulated } = row;
   await submitJobs(db, {
     ...{ requestId: crypto.randomUUID(), workId: job.work_id, userId: row.created_by, agent: null },
@@ -127,7 +153,7 @@ export async function retryOnce({ db }: Pick<Own, 'db'>, job: RevoicedJob): Prom
           ...{ sourceJobId: job.sourceJobId, segmentId, shot: { id: shotId, number } },
           speakerId: job.speakerId,
         },
-        input: withSeed(row, { ...input, voice: { ...voice, isRetry: true as const } }),
+        input: withSeed(row, { ...input, voice: { ...voice, retryOf: job.id } }),
       },
     ],
   });
