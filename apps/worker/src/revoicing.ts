@@ -15,7 +15,7 @@ import {
   judgeSpeech,
   type RevoicedLine,
   type SpeechCheck,
-  splitBySpeaker,
+  type TimeSpan,
 } from '@green-fruit/shared';
 import { type Insertable, sql } from 'kysely';
 import { type Context, isDatabaseError, messageOf } from './context.ts';
@@ -41,34 +41,38 @@ const voiceOf = (input: object): VoiceInput =>
 /** 听写和台词对一遍，量像不像标准音。没有模型的不核对；做不成的写明原因，声音照样留着。 */
 export async function checkTake(
   { media, signal, openEars }: Own,
-  { id, input, speakerId }: RevoicedJob,
+  { id, input, speakerId, sourceJobId }: RevoicedJob,
   sound: string,
 ): Promise<{ speech: SpeechCheck | null; problem: string }> {
   const listen = openEars?.();
   if (!listen) return { speech: null, problem: '' };
   const { lines, mediaId } = voiceOf(input);
+  const reference = media.localPath(mediaId);
+  // 太短的不拿来比。一句长的都没有时是空的，就不看像不像。
+  const compared = lines.filter(
+    ({ characterId, text }) => characterId === speakerId && !isShortLine(text),
+  );
+  // 拍的时候就照标准音说的，几时说只是按字数估的。
+  const isEstimated = sourceJobId === id;
   try {
-    const heard = await listen(
-      {
-        path: sound,
-        reference: media.localPath(mediaId),
-        spans: lines
-          // 太短的不拿来比。一句长的都没有时是空的，就不看像不像。
-          .filter(({ characterId, text }) => characterId === speakerId && !isShortLine(text))
-          .map(({ startMs, endMs }) => ({ startMs, endMs })),
-      },
-      signal,
-    );
-    const parts = splitBySpeaker(
-      lines.map(({ characterId, ...line }) => ({ ...line, speakerId: characterId })),
-      Number.POSITIVE_INFINITY,
-    );
-    const speech = checkSpeech(
+    const listenTo = (spans: TimeSpan[]) => listen({ path: sound, reference, spans }, signal);
+    const heard = await listenTo(compared.map(timesOf));
+    let speech = checkSpeech(
       heard,
       lines.map((line) => ({ ...line, isOwn: line.characterId === speakerId })),
-      (atMs) => parts.findLast(({ startMs }) => startMs <= atMs)?.speakerId === speakerId,
+      { isEstimated },
     );
-    const gaps = await measureQuietness(sound, media.localPath(mediaId), speech.lines, signal);
+    const spans = compared.map((line) =>
+      timesOf(speech.lines.find(({ lineId }) => lineId === line.lineId) ?? line),
+    );
+    // 估得差得多时，量的那几段里可能是别人在说，照真的时间再量一次。
+    const isOff = spans.some(
+      ({ startMs, endMs }, at) =>
+        Math.abs(startMs - (compared[at]?.startMs ?? 0)) > OFF_MS ||
+        Math.abs(endMs - (compared[at]?.endMs ?? 0)) > OFF_MS,
+    );
+    if (isEstimated && isOff) speech = { ...speech, alike: (await listenTo(spans)).alike };
+    const gaps = await measureQuietness(sound, reference, speech.lines, signal);
     const measured = speech.lines.map((line, at) => ({ ...line, quieterDb: gaps[at] ?? 0 }));
     return { speech: { ...speech, lines: measured }, problem: '' };
   } catch (error) {
@@ -77,6 +81,9 @@ export async function checkTake(
     return { speech: null, problem: messageOf(error).slice(0, 500) };
   }
 }
+
+/** 估的时间差这么多以内，量相似度的那几段不用重新取。 */
+const OFF_MS = 250;
 
 /** 这一条是谁的声音。拍的时候就照标准音说的视频，写在请求里。现场声和别的视频没有。 */
 const SPEAKER = sql<string | null>`coalesce(
@@ -167,8 +174,9 @@ export async function retryOnce({ db }: Pick<Own, 'db'>, job: RevoicedJob): Prom
 }
 
 /**
- * 每个人都有了，就接成一条。每人用最新一条核对过没有问题的，没有这样的用最新的：重做得更差，不会把好的换掉。还缺人，或
- * 者选出来的正好已经接过，时间也没有变，返回 null。own 是刚核对完、还没有写进数据库的这一条。
+ * 每个人都有了，就接成一条。每人用最新一条核对过没有问题的，没有这样的用最新的：重做得更差，不会把好的换掉。还缺人时，拍
+ * 的时候就照标准音说的先把视频自己的声音记下，凑齐之前放它。没有要记的，或者选出来的正好已经接过，时间也没有变，返回
+ * null。own 是刚核对完、还没有写进数据库的这一条。
  */
 export async function combineTakes(
   { db, media, signal }: Own,
@@ -198,11 +206,13 @@ export async function combineTakes(
   ].toSorted((a, b) => (a.id < b.id ? 1 : -1));
   const isGood = ({ speech }: Take) => judgeSpeech(speech, () => '').verdict === 'ok';
   const speakers = [...new Set(lines.map(({ characterId }) => characterId))];
-  const picked = speakers.flatMap((speakerId) => {
+  const best = speakers.flatMap((speakerId) => {
     const all = takes.filter((take) => take.speakerId === speakerId);
     return all.find(isGood) ?? all[0] ?? [];
   });
-  if (picked.length < speakers.length) return null;
+  const isNative = job.sourceJobId === job.id;
+  if (best.length < speakers.length && !isNative) return null;
+  const picked = best.length === speakers.length ? best : takes.filter(({ id }) => id === job.id);
   const takeIds = picked.map(({ id }) => id);
   const existing = await db
     .selectFrom('revoicings')
@@ -211,12 +221,23 @@ export async function combineTakes(
     .execute();
   const same = existing.find((one) => one.take_ids.join() === takeIds.join());
 
+  const source = await db
+    .selectFrom('job_files as file')
+    .innerJoin('media_files as media', 'media.id', 'file.media_id')
+    .select('media.duration_ms')
+    .where('file.job_id', '=', job.sourceJobId)
+    .where('file.role', '=', 'result')
+    .executeTakeFirst();
   const spoken = inOrder(
     lines.map(({ lineId, text, characterId, startMs, endMs }) => {
       const take = picked.find(({ speakerId }) => speakerId === characterId);
-      const said = take?.speech?.lines.find((line) => line.lineId === lineId);
+      const said =
+        take?.speech?.lines.find((line) => line.lineId === lineId) ??
+        // 还没有照自己的标准音说过的，照他在视频里说的时候。
+        picked[0]?.speech?.others?.find((line) => line.lineId === lineId);
       return { lineId, text, characterId, ...(said ? timesOf(said) : { startMs, endMs }) };
     }),
+    source?.duration_ms ?? Number.POSITIVE_INFINITY,
   );
   const timed = spoken.map(({ lineId, text, startMs, endMs }) => ({
     ...{ lineId, text, startMs, endMs },
@@ -238,12 +259,14 @@ export async function combineTakes(
 const timesOf = ({ startMs, endMs }: { startMs: number; endMs: number }) => ({ startMs, endMs });
 /** 一句至少留这么长，见 packages/shared 的 SPOKEN_MIN_MS。 */
 const LINE_MIN_MS = 100;
-/** 几个人的时间是各量各的，前后可能差一点：后一句不早于前一句说完。 */
-function inOrder<Line extends RevoicedLine>(lines: Line[]): Line[] {
+/** 几个人的时间是各量各的，前后可能差一点：后一句不早于前一句说完。量出来的可能比视频还长一点，不超过它。 */
+function inOrder<Line extends RevoicedLine>(lines: Line[], totalMs: number): Line[] {
   let lastEndMs = 0;
-  return lines.map((line) => {
-    const startMs = Math.max(lastEndMs, line.startMs);
-    lastEndMs = Math.max(startMs + LINE_MIN_MS, line.endMs);
+  return lines.map((line, index) => {
+    // 后面每一句都要留得下。
+    const latest = totalMs - (lines.length - index) * LINE_MIN_MS;
+    const startMs = Math.max(lastEndMs, Math.min(latest, line.startMs));
+    lastEndMs = Math.max(startMs + LINE_MIN_MS, Math.min(latest + LINE_MIN_MS, line.endMs));
     return { ...line, startMs, endMs: lastEndMs };
   });
 }

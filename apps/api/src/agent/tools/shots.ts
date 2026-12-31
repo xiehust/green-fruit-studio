@@ -308,7 +308,7 @@ export const shotTools: Tool[] = [
         .nullable()
         .optional()
         .describe(
-          '给自部署 H3 看的英文，先写好中文再写。text 写全动作（几秒做什么，从这个镜头开头算）、站位、光线、景别和镜头怎样动（写了就只照它，size 和 cameraMove 不再加），sound 写要有的声音，tones 写每句的语气，重说台词时用；只写这两样就不填 text。提到的人要在 cast 里，或者这个镜头有他的画外音；只有称呼能用中文，不要引号和对白。整段没有台词、每个镜头都有，才拍得出声音；中文改了要重写',
+          '给自部署 H3 看的英文，先写好中文再写。text 写全动作（几秒做什么，从这个镜头开头算）、站位、光线、景别和镜头怎样动（写了就只照它，size 和 cameraMove 不再加），sound 写要有的声音，tones 写每句的语气，照标准音拍、重说台词时用；只写这两样就不填 text。提到的人要在 cast 里，或者这个镜头有他的画外音；只有称呼能用中文，不要引号和对白。整段没有台词、每个镜头都有，才拍得出声音；中文改了要重写',
         ),
       cast: fields.cast.describe('完整的一份'),
       lines: z
@@ -364,6 +364,14 @@ export const shotTools: Tool[] = [
         blocking !== undefined ||
         newLines !== undefined ||
         Object.values(rest).some((value) => value !== undefined);
+      /** 有台词的镜头，只改了要有的声音和语气。 */
+      const onlyHeard =
+        english != null && english.text === undefined && !hasOther && before.lines.length > 0;
+      const readExpired = async () =>
+        (await call<ShotJobs>('GET', `/api/shots/${shotId}/jobs`)).candidates.flatMap(
+          ({ jobId, expired }) => (expired ? [jobId] : []),
+        );
+      const expiredBefore = onlyHeard ? await readExpired() : [];
       const undo: UndoDraft[] = [];
       const settings = await readSettings(call, before.work.id);
       const names = namesIn(settings);
@@ -414,6 +422,9 @@ export const shotTools: Tool[] = [
               ),
             })
           : [];
+      // 锁着配音拍的用不上写的声音和语气；照标准音直接拍的用得上。
+      const isExpired =
+        onlyHeard && (await readExpired()).some((jobId) => !expiredBefore.includes(jobId));
       return {
         text: [
           '改好了。',
@@ -421,10 +432,11 @@ export const shotTools: Tool[] = [
             'english 提到了没有在这个镜头出场的角色，见 notInCast：在画面里的，先加进 cast；不在画面里的，改写成不提名字，不要加进 cast。',
           staleOf(after).length > 0 &&
             '英文的拍摄说明和现在的中文对不上了，不会拿去拍，要重写 english。',
-          // 有台词的锁着配音拍，用不上写的声音。
-          english && english.text === undefined && !hasOther && after.lines.length > 0
-            ? '只改了声音和语气，拍好的视频不会过期。要补声音，用 quote 的 sound 看。'
-            : '原来的候选可能过期了，用 read_shot 看；要重新生成先用 quote 报价。',
+          onlyHeard && !isExpired
+            ? '只改了声音和语气，拍好的视频没有因此过期。要补声音，用 quote 的 sound 看。'
+            : onlyHeard
+              ? '照标准音拍的，声音和语气是拍的时候用的，改了之后拍好的可能过期。只想换语气，不用重拍画面：请主人在候选里点“没影响，继续用”，再用 generate 的 sound: revoice_all 重说。'
+              : '原来的候选可能过期了，用 read_shot 看；要重新生成先用 quote 报价。',
         ]
           .filter(Boolean)
           .join(''),

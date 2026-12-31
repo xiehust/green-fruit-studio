@@ -1,7 +1,11 @@
 import type { Ears, HeardWord } from '@green-fruit/media';
 import {
+  applyVoices,
+  describeGaps,
+  type EpisodeCanvas,
   type EpisodeTimeline,
   englishSourceOf,
+  type FinalView,
   type ReferenceVoices,
   type Segment,
   type SegmentPreview,
@@ -10,6 +14,7 @@ import {
   type SoundQuote,
 } from '@green-fruit/shared';
 import { beforeEach, expect, test } from 'vitest';
+import { readSamples } from '../../../packages/media/src/audio-video.ts';
 import { connectAgent } from '../../../test/support/agent.ts';
 import { makeRecording } from '../../../test/support/recordings.ts';
 import { FULL_H3 } from '../../../test/support/vllm-omni.ts';
@@ -84,10 +89,55 @@ const quote = async (options: Partial<SoundOptions> = {}) =>
 const becomes = (state: string) =>
   expect.poll(async () => (await quote()).items[0]?.state, { timeout: 40_000 }).toBe(state);
 const lastRequest = () => [...context.omni.jobs.values()].at(-1)?.request;
-const words = (text: string, atMs: number): HeardWord[] =>
+const words = (text: string, atMs: number, eachMs = 200): HeardWord[] =>
   [...text.replace(/[，。？！]/g, '')].map((char, index) => ({
-    ...{ text: char, atMs: atMs + index * 200 },
+    ...{ text: char, atMs: atMs + index * eachMs },
   }));
+/** 成片页写的“还差什么”。 */
+async function readGaps() {
+  const { cut, timeline } = (
+    await context.me.send('GET', `/api/episodes/${context.shot.episode.id}/final`)
+  ).json<FinalView>();
+  return describeGaps(applyVoices(timeline, cut.voices).shots, cut);
+}
+/** 再加一个人，在后面说一句。 */
+async function addSpeaker(text: string) {
+  const { me } = context;
+  const latest = await readShot();
+  const other = await me.newCharacter(latest.work.id, '陈屿');
+  const [line] = latest.lines;
+  if (!line) throw new Error('没有台词');
+  const second = { ...line, id: crypto.randomUUID(), characterId: other.id, text };
+  await me.saveShot(latest, { durationMs: 8000, lines: [line, { ...second, offscreen: true }] });
+  await giveVoice(characterId);
+  await giveVoice(other.id);
+  await writeEnglish();
+}
+async function revoice() {
+  const { fingerprint } = await quote();
+  await context.me.post('/api/sounds', {
+    scope: { kind: 'segments', ids: [context.shot.segment.id] },
+    ...{ fields: false, beds: false, voices: true },
+    ...{ requestId: crypto.randomUUID(), fingerprint },
+  });
+}
+/** 一个人一种音高，听得出接成的一条里是谁。 */
+const tone = (hertz: number) =>
+  makeRecording({
+    seconds: (10 * hertz) / 330,
+    options: ['-af', `asetrate=${(44_100 * hertz) / 330},aresample=44100`],
+  });
+/** 每 0.1 秒是谁在说：1 是音高的那个人。 */
+async function readWho(mediaId: string): Promise<boolean[]> {
+  const samples = await readSamples(context.studio.media.localPath(mediaId), 16_000);
+  return Array.from({ length: Math.floor(samples.length / 1600) }, (_, at) => {
+    const part = samples.slice(at * 1600, (at + 1) * 1600);
+    const crossed = part.filter(
+      (one, index) => index > 0 && one >= 0 !== (part[index - 1] ?? 0) >= 0,
+    );
+    return crossed.length * 5 > 600;
+  });
+}
 async function check(ears: Ears) {
   const { db, media } = context.studio;
   const checks = createVoiceChecks({
@@ -260,7 +310,119 @@ test('两个人说话：先照话多的那个人的标准音拍，写明另一�
   const picture = (await readTimeline()).shots[0]?.picture;
   expect(picture).toMatchObject({ revoiced: { verdict: 'unchecked' } });
   const { rows } = await context.studio.pool.query(
-    'select cardinality(take_ids) as n from revoicings',
+    'select cardinality(take_ids) as n from revoicings order by id',
   );
-  expect(rows).toEqual([{ n: 2 }]);
+  // 凑齐之前是视频自己的，凑齐之后是两个人接成的。
+  expect(rows).toEqual([{ n: 1 }, { n: 2 }]);
+});
+
+test('两个人说话，前一个人说得比估的慢：请后一个人照真的时候开口，接起来一个字不少；凑齐之前先放视频自己的声音', async () => {
+  const SECOND = '你怎么现在才来？';
+  await addSpeaker(SECOND);
+  const { state } = context.omni;
+  state.replaceSound = await tone(330);
+  await start();
+  const video = await film();
+  await becomes('none');
+  // 还没有核对，也没有别的声音能放：放视频自己的，写明要去重说，不是去配音。
+  const first = (await readTimeline()).shots[0];
+  expect(first).toMatchObject({
+    voice: 'revoiced',
+    picture: { jobId: video.id, revoiced: { isNative: true, isPartial: true } },
+  });
+  expect(first?.picture).toMatchObject({ soundId: expect.any(String) });
+  const gaps = await readGaps();
+  expect(gaps).toContain('1 个镜头里还有人没有照自己的标准音说，不用配音，去照角色的声音重说');
+  expect(gaps).not.toContain('还没有配音');
+  expect((await quote()).items[0]).toMatchObject({ isPartial: true, isPlaying: true });
+
+  // 估的是 3.8 秒左右说完，真的说到 4.6 秒，后一个人 4.96 秒才开口。
+  await stop();
+  await check(async () => ({
+    ...{ words: [...words(TEXT, 140, 385), ...words(SECOND, 4800)], alike: 0.8 },
+  }));
+  state.replaceSound = await tone(880);
+  await start();
+  await revoice();
+  await becomes('unchecked');
+  const { rows } = await context.studio.pool.query(
+    "select input #> '{voice,lines}' as lines from jobs where kind = 'sound'",
+  );
+  const [slow, late] = rows[0].lines;
+  expect(slow.endMs).toBeGreaterThan(4500);
+  expect(late.startMs).toBe(4960);
+  await stop();
+  await check(async () => ({
+    ...{ words: [...words(TEXT, 140, 385), ...words(SECOND, 4800)], alike: 0.8 },
+  }));
+  expect((await quote()).items[0]).toMatchObject({ state: 'done', problem: '' });
+  expect(await readGaps()).not.toContain('标准音说');
+  const { picture } = (await readTimeline()).shots[0] ?? {};
+  const who = await readWho((picture?.kind === 'video' && picture.soundId) || '');
+  // 前一个人说完之前都是他的声音。
+  expect(who.slice(0, 45)).not.toContain(true);
+  expect(who.slice(50, 60)).not.toContain(false);
+});
+
+test('重说的开口太早，前一个人还没有说完：标成有问题，不算核对过，再说一遍就是', async () => {
+  const SECOND = '你怎么现在才来？';
+  await addSpeaker(SECOND);
+  await start();
+  await film();
+  await stop();
+  const native = [...words(TEXT, 140, 385), ...words(SECOND, 4800)];
+  await check(async () => ({ words: native, alike: 0.8 }));
+  await start();
+  await revoice();
+  await becomes('unchecked');
+  await stop();
+  await check(async () => ({
+    ...{ words: [...words(TEXT, 100, 200), ...words(SECOND, 3400)], alike: 0.8 },
+  }));
+  const [item] = (await quote()).items;
+  expect(item).toMatchObject({ state: 'doubtful', included: true, isPlaying: true });
+  expect(item?.problem).toBe('镜头 1 第 1 句还没有说完，后一个人就开口了，接起来会少半截');
+  expect(await readGaps()).toContain('核对没有过或者没有核对，请听一遍');
+});
+
+test('以前配过音的，照标准音拍好之后没有核对过：先放以前的配音，写明和嘴形对不上', async () => {
+  await record(await readShot(), 2);
+  await giveVoice(characterId);
+  await writeEnglish();
+  await start();
+  await film();
+  await becomes('unchecked');
+  expect((await readTimeline()).shots[0]?.voice).toBe('files');
+  expect(await readGaps()).toContain('先放以前的配音，和嘴形对不上，请听一遍');
+  expect((await quote()).items[0]?.isPlaying).toBeUndefined();
+});
+
+test('照标准音拍的也用得上语气：agent 只改语气时照实说会过期；拍失败了，画布上写明', async () => {
+  const agent = await connectAgent(context.studio);
+  await giveVoice(characterId);
+  await writeEnglish();
+  const readProgress = async () =>
+    (
+      await context.me.send('GET', `/api/episodes/${context.shot.episode.id}/canvas`)
+    ).json<EpisodeCanvas>().progress.shots[0];
+  await start();
+  context.omni.next('create', () => ({ status: 400, body: { detail: 'secret-in-message' } }));
+  await wait(await context.me.submitVideo(await readShot()), 'failed');
+  expect((await readProgress())?.failure).toMatchObject({ kind: 'video' });
+  await film();
+  const change = async (tone: string) => {
+    const { version, lines } = await readShot();
+    const tones = lines.map(({ id }) => ({ lineId: id, tone }));
+    return (
+      await agent.use('edit_shot', {
+        shotId: context.shot.id,
+        version,
+        english: { sound: 'cloth rustling', tones },
+      })
+    ).text;
+  };
+  expect(await change('calm')).toContain('照标准音拍的，声音和语气是拍的时候用的');
+  const [candidate] = (await context.me.shotJobs(context.shot.id)).candidates;
+  expect(candidate).toMatchObject({ expired: true });
+  await agent.leave();
 });

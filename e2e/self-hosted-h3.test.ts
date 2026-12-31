@@ -360,6 +360,14 @@ test('不先配音：选照标准音说，还差什么写在旁边、点得过�
   await page.goto(`/episodes/${episodeId}/final`);
   const voice = page.getByRole('group', { name: '台词的声音' });
   await expect(voice.getByText('视频的', { exact: true })).toBeVisible(SLOW);
+  // 还没有核对，先放以前的配音：写明和嘴形对不上，叫人选的那一项真的在那里。
+  await expect(page.getByRole('list', { name: '还差什么' })).toContainText(
+    '先放以前的配音，和嘴形对不上',
+  );
+  await page.getByRole('tab', { name: '声音' }).click();
+  await expect(page.getByRole('list', { name: '照角色的声音重说' })).toContainText(
+    '把台词的声音选成“视频的”',
+  );
   await page.goto(`/shots/${shotId}`);
   await openTab(page, '生成');
   await choose(way, '照配音拍');
@@ -367,4 +375,17 @@ test('不先配音：选照标准音说，还差什么写在旁边、点得过�
   await expect(page.getByRole('article', { name: '候选 1', exact: true })).not.toContainText(
     '可能过期',
   );
+  await choose(way, '跟作品：照标准音说');
+  await expect(panel(page)).toContainText('不用先配音');
+
+  // 改了台词，以前的配音也过期了：重新拍就行，不叫他先去重做配音。
+  await openTab(page, '画面和台词');
+  await page.getByLabel('台词原文').fill('末班车，还有八分钟。');
+  await expect(page.getByText('照标准音拍好之后再改，拍好的会标成可能过期')).toBeAttached();
+  await page.getByRole('button', { name: '保存', exact: true }).first().click();
+  await openTab(page, '生成');
+  const next = page.getByRole('region', { name: '下一步' });
+  await expect(next).toContainText('可能过期');
+  await expect(next).toContainText('按现在的内容再生成一个候选');
+  await expect(next).not.toContainText('配音');
 });

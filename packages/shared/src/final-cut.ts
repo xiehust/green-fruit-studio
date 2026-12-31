@@ -294,9 +294,9 @@ export function applyVoices(
     if (shot.picture.kind !== 'video' || !shot.picture.revoiced) continue;
     const { jobId, revoiced } = shot.picture;
     const choice = voiceChoiceOf(voices, shot);
-    // 不先配音拍的，没有别的声音能放：有问题也先放着，由 final-words.ts 写明要听。
-    const isOnly = sharingVideo(timeline.shots, jobId).every(({ lines }) =>
-      lines.every(({ speech }) => speech === null),
+    // 有一句没有配音，就没有别的声音能放：有问题也先放着，由 final-words.ts 写明要听。
+    const isOnly = sharingVideo(timeline.shots, jobId).some(({ lines }) =>
+      lines.some(({ speech }) => speech === null),
     );
     const isWanted =
       choice && choice.use !== 'revoiced' ? false : revoiced.verdict === 'ok' || isOnly;

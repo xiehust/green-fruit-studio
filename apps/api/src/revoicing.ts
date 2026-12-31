@@ -11,8 +11,8 @@ import {
 } from '@green-fruit/models';
 import {
   type BatchPlace,
-  type CheckedLine,
   completeEnglish,
+  findCutOff,
   type HeardLine,
   isShortLine,
   isSoundPending,
@@ -22,6 +22,7 @@ import {
   type SoundItem,
   type SoundState,
   type SpeechVerdict,
+  type TimeSpan,
   worstOf,
 } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
@@ -67,6 +68,8 @@ const SPEAKER = sql<string | null>`${VOICE} ->> 'speakerId'`;
 interface Combined extends Revoiced {
   /** 用了哪几条，每人一条。 */
   takeIds: string[];
+  /** 前一个人还没有说完，后一个人就开口的是哪几句，接起来会少半截。 */
+  cutOff: string[];
   /** 主人听过，选了放它。 */
   isKept: boolean;
   /** 主人选了放别的：视频自己的声音，或者录音。 */
@@ -100,6 +103,12 @@ async function readCombined(
     .select(['jobs.id', 'heard.speech', SPEAKER.as('speaker_id')])
     .select(sql<string | null>`${VOICE} ->> 'referenceId'`.as('reference_id'))
     .select(sql<string | null>`${VOICE} ->> 'retryOf'`.as('retry_of'))
+    .select(
+      sql<number>`(
+        select count(distinct line ->> 'characterId')::int
+        from jsonb_array_elements(${VOICE} -> 'lines') as line
+      )`.as('speakers'),
+    )
     .where('jobs.id', '=', anyOf([...new Set(rows.flatMap((row) => row.take_ids))]))
     .execute();
   const takeOf = new Map(takes.map((take) => [take.id, take]));
@@ -124,16 +133,27 @@ async function readCombined(
   const combined = usable.map((row) => {
     const own = row.take_ids.flatMap((id) => takeOf.get(id) ?? []);
     const judged = own.map(({ speech }) => judgeSpeech(speech, nameOf));
+    const cutOff = findCutOff(
+      row.lines.flatMap(({ lineId }) =>
+        own.flatMap(({ speech, speaker_id: speakerId }) =>
+          (speech?.lines ?? [])
+            .filter((line) => line.lineId === lineId)
+            .map((line) => ({ ...line, speakerId: speakerId ?? '' })),
+        ),
+      ),
+    );
+    const isNative = row.take_ids.join() === row.source_job_id;
     const isOld = own.some((take) => approved.get(take.speaker_id ?? '')?.id !== take.reference_id);
     return {
       jobId: row.source_job_id,
-      ...{ soundId: row.media_id, lines: row.lines, takeIds: row.take_ids },
+      ...{ soundId: row.media_id, lines: row.lines, takeIds: row.take_ids, cutOff },
       ...{ isKept: row.kept, isReplaced: row.replaced },
-      verdict: worstOf(judged.map(({ verdict }) => verdict)),
-      problems: judged.flatMap(({ problems }) => problems),
+      verdict: cutOff.length > 0 ? 'bad' : worstOf(judged.map(({ verdict }) => verdict)),
+      problems: [...judged.flatMap(({ problems }) => problems), ...describeCutOff(cutOff, nameOf)],
       details: judged.flatMap(({ details }) => details),
       ...(isOld ? { isOld: true as const } : {}),
-      ...(row.take_ids.join() === row.source_job_id ? { isNative: true as const } : {}),
+      ...(isNative ? { isNative: true as const } : {}),
+      ...(row.take_ids.length < (own[0]?.speakers ?? 1) ? { isPartial: true as const } : {}),
     };
   });
   return new Map(
@@ -145,8 +165,17 @@ async function readCombined(
 }
 
 const isUsable = ({ verdict, isKept }: Combined) => isKept || verdict === 'ok';
-/** 用哪一条：最新的能用的；都不能用时给最新的，由主人听过再决定。 */
-const pickCombined = (all: readonly Combined[] | undefined) => all?.find(isUsable) ?? all?.[0];
+/**
+ * 用哪一条：最新的能用的；都不能用时给最新的，由主人听过再决定。还有人没有照标准音说过的那一条，是凑齐之前先放着的，除非
+ * 主人选定了它。
+ */
+function pickCombined(all: readonly Combined[] | undefined): Combined | undefined {
+  const whole = (all ?? []).filter(({ isPartial }) => !isPartial);
+  return whole.find(isUsable) ?? all?.find(({ isKept }) => isKept) ?? whole[0] ?? all?.[0];
+}
+/** 接起来会少半截的几句。 */
+const describeCutOff = (lineIds: readonly string[], nameOf: (lineId: string) => string) =>
+  lineIds.map((id) => `${nameOf(id)}还没有说完，后一个人就开口了，接起来会少半截`);
 
 /** 这几个视频各用哪一条重说的。没有的不在里面。 */
 export async function readRevoiced(
@@ -157,7 +186,7 @@ export async function readRevoiced(
     [...(await readCombined(db, videoJobIds))].flatMap(([jobId, all]) => {
       const own = pickCombined(all);
       if (!own) return [];
-      const { isKept: _, isReplaced: __, takeIds: ___, ...revoiced } = own;
+      const { isKept: _, isReplaced: __, takeIds: ___, cutOff: ____, ...revoiced } = own;
       return [[jobId, revoiced] as const];
     }),
   );
@@ -302,6 +331,10 @@ export async function draftVoices(
     db,
     own.flatMap(({ segment }) => segment.shots.map(({ id }) => id)),
   );
+  const nameOf = await readLineNames(
+    db,
+    own.flatMap(({ content }) => content.shots.flatMap(({ lines }) => lines.map(({ id }) => id))),
+  );
   return own.map(({ segment, content }): Planned => {
     const video = videoOf.get(segment.segmentId);
     const detail = details.get(video?.id ?? '');
@@ -312,6 +345,9 @@ export async function draftVoices(
     const speakerIds = [...new Set(lines.map(({ characterId }) => characterId))];
     const made = takes.get(video?.id ?? '') ?? [];
     const picked = pickCombined(combined.get(video?.id ?? ''));
+    /** 每个人都照标准音说过的那一条。 */
+    const whole = picked?.isPartial ? undefined : picked;
+    const cutOff = whole?.isKept ? [] : (whole?.cutOff ?? []);
     const states = speakerIds.map((speakerId) => {
       const own = made.filter((take) => take.speakerId === speakerId);
       const state = stateOfSpeaker(own, ({ voice, sounds: then }) => {
@@ -323,24 +359,36 @@ export async function draftVoices(
           isSoundStale(toneOf(voice.lines), toneOf(lines))
         );
       });
-      return { speakerId, state, latest: own[0] };
+      const late = lines.flatMap((line) =>
+        line.characterId === speakerId && cutOff.includes(line.lineId) ? [line.lineId] : [],
+      );
+      const [latest] = own;
+      if (!latest || late.length === 0 || !['done', 'stale', 'fallback'].includes(state)) {
+        return { speakerId, state, latest };
+      }
+      // 自己说得都对，但是太慢，和后一个人叠着。
+      const problems = describeCutOff(late, nameOf);
+      return { speakerId, state: 'doubtful' as const, latest: { ...latest, problems } };
     });
     const worst = URGENT.map((state) => states.find((one) => one.state === state)).find(Boolean);
     const now = shots.flatMap((shot) => shot.lines);
-    /** 成片里正在放的：台词改过的不放。 */
-    const isUsed =
+    /** 台词改过的不放。 */
+    const isSame = (one: Combined) =>
+      one.lines.length === now.length &&
+      now.every(({ id, text }, at) => one.lines[at]?.lineId === id && one.lines[at].text === text);
+    const isUsed = whole !== undefined && isUsable(whole) && isSame(whole);
+    /** 成片里正在放的。有一句没有配音时没有别的声音能放，有问题也先放着，和 final-cut.ts 的 applyVoices 一样。 */
+    const isPlaying =
       picked !== undefined &&
-      isUsable(picked) &&
-      picked.lines.length === now.length &&
-      now.every(
-        ({ id, text }, at) => picked.lines[at]?.lineId === id && picked.lines[at].text === text,
-      );
+      isSame(picked) &&
+      !picked.isReplaced &&
+      (isUsable(picked) || now.some(({ id }) => !content.takes.get(id)?.current));
     /** 选定之后他自己又重做过，没有换上。程序自动重做的不用提。 */
     const isRemadeInVain = states.some(
       ({ latest }) =>
         latest &&
-        !picked?.takeIds.includes(latest.jobId) &&
-        !picked?.takeIds.includes(latest.voice.retryOf ?? ''),
+        !whole?.takeIds.includes(latest.jobId) &&
+        !whole?.takeIds.includes(latest.voice.retryOf ?? ''),
     );
     const isBusy = worst && (isSoundPending(worst.state) || worst.state === 'checking');
     const state: SoundState = isBusy
@@ -348,13 +396,13 @@ export async function draftVoices(
       : trouble && !isUsed
         ? 'blocked'
         : // 合格了，但是主人选了放别的：不能说正在用。
-          isUsed && picked.isReplaced
+          isUsed && whole.isReplaced
           ? 'replaced'
           : // 主人听过、选了的就算好了，几个人各自核对得怎样不再提。
-            isUsed && picked.isKept
+            isUsed && whole.isKept
             ? isRemadeInVain
               ? 'fallback'
-              : picked.isOld
+              : whole.isOld
                 ? 'stale'
                 : 'done'
             : (worst?.state ?? 'none');
@@ -399,11 +447,14 @@ export async function draftVoices(
         ...(about && about.details.length > 0 ? { details: about.details } : {}),
         place: trouble?.place ?? null,
         jobId: (worst?.latest ?? made[0])?.jobId ?? null,
-        mediaId: isUsed && !picked.isReplaced ? picked.soundId : null,
+        mediaId: isPlaying ? picked.soundId : null,
+        ...(isPlaying ? { isPlaying: true as const } : {}),
+        ...(picked?.isNative ? { isNative: true as const } : {}),
+        ...(picked?.isPartial ? { isPartial: true as const } : {}),
       },
       // 主人听过、留下的，不自动重做。
       toMake: jobsOf(
-        (isUsed && picked.isKept ? [] : states)
+        (isUsed && whole.isKept ? [] : states)
           .filter((one) => isToMake(one.state))
           .map(({ speakerId }) => speakerId),
       ),
@@ -440,8 +491,8 @@ interface VideoDetail {
   durationMs: number;
   shots: VideoInput['snapshot']['shots'];
   heard: HeardLine[] | null;
-  /** 拍的时候就照标准音说的，听写出来的时间。 */
-  spoken: CheckedLine[];
+  /** 拍的时候就照标准音说的，听写出来的时间，每个人的都在里面。照配音拍的是空的。 */
+  spoken: (TimeSpan & { lineId: string })[];
 }
 async function readVideoDetails(
   db: Kysely<Database>,
@@ -464,7 +515,7 @@ async function readVideoDetails(
       row.id,
       {
         ...{ durationMs: row.duration_ms ?? 0, shots: row.shots, heard: row.lines },
-        spoken: row.speech?.lines ?? [],
+        spoken: [...(row.speech?.lines ?? []), ...(row.speech?.others ?? [])],
       },
     ]),
   );
@@ -505,7 +556,9 @@ function linesOf(
     const from = Math.max(lastEndMs, Math.round(startMs));
     // 吼一两个字，配音常常只有 0.3 秒，画面里的嘴张得久得多，所以往后放宽，不碰到下一句和下一个镜头。
     const roomMs = Math.min(shotEndMs, durationMs, said[index + 1]?.startMs ?? Infinity) - 200;
-    const until = isShortLine(text) ? Math.max(endMs, Math.min(from + SHOUT_MS, roomMs)) : endMs;
+    // 只是按字数估的：前一句说得慢，把这一句推迟了，长短还照原来的。
+    const least = spoken.length > 0 ? from + endMs - startMs : endMs;
+    const until = isShortLine(text) ? Math.max(least, Math.min(from + SHOUT_MS, roomMs)) : least;
     lastEndMs = Math.min(durationMs, Math.max(from, Math.round(until)));
     return {
       ...{ lineId: id, characterId, text, offscreen, tone: tones.get(id)?.trim() ?? '' },

@@ -126,5 +126,9 @@ export const stillFails = (
 ): boolean => {
   const content = contents.get(segmentId);
   if (kind === 'speech' || stopped || hash === null || !content) return true;
-  return snapshotHash(content.snapshot) === hash;
+  return (
+    snapshotHash(content.snapshot) === hash ||
+    // 照标准音拍的，提交的是另一份。
+    (content.spoken !== null && snapshotHash(content.spoken) === hash)
+  );
 };

@@ -2,6 +2,7 @@ import {
   type CheckedLine,
   isShortLine,
   type SpeechCheck,
+  splitBySpeaker,
   type TimeSpan,
 } from '@green-fruit/shared';
 import { pinyin } from 'pinyin-pro';
@@ -86,13 +87,13 @@ const TO_END_MS = 220;
 const ON_TIME_MS = 250;
 
 /**
- * 对一条重说的声音。lines 是视频里的全部台词，按先后，isOwn 是这个人的，时间是请它说的；partOf 说的是一个时刻归不归
- * 这个人：别人的那几段最后不用他的声音，说错、多说都不管。
+ * 对一条重说的声音。lines 是视频里的全部台词，按先后，isOwn 是这个人的，时间是请它说的。别人的那几段最后不用他的声音，
+ * 说错、多说都不管。isEstimated 是请它说的时间只是按字数估的，照真的说的时候记。
  */
 export function checkSpeech(
   { words, alike }: Heard,
   lines: readonly (TimeSpan & { lineId: string; text: string; isOwn: boolean })[],
-  partOf: (atMs: number) => boolean,
+  { isEstimated = false }: { isEstimated?: boolean } = {},
 ): SpeechCheck {
   const heard = words.flatMap((word): (Sound & HeardWord)[] =>
     soundsOf(word.text).map((sound) => ({ ...word, ...sound })),
@@ -105,11 +106,23 @@ export function checkSpeech(
   }
   const wanted = lines.flatMap((line) => soundsOf(line.text).map((sound) => ({ ...sound, line })));
   const { pairs, extra } = align(wanted, heard);
-  const checked = lines.flatMap((line, index): CheckedLine[] => {
-    if (!line.isOwn) return [];
+  const compared = lines.map((line) => {
     const own = wanted.flatMap((one, at) =>
       one.line === line ? [{ ...one, ...(pairs[at] ?? { heard: null, isSame: false }) }] : [],
     );
+    const times = own.map(({ heard: at, isSame }) =>
+      isSame && at !== null ? heard[at]?.atMs : undefined,
+    );
+    return { line, own, isHeard: times[0] !== undefined, ...placeOf(line, times, isEstimated) };
+  });
+  const placed = compared.map(({ line, startMs, endMs, ...rest }, index) => {
+    const next = compared[index + 1];
+    // 后面留的那一点余地，不碰到真的听到的下一句。没有听出下一句的不截，不然他的话会少半截。
+    const latest = next?.isHeard ? Math.max(startMs + 1, next.startMs) : Number.POSITIVE_INFINITY;
+    return { ...rest, line, startMs, endMs: Math.min(endMs, latest) };
+  });
+  const checked = placed.flatMap(({ line, own, startMs, endMs }): CheckedLine[] => {
+    if (!line.isOwn) return [];
     let inRow = 0;
     let wrongInRow = 0;
     for (const { isSame } of own) {
@@ -117,40 +130,56 @@ export function checkSpeech(
       wrongInRow = Math.max(wrongInRow, inRow);
     }
     const said = own.flatMap(({ heard: at }) => (at === null ? [] : (heard[at] ?? [])));
-    const placed = placeOf(
-      line,
-      own.map(({ heard: at, isSame }) => (isSame && at !== null ? heard[at]?.atMs : undefined)),
-    );
-    // 大吼一声，听写只给出开口的时刻，人还在喊，所以至少到请它说完的时候。
-    const endMs = isShortLine(line.text) ? Math.max(placed.endMs, line.endMs) : placed.endMs;
-    const next = lines[index + 1];
     return [
       {
         ...{ lineId: line.lineId, said: said.map(({ char }) => char).join('') },
         missed: own.map(({ char, isSame }) => (isSame ? '' : char)).join(''),
         ...{ total: own.length, wrong: own.filter(({ isSame }) => !isSame).length, wrongInRow },
-        startMs: placed.startMs,
-        endMs: next ? Math.min(endMs, Math.max(line.endMs, next.startMs)) : endMs,
+        ...{ startMs, endMs },
       },
     ];
   });
+  const parts = splitBySpeaker(
+    placed.map(({ line, startMs, endMs }) => ({ speakerId: String(line.isOwn), startMs, endMs })),
+    Number.POSITIVE_INFINITY,
+  );
+  const isOwnPart = (atMs: number) =>
+    parts.findLast(({ startMs }) => startMs <= atMs)?.speakerId === 'true';
   return {
     lines: checked,
+    others: placed.flatMap(({ line, startMs, endMs }) =>
+      line.isOwn ? [] : [{ lineId: line.lineId, startMs, endMs }],
+    ),
     extra: extra
       .flatMap((at) => heard[at] ?? [])
-      .filter(({ atMs }) => partOf(atMs))
+      .filter(({ atMs }) => isOwnPart(atMs))
       .map(({ char }) => char)
       .join(''),
     alike,
   };
 }
 
-/** 一句实际几时说。第一个或最后一个字没有听出来的，那一头照请它说的时间。 */
-function placeOf(line: TimeSpan, times: readonly (number | undefined)[]): TimeSpan {
-  const [first, last] = [times[0], times.at(-1)];
+/**
+ * 一句实际几时说。第一个或最后一个字没有听出来的，那一头照请它说的时间，但是听得出还在说的那一段都算在里面。时间是估的
+ * 时，听到几时就是几时。
+ */
+function placeOf(
+  line: TimeSpan & { text: string },
+  times: readonly (number | undefined)[],
+  isEstimated: boolean,
+): TimeSpan {
+  const heard = times.filter((atMs) => atMs !== undefined);
+  const [first, last] = [heard[0], heard.at(-1)];
+  if (first === undefined || last === undefined) return timesOf(line);
   const near = (measured: number, asked: number) =>
-    Math.abs(measured - asked) <= ON_TIME_MS ? asked : Math.max(0, Math.round(measured));
-  const startMs = first === undefined ? line.startMs : near(first + TO_START_MS, line.startMs);
-  const endMs = last === undefined ? line.endMs : near(last + TO_END_MS, line.endMs);
-  return endMs > startMs ? { startMs, endMs } : { startMs: line.startMs, endMs: line.endMs };
+    !isEstimated && Math.abs(measured - asked) <= ON_TIME_MS
+      ? asked
+      : Math.max(0, Math.round(measured));
+  const [from, to] = [near(first + TO_START_MS, line.startMs), near(last + TO_END_MS, line.endMs)];
+  const startMs = times[0] === undefined ? Math.min(from, line.startMs) : from;
+  // 大吼一声，听写只给出开口的时刻，人还在喊，所以至少到请它说完的时候。
+  const isOpen = times.at(-1) === undefined || isShortLine(line.text);
+  const endMs = isOpen ? Math.max(to, line.endMs) : to;
+  return endMs > startMs ? { startMs, endMs } : timesOf(line);
 }
+const timesOf = ({ startMs, endMs }: TimeSpan): TimeSpan => ({ startMs, endMs });

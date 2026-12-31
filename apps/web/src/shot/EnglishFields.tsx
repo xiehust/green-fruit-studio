@@ -71,6 +71,8 @@ export function EnglishFields() {
   /** 从成片页的“声音”过来写声音。 */
   const isWanted = useLocation().hash === `#${ENGLISH_ID}`;
   const tones = english.tones ?? [];
+  const way = preview?.speaking;
+  const isOwn = way != null && (way.own ?? way.workDefault) === 'own';
   const isWritten = english.text !== '' || english.sound !== '' || tones.length > 0;
   // 只有认得它的模型才用得上。写过的总要看得到。
   if (!preview?.readsEnglish && !isWritten && !isWanted) return null;
@@ -88,7 +90,9 @@ export function EnglishFields() {
         <p className="hint">
           自部署的 H3 用英文拍得更准，景别和镜头怎样动也只照英文，不再另外加。
           {form.lines.length > 0
-            ? '这个镜头有台词，拍出来只有配音；要有的声音和语气在成片页补现场声、重说台词时用，可以只写这两样，拍好的视频不会过期。'
+            ? isOwn
+              ? '这一段照标准音说，画面、声音和语气都照这里的英文拍，要写齐；照标准音拍好之后再改，拍好的会标成可能过期。'
+              : '照配音拍时，拍出来只有配音；要有的声音和语气在成片页补现场声、重说台词时用，可以只写这两样，照配音拍好的视频不会过期。'
             : '整段没有台词、每个镜头都写齐了英文和声音时，会拍出打斗声、环境声；缺一样就没有声音。'}
           可以让 agent 写。
         </p>
@@ -146,7 +150,7 @@ export function EnglishFields() {
             }
             maxLength={ENGLISH_TONE_MAX_LENGTH}
             placeholder="quiet, holding back anger"
-            hint={`“${text}”照角色的声音重说时用。`}
+            hint={`“${text}”照标准音拍、照角色的声音重说时用。`}
           />
         ))}
       </div>

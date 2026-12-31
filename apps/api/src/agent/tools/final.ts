@@ -449,8 +449,15 @@ function voiceIn(
 
 /** 照标准音重说的那一条核对得怎么样。 */
 const VERDICTS = { ok: '核对过', bad: '核对没有过，要主人听', unchecked: '没有核对，要主人听' };
-const describeRevoiced = ({ verdict, problems, isOld }: Revoiced): string =>
-  [VERDICTS[verdict], ...problems, isOld && '照的是以前的标准音'].filter(Boolean).join('；');
+const describeRevoiced = ({ verdict, problems, isOld, isPartial }: Revoiced): string =>
+  [
+    VERDICTS[verdict],
+    ...problems,
+    isOld && '照的是以前的标准音',
+    isPartial && '还有人没有照自己的标准音说，用 generate 的 sound: revoice 重说，不用配音',
+  ]
+    .filter(Boolean)
+    .join('；');
 
 const defined = <T extends object>(fields: T) =>
   Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as {

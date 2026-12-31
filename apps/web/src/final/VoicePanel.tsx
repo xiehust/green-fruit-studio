@@ -74,7 +74,7 @@ export function VoicePanel({
   const auto = found[index];
   const shot = shots[index];
   if (!auto || shot?.picture.kind !== 'video' || shot.lines.length === 0) return null;
-  const { jobId, ownSoundId, videoMs, fromMs, revoiced } = shot.picture;
+  const { jobId, ownSoundId, videoMs, fromMs, revoiced, isNative: isFilmed } = shot.picture;
   if (!ownSoundId && !revoiced) return null;
   const sharing = sharingVideo(found, jobId);
   const choice = voiceChoiceOf(voices, shot);
@@ -146,9 +146,15 @@ export function VoicePanel({
       <Segmented label="台词的声音" value={use} options={options} onChange={choose} />
       <p className="hint">
         {use === 'auto' &&
-          (isNative && auto.voice === 'revoiced'
+          (auto.voice === 'revoiced' && isNative
             ? '拍的时候就照角色的标准音说，放的是视频自己的声音，里面连现场声都有。'
-            : FOUND[auto.voice])}
+            : auto.voice === 'revoiced' && revoiced?.verdict !== 'ok'
+              ? '照角色的标准音重说过。没有别的声音能放，所以先放着它。'
+              : isFilmed && !playsVideo(auto.voice)
+                ? hasFiles
+                  ? '拍的时候照标准音说，嘴形和以前的配音对不上。先放着以前的配音。'
+                  : '拍的时候照标准音说，不用配音。现在用不上视频的声音，先没有声音。'
+                : FOUND[auto.voice])}
         {use === 'auto' &&
           auto.hasExtraSound &&
           '里面还有一点别的声音，放一遍听听，不要的话选“只放录音”。'}
@@ -173,6 +179,11 @@ export function VoicePanel({
             </p>
           ))}
         </div>
+      )}
+      {revoiced?.isPartial && (
+        <p className="hint warn" role="status">
+          里面还有人没有照自己的标准音说，不用配音：到“声音”里照角色的声音重说，好了会自动接上。
+        </p>
       )}
       {revoiced?.isOld && (
         <p className="hint warn">重说之后，标准音又换过。要照新的再说一遍，在“声音”里重做。</p>

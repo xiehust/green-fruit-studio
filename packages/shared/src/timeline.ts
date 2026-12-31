@@ -401,6 +401,8 @@ export interface Revoiced {
   isOld?: true;
   /** 不是重说的：拍的时候就照标准音说，声音就是视频自己的，见 ADR 0032。 */
   isNative?: true;
+  /** 拍的时候只能带一个人的标准音，里面还有人没有照自己的标准音说过。这时声音就是视频自己的。 */
+  isPartial?: true;
 }
 
 /** 预演里一个镜头用什么画面。 */
@@ -422,6 +424,8 @@ export type TimelinePicture =
       ambience: Ambience | null;
       /** soundId 放多响，0 到 1。照原来那么响时不写。 */
       soundLevel?: number;
+      /** 拍的时候就照标准音说，嘴形照的不是配音，见 ADR 0032。 */
+      isNative?: true;
       /** 照角色的标准音重说的那一条。没有的不写。放不放由 applyVoices 决定。 */
       revoiced?: Revoiced;
       /** 给这个视频补的现场声，时间和视频一样，见 ADR 0030。没有补过的不写；照设置算过之后，不放的也不写。 */

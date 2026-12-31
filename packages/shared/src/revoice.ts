@@ -78,6 +78,8 @@ export interface CheckedLine extends TimeSpan {
 /** 对一条重说的声音听写、量相似度的结果。只有这个人自己的几句。 */
 export interface SpeechCheck {
   lines: CheckedLine[];
+  /** 别人的几句在这条声音里几时说。拍的时候就照标准音说的，要照这个请他们重说。 */
+  others?: (TimeSpan & { lineId: string })[];
   /** 台词以外多说的话。 */
   extra: string;
   /** 和标准音有多像，-1 到 1。话太短、量不准时为 null。 */
@@ -160,6 +162,19 @@ export const worstOf = (verdicts: readonly SpeechVerdict[]): SpeechVerdict =>
   verdicts.includes('bad') ? 'bad' : verdicts.includes('unchecked') ? 'unchecked' : 'ok';
 
 // ---- 接成一条 ----
+
+/** 前一个人说完和后一个人开口差这么多以内的不算叠着：听写的时间只准到这样。 */
+const OVERLAP_MS = 150;
+/** 几个人各说各的，接起来时前一个人还没有说完、后一个人就开口的，是哪几句。换人的地方会切掉他的后半截。 */
+export const findCutOff = (
+  lines: readonly (TimeSpan & { lineId: string; speakerId: string })[],
+): string[] =>
+  lines.flatMap(({ lineId, speakerId, endMs }, index) => {
+    const next = lines[index + 1];
+    return next && next.speakerId !== speakerId && endMs - next.startMs > OVERLAP_MS
+      ? [lineId]
+      : [];
+  });
 
 /** 重说之后，一句台词几时说。 */
 export interface RevoicedLine extends TimeSpan {

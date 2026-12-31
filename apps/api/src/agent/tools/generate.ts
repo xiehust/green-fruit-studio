@@ -368,7 +368,10 @@ function describeSounds({ items, problem, modelLabel }: SoundQuote): string {
   ].filter(Boolean);
   const voices = count('voice');
   const isSpeech = items.some(({ kind }) => kind === 'voice');
-  const unsure = items.filter(({ state }) => state === 'doubtful' || state === 'unchecked').length;
+  const doubtful = items.filter(({ state }) => state === 'doubtful' || state === 'unchecked');
+  const playing = doubtful.filter(({ isPlaying }) => isPlaying).length;
+  const unsure = doubtful.length - playing;
+  const partial = items.filter(({ isPartial }) => isPartial).length;
   const stuck = items.filter((item) => item.state === 'blocked').length;
   return [
     what.length > 0
@@ -380,6 +383,10 @@ function describeSounds({ items, problem, modelLabel }: SoundQuote): string {
           : '没有要补的。',
     unsure > 0 &&
       `有 ${unsure} 段说好了还没有用，请主人在成片页放一遍，他说对，用 edit_final 把 voice 改成 revoiced；不对就再说一遍。`,
+    playing > 0 &&
+      `有 ${playing} 段核对没有过或者没有核对，没有别的声音能放，成片里先放着，请主人在成片页听一遍，他说对，用 edit_final 把 voice 改成 revoiced；不对就再说一遍。`,
+    partial > 0 &&
+      `有 ${partial} 段照标准音拍好了，里面还有人没有照自己的标准音说，要重说才接得上，不用配音。`,
     stuck > 0 && `有 ${stuck} 条做不了，原因见 why，能做的先做。`,
   ]
     .filter(Boolean)

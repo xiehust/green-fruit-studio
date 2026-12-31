@@ -357,6 +357,7 @@ function pictureOf(
     const soundId = isHeard ? ownSoundId : null;
     const source = {
       ...{ jobId, mediaId, selected, simulated, expired, soundId, ownSoundId, ambience },
+      ...(video.isNative ? { isNative: true as const } : {}),
       ...(video.revoiced ? { revoiced: video.revoiced } : {}),
       ...video.field,
       ...(video.canAddField ? { canAddField: true as const } : {}),
