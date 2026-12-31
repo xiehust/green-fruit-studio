@@ -133,6 +133,8 @@ export async function startSandAi({
     outputDuration: undefined as number | null | undefined,
     /** 账户还没有开通的模型。 */
     closedModels: [] as string[],
+    /** MAGI-2.5 的参考视频收不收费。 */
+    chargesVideo: true,
   };
 
   const makeVideo = (duration: number) => {
@@ -155,7 +157,7 @@ export async function startSandAi({
   const usageOf = ({ model, parts, duration }: CreateBody) => {
     const count = (type: string) => parts.filter((part) => part.type === type).length;
     const videos = count('reference_video');
-    const isCharged = videos === 0 || model === 'magi-2-5';
+    const isCharged = videos === 0 || (model === 'magi-2-5' && state.chargesVideo);
     return {
       details: {
         inputImageCount: count('reference_image'),
@@ -494,6 +496,7 @@ export async function startSandAi({
         batchProgress: ['pending', 'running', 'finished'],
         outputDuration: undefined,
         closedModels: [],
+        chargesVideo: true,
         linkExpiresAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
       });
     },

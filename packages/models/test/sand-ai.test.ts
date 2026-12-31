@@ -468,6 +468,26 @@ test.each(MODES)(
   },
 );
 
+test.each(MODES)('MAGI-2.5，%s：说没有按参考视频收费时算 0 秒；没有这一项时不猜', async (mode) => {
+  const options = { model: 'magi-2-5', mode };
+  const usageWhen = async (inputVideoDuration: number | null | undefined) => {
+    const { providerJobId } = await submit(options);
+    const [endpoint, status] = mode === 'batch' ? ['batchResult', 'finished'] : ['query', ''];
+    fake.state.batchProgress = ['finished'];
+    fake.next(endpoint as 'query' | 'batchResult', ({ reply }) => {
+      const usage = { details: { outputVideoDuration: 5, inputVideoDuration } };
+      const output = { videoUrl: 'https://files.example.com/a.mp4', duration: 5 };
+      const row = { custom_id: 'job', task_id: '1', status: 'succeeded', output, usage };
+      reply(200, status ? `${JSON.stringify(row)}\n` : row);
+    });
+    const found = await vendor(options).query(providerJobId, signal, CONTEXT);
+    return found.status === 'succeeded' ? found.usage : found;
+  };
+  expect(await usageWhen(5)).toEqual({ seconds: 5, images: 0, videoSeconds: 5 });
+  expect(await usageWhen(null)).toEqual({ seconds: 5, images: 0, videoSeconds: 0 });
+  expect(await usageWhen(undefined)).toEqual({ seconds: 5, images: 0 });
+});
+
 test('没有开通 MAGI-2.5：写明去哪里开通，不会再交；批量要等轮到它时才知道，算失败', async () => {
   fake.state.closedModels = ['magi-2-5'];
   const error = await failureOf(submit({ model: 'magi-2-5' }));

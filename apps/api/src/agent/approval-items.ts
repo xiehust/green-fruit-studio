@@ -149,6 +149,17 @@ function speechEntry(base: Base, own: readonly RehearsedJob[]): Entry {
   ];
 }
 
+/** 照着哪一版白模拍。有的模型要为它另外收费，写明多少。不带的为空。 */
+export function describePreviz({
+  previz,
+  previzCents,
+  candidates,
+}: NonNullable<BatchItem['video']>): string {
+  if (previz === null) return '';
+  const each = candidates > 1 ? '每个候选' : '';
+  return `照着白模第 ${previz} 版${previzCents > 0 ? `（${each}另收 ${yuan(previzCents)}）` : ''}`;
+}
+
 function videoEntry(
   base: Base,
   { segmentId }: BatchItem,
@@ -165,7 +176,7 @@ function videoEntry(
         modeLabel,
         `${seconds} 秒`,
         images > 0 && `参考图 ${images} 张`,
-        video.previz !== null && `照着白模第 ${video.previz} 版`,
+        describePreviz(video),
         `${candidates} 个候选`,
         video.remake && '原来的可能过期，重做',
       ]
