@@ -231,6 +231,18 @@ test('正面的机位往外拖，越拖越远', async ({ page }) => {
     expect(now).toBeGreaterThan(last + 0.2);
     last = now;
   }
+  // 拖出图外、还没有松手的时候，也看得到它。
+  const box = await camera.boundingBox();
+  const map = await page.locator('.stand-top').boundingBox();
+  if (!box || !map) throw new Error('看不到机位');
+  const bottom = map.y + map.height;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2, bottom + 40, { steps: 5 });
+  const now = await camera.boundingBox();
+  expect(now?.y).toBeLessThan(bottom - 5);
+  expect(await far()).toBeGreaterThan(last + 0.5);
+  await page.mouse.up();
 });
 
 test('镜头页上拖好的站位不换；后来加的镜头提醒一声，点一下写好；有白模的写明照白模拍', async ({
