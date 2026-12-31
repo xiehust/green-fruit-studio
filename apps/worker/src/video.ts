@@ -313,9 +313,10 @@ const isUsage = (job: JobRow, usage: Partial<VideoUsage> | undefined): usage is 
   Number(usage?.images) >= 0 &&
   isVideoAsRequested(job, usage);
 
-/** 参考视频是我们发的，知道有多长。没有给时按我们发的算，不影响别的用量。 */
+/** 参考视频是我们发的，知道有多长。没有给时按我们发的算，不影响别的用量；0 是供应商说没有收它的钱。 */
 const isVideoAsRequested = (job: JobRow, usage: Partial<VideoUsage> | undefined) =>
   usage?.videoSeconds === undefined ||
+  usage.videoSeconds === 0 ||
   Math.abs(usage.videoSeconds - (requestedUsageOf(job).videoSeconds ?? 0)) <=
     USAGE_TOLERANCE_SECONDS;
 

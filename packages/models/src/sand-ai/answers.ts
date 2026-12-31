@@ -196,7 +196,8 @@ export function toStatus(body: Record<string, unknown>): VideoStatus {
         usage: {
           seconds: Number(output.duration ?? 0),
           images: 0,
-          // 按参考视频收费的模型才给。没有给时，由后台按请求的结算。
+          // null 是有参考视频、但没有按它收费。没有这一项时，由后台按请求的结算。
+          ...(videoSeconds === null ? { videoSeconds: 0 } : {}),
           ...(typeof videoSeconds === 'number' ? { videoSeconds } : {}),
         },
       };

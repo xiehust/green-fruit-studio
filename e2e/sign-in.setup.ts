@@ -13,9 +13,9 @@ async function addSandAi(page: Page) {
   const card = page.getByRole('region', { name: '视频候选' });
   await expect(card).toContainText('现在是模拟的');
   await card.getByRole('link', { name: '添加视频供应商' }).click();
-  await page.getByRole('link', { name: 'Sand.ai（MAGI-2 视频）' }).click();
+  await page.getByRole('link', { name: 'Sand.ai（MAGI-2、MAGI-2.5 视频）' }).click();
   await expect(
-    page.getByRole('heading', { name: '添加供应商：Sand.ai（MAGI-2 视频）' }),
+    page.getByRole('heading', { name: '添加供应商：Sand.ai（MAGI-2、MAGI-2.5 视频）' }),
   ).toBeVisible();
   await expect(page.getByText('会真的花钱', { exact: false }).first()).toBeVisible();
   await expect(page.getByLabel('接口地址')).toHaveCount(0);
@@ -47,7 +47,7 @@ async function addSandAi(page: Page) {
   // 已经加过，不能再加一个，直接用已有的。
   await page.getByRole('link', { name: '添加供应商' }).click();
   await expect(page.getByRole('link', { name: 'Sand.ai', exact: true })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Sand.ai（MAGI-2 视频）' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Sand.ai（MAGI-2、MAGI-2.5 视频）' })).toHaveCount(0);
 }
 
 for (const { name, url, session } of STUDIOS.filter((studio) => studio !== OPEN)) {

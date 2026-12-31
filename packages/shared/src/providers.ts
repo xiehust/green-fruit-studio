@@ -51,7 +51,7 @@ export const PROTOCOL_LABELS: Record<Protocol, string> = {
   openai: 'OpenAI 兼容',
   anthropic: 'Anthropic Messages',
   bedrock: 'Amazon Bedrock',
-  sand_ai: 'Sand.ai（MAGI-2 视频）',
+  sand_ai: 'Sand.ai（MAGI-2、MAGI-2.5 视频）',
   self_hosted_magi: '自部署 MAGI-2',
   self_hosted_h3: '自部署 MiniMax H3',
   self_hosted_h3_image: '自部署 H3-Image',
