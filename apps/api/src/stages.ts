@@ -88,7 +88,10 @@ export async function pickCandidates(
       const selected = jobIds.find((jobId) => jobId === selection?.jobId);
       const first = selected ?? jobIds[0];
       if (!content || !first) return [];
-      const isUnchanged = snapshotHash(content.snapshot) === hashes.get(first);
+      const hash = hashes.get(first);
+      const isUnchanged =
+        snapshotHash(content.snapshot) === hash ||
+        (content.spoken !== null && snapshotHash(content.spoken) === hash);
       const isSelected = selected !== undefined;
       return [{ id, jobIds, first, isSelected, isWithdrawn, isUnchanged, mediaIds }];
     },

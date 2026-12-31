@@ -11,6 +11,7 @@ import {
 } from '@green-fruit/models';
 import {
   type BatchPlace,
+  type CheckedLine,
   completeEnglish,
   type HeardLine,
   isShortLine,
@@ -58,6 +59,10 @@ async function readLineNames(
   return (id) => names.get(id) ?? '有一句已经删掉的台词';
 }
 
+/** 照着谁说的。重说的写在外面，拍的时候就照标准音说的（ADR 0032）写在请求里，那个视频自己就是那个人的一条。 */
+const VOICE = sql`coalesce(jobs.input -> 'voice', jobs.input #> '{request,voice}')`;
+const SPEAKER = sql<string | null>`${VOICE} ->> 'speakerId'`;
+
 /** 接好的一条，和它用的几条各自核对得怎么样。 */
 interface Combined extends Revoiced {
   /** 用了哪几条，每人一条。 */
@@ -92,9 +97,9 @@ async function readCombined(
   const takes = await db
     .selectFrom('jobs')
     .innerJoin('heard_voices as heard', 'heard.job_id', 'jobs.id')
-    .select(['jobs.id', 'jobs.speaker_id', 'heard.speech'])
-    .select(sql<string | null>`jobs.input #>> '{voice,referenceId}'`.as('reference_id'))
-    .select(sql<string | null>`jobs.input #>> '{voice,retryOf}'`.as('retry_of'))
+    .select(['jobs.id', 'heard.speech', SPEAKER.as('speaker_id')])
+    .select(sql<string | null>`${VOICE} ->> 'referenceId'`.as('reference_id'))
+    .select(sql<string | null>`${VOICE} ->> 'retryOf'`.as('retry_of'))
     .where('jobs.id', '=', anyOf([...new Set(rows.flatMap((row) => row.take_ids))]))
     .execute();
   const takeOf = new Map(takes.map((take) => [take.id, take]));
@@ -128,6 +133,7 @@ async function readCombined(
       problems: judged.flatMap(({ problems }) => problems),
       details: judged.flatMap(({ details }) => details),
       ...(isOld ? { isOld: true as const } : {}),
+      ...(row.take_ids.join() === row.source_job_id ? { isNative: true as const } : {}),
     };
   });
   return new Map(
@@ -196,15 +202,25 @@ async function readTakes(
   const rows = await db
     .selectFrom('jobs')
     .leftJoin('heard_voices as heard', 'heard.job_id', 'jobs.id')
-    .select(['jobs.id', 'jobs.source_job_id', 'jobs.speaker_id', 'jobs.status', 'jobs.problem'])
+    .select(['jobs.id', 'jobs.status', 'jobs.problem', SPEAKER.as('speaker_id')])
+    .select(sql<string>`coalesce(jobs.source_job_id, jobs.id)::text`.as('owner'))
     .select(['jobs.attempts', 'jobs.overdue_at', 'jobs.provider_status', 'jobs.stall'])
     .select(['heard.sound_id', 'heard.speech', 'heard.problem as trouble', 'heard.version'])
-    .select(sql<VoiceInput>`jobs.input -> 'voice'`.as('voice'))
-    .select(sql<string[]>`jobs.input -> 'sounds'`.as('sounds'))
-    .where('jobs.kind', '=', 'sound')
-    .where('jobs.speaker_id', 'is not', null)
+    .select(sql<VoiceInput>`${VOICE}`.as('voice'))
+    .select(sql<string[] | null>`jobs.input -> 'sounds'`.as('sounds'))
+    .select(
+      sql<string[]>`array(
+        select coalesce(shot #>> '{english,sound}', '')
+          from jsonb_array_elements(jobs.input #> '{snapshot,shots}') as shot)`.as('filmed_sounds'),
+    )
     .where('jobs.status', '<>', 'cancelled')
-    .where('jobs.source_job_id', '=', anyOf(videoJobIds))
+    .where(SPEAKER, 'is not', null)
+    .where((eb) =>
+      eb.or([
+        eb('jobs.source_job_id', '=', anyOf(videoJobIds)),
+        eb('jobs.id', '=', anyOf(videoJobIds)),
+      ]),
+    )
     .orderBy('jobs.created_at', 'desc')
     .orderBy('jobs.id', 'desc')
     .execute();
@@ -213,9 +229,9 @@ async function readTakes(
     rows.flatMap(({ speech }) => speech?.lines.map(({ lineId }) => lineId) ?? []),
   );
   const takes = rows.map((row) => ({
-    owner: row.source_job_id ?? '',
+    owner: row.owner,
     ...{ jobId: row.id, speakerId: row.speaker_id ?? '', status: row.status },
-    ...{ voice: row.voice, sounds: row.sounds, pending: pendingOf(row) },
+    ...{ voice: row.voice, sounds: row.sounds ?? row.filmed_sounds, pending: pendingOf(row) },
     problem: row.trouble || row.problem,
     isHeard: row.version !== null,
     hasSound: row.sound_id !== null,
@@ -424,6 +440,8 @@ interface VideoDetail {
   durationMs: number;
   shots: VideoInput['snapshot']['shots'];
   heard: HeardLine[] | null;
+  /** 拍的时候就照标准音说的，听写出来的时间。 */
+  spoken: CheckedLine[];
 }
 async function readVideoDetails(
   db: Kysely<Database>,
@@ -437,14 +455,17 @@ async function readVideoDetails(
     )
     .innerJoin('media_files as media', 'media.id', 'file.media_id')
     .leftJoin('heard_voices as heard', 'heard.job_id', 'jobs.id')
-    .select(['jobs.id', 'media.duration_ms', 'heard.lines'])
+    .select(['jobs.id', 'media.duration_ms', 'heard.lines', 'heard.speech'])
     .select(sql<VideoInput['snapshot']['shots']>`jobs.input #> '{snapshot,shots}'`.as('shots'))
     .where('jobs.id', '=', anyOf(jobIds))
     .execute();
   return new Map(
     rows.map((row) => [
       row.id,
-      { durationMs: row.duration_ms ?? 0, shots: row.shots, heard: row.lines },
+      {
+        ...{ durationMs: row.duration_ms ?? 0, shots: row.shots, heard: row.lines },
+        spoken: row.speech?.lines ?? [],
+      },
     ]),
   );
 }
@@ -469,10 +490,13 @@ async function readTones(
 
 /** 视频里的台词，照原来那条里开口和说完的时候。没有认出来的照排好的时间：锁着配音拍的不会推迟。 */
 function linesOf(
-  { shots, heard, durationMs }: VideoDetail,
+  { shots, heard, spoken, durationMs }: VideoDetail,
   tones: ReadonlyMap<string, string>,
 ): VoiceLine[] {
-  const places = new Map(heard?.map((line) => [line.lineId, likelyPlaceOf(line)]));
+  const places = new Map([
+    ...(heard ?? []).map((line) => [line.lineId, likelyPlaceOf(line)] as const),
+    ...spoken.map(({ lineId, startMs, endMs }) => [lineId, { startMs, endMs }] as const),
+  ]);
   let lastEndMs = 0;
   const said = scheduleLines(shots).flatMap(({ lines, endMs: shotEndMs }) =>
     lines.map((line) => ({ ...line, ...(places.get(line.id) ?? {}), shotEndMs })),

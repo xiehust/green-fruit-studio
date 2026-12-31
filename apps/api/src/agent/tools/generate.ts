@@ -69,7 +69,7 @@ const SCOPE_TEXT =
 const fields = {
   scope: batchScopeSchema.optional(),
   speech: z.boolean().default(true).describe('补齐还没有的配音'),
-  video: z.boolean().default(true).describe('补齐还没有的视频。台词要先有配音，所以可能要分两次'),
+  video: z.boolean().default(true).describe('补齐还没有的视频。照配音拍的要先有配音，可能要分两次'),
   remakeExpired: z.boolean().default(false).describe('可能过期的也再做一个'),
   candidates: z.int().min(1).max(BATCH_CANDIDATES_MAX).default(1).describe('每段出几个候选'),
   videoModel: z

@@ -5,7 +5,7 @@ import type { Kysely, Selectable } from 'kysely';
 import { anyOf } from './any-of.ts';
 import { readConsistently } from './consistent-read.ts';
 import { fingerprintOf } from './freshness.ts';
-import { readSegments, type SegmentContent } from './segments.ts';
+import { readSegments, type SegmentContent, snapshotToFilm } from './segments.ts';
 
 /**
  * 余额不足停下的视频，能不能在充值之后自动接着交。后台任务进程也用它（@green-fruit/api/held），所以这里只读
@@ -41,8 +41,14 @@ const DELETED = 'deleted';
 
 function keyNow(job: JobRow, content: SegmentContent | undefined): string {
   const model = videoModelOf(job);
-  if (!model || !content?.ready || content.speechProblems.length > 0) return UNAVAILABLE;
-  const { snapshot } = content;
+  if (
+    !model ||
+    !content?.ready ||
+    (!content.speaking.isUsed && content.speechProblems.length > 0)
+  ) {
+    return UNAVAILABLE;
+  }
+  const snapshot = snapshotToFilm(content);
   const { prompt, durationSeconds, materials } = model.prepare(snapshot).request;
   const imageIds = materials.flatMap((one) => (one.kind === 'image' ? [one.mediaId] : []));
   const audio = materials.some((one) => one.kind === 'audio');

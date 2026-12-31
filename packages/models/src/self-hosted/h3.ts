@@ -79,9 +79,10 @@ async function toForm(
   const { prompt, durationSeconds, aspectRatio, files, seed } = submission;
   const images = files.filter(({ role }) => role === 'reference_image');
   const videos = files.filter(({ role }) => role === 'reference_video');
-  const [source, ...rest] = files.filter(({ role }) => role === 'source_audio');
+  // 锁住的配音，或者只照着音色说的标准音，放在同一个字段里，靠写不写 audio_mode 分开。
+  const [source, ...rest] = files.filter(({ role }) => role.endsWith('_audio'));
   if (images.length + videos.length + (source ? 1 : 0) !== files.length || rest.length > 0) {
-    throw new RejectedError('自部署的 H3 现在只用参考图、白模和配音');
+    throw new RejectedError('自部署的 H3 现在只用参考图、白模和一段声音');
   }
   if (images.length === 0) throw new RejectedError('自部署的 H3 至少要有一张参考图');
   // 录音是普通的文字字段，不是文件，最多 1 MB，见 self-hosted-h3.ts 的 sampleRate。
@@ -97,7 +98,7 @@ async function toForm(
     ...(seed === undefined ? {} : { seed: String(seed) }),
     extra_params: JSON.stringify({
       ...{ task: 'ref2va', duration: durationSeconds, audio_flow_shift: 3 },
-      ...(sound ? { audio_mode: 'lock_source' } : {}),
+      ...(source?.role === 'source_audio' ? { audio_mode: 'lock_source' } : {}),
     }),
     ...(sound
       ? { audio_reference: JSON.stringify({ audio_url: `data:audio/wav;base64,${sound}` }) }

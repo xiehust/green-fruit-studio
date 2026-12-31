@@ -231,11 +231,13 @@ export const shotTools: Tool[] = [
               offscreen,
               pause: pauseMs / 1000,
               delivery: describeDelivery(delivery, text) || '自动',
-              speech: own?.pending
-                ? '正在生成'
-                : own?.take
-                  ? '有配音'
-                  : (own?.problem ?? '还没有配音'),
+              speech: preview.speaking?.isUsed
+                ? '照标准音说，不用配音'
+                : own?.pending
+                  ? '正在生成'
+                  : own?.take
+                    ? '有配音'
+                    : (own?.problem ?? '还没有配音'),
               takes: numbered(own?.takes ?? [])
                 .slice(0, 4)
                 .map(([number, take]) => ({

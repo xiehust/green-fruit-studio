@@ -38,6 +38,7 @@ import type {
   ShotEnglish,
   ShotSize,
   SourceLine,
+  Speaking,
   SpeechCheck,
   Stall,
   StyleType,
@@ -88,6 +89,8 @@ export interface WorksTable {
   video_model: Generated<string>;
   /** 默认的生成方式。 */
   video_mode: Generated<VideoMode>;
+  /** 有台词的镜头平常怎么拍，见 ADR 0032。 */
+  speaking: Generated<Speaking>;
   /** 从什么时候起，新拍好的视频自动补现场声。关着的为 null。 */
   fills_sound_since: ColumnType<Date | null, Date | null | undefined, Date | null>;
   /** 最近一次分给镜头的编号。 */
@@ -254,6 +257,8 @@ export interface SegmentsTable {
   blocking: Generated<string>;
   /** 单独选的视频模型。null 表示用作品的默认模型。 */
   video_model: string | null;
+  /** 单独选的拍法。null 表示照作品的。 */
+  speaking: ColumnType<Speaking | null, Speaking | null | undefined, Speaking | null>;
   /** 合成一段或拆开之后，不再用的段原来的镜头，按先后。正在用的为 null。 */
   retired_shots: ColumnType<string[] | null, string[] | null | undefined>;
   /** video_model 是合成一段时由程序定的，不是人选的。 */

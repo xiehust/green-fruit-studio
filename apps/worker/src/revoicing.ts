@@ -9,7 +9,7 @@ import {
   inspectAudioVideo,
   measureQuietness,
 } from '@green-fruit/media';
-import { type SoundInput, type VoiceInput, withSeed } from '@green-fruit/models';
+import { type SoundInput, type VideoInput, type VoiceInput, withSeed } from '@green-fruit/models';
 import {
   isShortLine,
   judgeSpeech,
@@ -21,7 +21,8 @@ import { type Insertable, sql } from 'kysely';
 import { type Context, isDatabaseError, messageOf } from './context.ts';
 
 /*
- * 照角色的标准音重说之后，见 ADR 0031：听写核对一遍，再把几个人的接成一条。
+ * 照角色的标准音重说之后，见 ADR 0031：听写核对一遍，再把几个人的接成一条。拍的时候就照标准音说的（ADR 0032）也一样，
+ * 那个视频自己就是那个人的一条，sourceJobId 就是它自己。
  */
 
 type Own = Pick<Context, 'db' | 'media' | 'signal' | 'openEars'>;
@@ -33,7 +34,9 @@ export interface RevoicedJob {
   speakerId: string;
 }
 
-const voiceOf = (input: object) => (input as SoundInput).voice as VoiceInput;
+/** 照着谁说、说哪几句。重说的写在外面，拍的时候就照着说的写在请求里。 */
+const voiceOf = (input: object): VoiceInput =>
+  (input as SoundInput).voice ?? ((input as VideoInput).request.voice as VoiceInput);
 
 /** 听写和台词对一遍，量像不像标准音。没有模型的不核对；做不成的写明原因，声音照样留着。 */
 export async function checkTake(
@@ -74,6 +77,10 @@ export async function checkTake(
     return { speech: null, problem: messageOf(error).slice(0, 500) };
   }
 }
+
+/** 这一条是谁的声音。拍的时候就照标准音说的视频，写在请求里。现场声和别的视频没有。 */
+const SPEAKER = sql<string | null>`coalesce(
+  jobs.speaker_id::text, jobs.input #>> '{request,voice,speakerId}')`;
 
 interface Take {
   id: string;
@@ -172,9 +179,12 @@ export async function combineTakes(
   const rows = await db
     .selectFrom('jobs')
     .innerJoin('heard_voices as heard', 'heard.job_id', 'jobs.id')
-    .select(['jobs.id', 'jobs.speaker_id', 'heard.sound_id', 'heard.speech', 'jobs.created_at'])
-    .where('jobs.source_job_id', '=', job.sourceJobId)
-    .where('jobs.speaker_id', 'is not', null)
+    .select(['jobs.id', 'heard.sound_id', 'heard.speech'])
+    .select(SPEAKER.as('speaker_id'))
+    .where((eb) =>
+      eb.or([eb('jobs.source_job_id', '=', job.sourceJobId), eb('jobs.id', '=', job.sourceJobId)]),
+    )
+    .where(SPEAKER, 'is not', null)
     .where('jobs.id', '<>', job.id)
     .where('jobs.status', '=', 'succeeded')
     .where('heard.sound_id', 'is not', null)

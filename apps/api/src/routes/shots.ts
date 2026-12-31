@@ -11,6 +11,7 @@ import {
   type Shot,
   segmentChangesSchema,
   shotChangesSchema,
+  speakingChoiceSchema,
   storedDelivery,
   videoModelChoiceSchema,
 } from '@green-fruit/shared';
@@ -171,6 +172,29 @@ export function shotRoutes(
     const latest = await findSegment(db, id);
     if (numUpdatedRows === 0n) {
       const message = '视频模型刚在别处换过，没有更换。请看过现在选的再决定';
+      throw new ApiError(409, 'version_conflict', message, { latest });
+    }
+    return latest;
+  });
+
+  app.post('/api/segments/:id/speaking', async (request): Promise<Segment> => {
+    const { id } = idParamsSchema.parse(request.params);
+    const { speaking, replaces } = speakingChoiceSchema.parse(request.body);
+    const { numUpdatedRows } = await db
+      .updateTable('segments')
+      .set({ speaking })
+      .where('id', '=', id)
+      .where('retired_shots', 'is', null)
+      .where((eb) =>
+        eb.or([
+          eb('speaking', 'is not distinct from', replaces),
+          eb('speaking', 'is not distinct from', speaking),
+        ]),
+      )
+      .executeTakeFirst();
+    const latest = await findSegment(db, id);
+    if (numUpdatedRows === 0n) {
+      const message = '拍的方式刚在别处换过，没有更换。请看过现在选的再决定';
       throw new ApiError(409, 'version_conflict', message, { latest });
     }
     return latest;

@@ -15,6 +15,7 @@ import {
 } from '@green-fruit/media';
 import { keptSpans, type SoundInput, type SpeechInput, type VideoInput } from '@green-fruit/models';
 import { type HeardLine, heardAs } from '@green-fruit/shared';
+import { sql } from 'kysely';
 import { type Context, isDatabaseError, messageOf } from './context.ts';
 import { checkTake, combineTakes, type RevoicedJob, retryOnce } from './revoicing.ts';
 
@@ -76,7 +77,10 @@ async function checkNext(context: Checked): Promise<void> {
         ...(context.openEars?.()
           ? [
               eb.and([
-                eb('jobs.speaker_id', 'is not', null),
+                eb.or([
+                  eb('jobs.speaker_id', 'is not', null),
+                  sql<boolean>`jobs.input #> '{request,voice}' is not null`,
+                ]),
                 eb('heard.speech', 'is', null),
                 eb('heard.sound_id', 'is not', null),
                 eb('heard.problem', '=', ''),
@@ -91,7 +95,10 @@ async function checkNext(context: Checked): Promise<void> {
     .executeTakeFirst();
   if (!job || signal.aborted) return;
 
-  const { source_job_id: sourceJobId, speaker_id: speakerId } = job;
+  // 拍的时候就照标准音说的，这个视频自己就是那个人的一条。
+  const native = job.kind === 'video' ? (job.input as VideoInput).request.voice : undefined;
+  const sourceJobId = native ? job.id : job.source_job_id;
+  const speakerId = native?.speakerId ?? job.speaker_id;
   if (sourceJobId && speakerId) {
     try {
       const own = { ...job, sourceJobId, speakerId };

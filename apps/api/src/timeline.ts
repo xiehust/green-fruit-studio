@@ -102,7 +102,8 @@ export async function readTimelineIn(
     [...contents].map(([segmentId, content]) => [
       segmentId,
       voiceOf(
-        videos.get(segmentId) ?? null,
+        // 照标准音说的不和配音比，怎么放由 revoiced 决定。
+        videos.get(segmentId)?.isNative ? null : (videos.get(segmentId) ?? null),
         content.shots.map(({ id, durationMs, lines }) => ({
           id,
           durationMs,
@@ -227,6 +228,8 @@ interface SegmentVideo {
   /** 补的现场声。没有补过的为空。 */
   field: { fieldId?: string; fieldTalks?: true };
   canAddField: boolean;
+  /** 拍的时候就照标准音说，不用配音。 */
+  isNative: boolean;
   /** 照角色的标准音重说的。没有的为 undefined。 */
   revoiced: Revoiced | undefined;
 }
@@ -286,6 +289,7 @@ async function readVideos(
         extraMs: row.extra_ms ?? 0,
         soundId: row.sound_id,
         canAddField: canAddField(row),
+        isNative: row.request.voice !== undefined,
         field: fields.get(jobId) ?? {},
         revoiced: revoiced.get(jobId),
         ambience:

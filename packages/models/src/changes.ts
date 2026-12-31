@@ -73,7 +73,9 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
   if (isUnchanged(before, after)) return [];
   const changes: DetectedChange[] = [];
   const [old, now] = hideTogether(before.segment, after.segment);
-  const usesSound = after.segment.shots.every(({ lines }) => lines.length === 0);
+  /** 不用配音、照标准音拍的，声音和画面一起出来，配音换不换都不影响它。 */
+  const isSpoken = before.segment.voice !== undefined;
+  const usesSound = isSpoken || after.segment.shots.every(({ lines }) => lines.length === 0);
   /** 比较换掉称呼之后的文字，显示时用原来的。 */
   const text = (
     key: string,
@@ -130,7 +132,21 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
   compareLooks();
   compareShots();
   comparePreviz();
+  compareVoice();
   return changes;
+
+  function compareVoice() {
+    const [was, is] = [a.voice, b.voice];
+    if (!was || was.referenceId === is?.referenceId) return;
+    const isSame = was.characterId === is?.characterId;
+    changes.push({
+      key: 'voice',
+      value: is?.referenceId ?? '',
+      what: isSame ? `${nameOf(was.characterId)}的标准音换了` : '拍的时候照谁的标准音说变了',
+      before: nameOf(was.characterId),
+      after: is ? nameOf(is.characterId) : '',
+    });
+  }
 
   function comparePlaces() {
     if (before.location.ownerId !== after.location.ownerId) {
@@ -493,7 +509,7 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
       if (lines.some(({ id }) => id === line.id)) continue;
       const key = `line:${line.id}`;
       const twin = again.get(line.id);
-      const note = `（算新的一句${line.speech ? '' : '，还没有配音'}）`;
+      const note = `（算新的一句${line.speech || isSpoken ? '' : '，还没有配音'}）`;
       changes.push({
         key,
         value: '',
@@ -545,6 +561,7 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
    * 确认配音“继续用”只是允许用它，声音没有变，不能让视频的确认失效。
    */
   function withinSpeech(parent: string, line: LineSnapshot, it: string) {
+    if (isSpoken) return;
     const { take, voice } = after.speech.get(line.id) ?? NO_SPEECH;
     const then = before.speech.get(line.id);
     changes.push({
@@ -570,6 +587,7 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
   }
 
   function compareSpeech(line: LineSnapshot, next: LineSnapshot, prefix: string) {
+    if (isSpoken) return;
     const [then, today] = [before, after].map(({ speech }) => speech.get(line.id) ?? NO_SPEECH) as [
       LineSpeechState,
       LineSpeechState,
@@ -613,7 +631,8 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
  */
 function isUnchanged(before: ComparedSegment, after: ComparedSegment): boolean {
   return (
-    after.segment.shots.every((shot) => shot.lines.every((line) => line.speech !== null)) &&
+    (after.segment.voice !== undefined ||
+      after.segment.shots.every((shot) => shot.lines.every((line) => line.speech !== null))) &&
     isDeepStrictEqual(before.segment, after.segment)
   );
 }

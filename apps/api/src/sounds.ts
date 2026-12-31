@@ -342,7 +342,7 @@ async function draftFields(
       ...{ kind: 'field', id: segment.segmentId, name: '', shots: segment.shots, sounds },
       ...{ problem: trouble?.problem ?? '', place: trouble?.place ?? null },
       made: video ? (made.get(video.id) ?? []) : [],
-      isCovered: respoken.has(video?.id ?? ''),
+      isCovered: respoken.has(video?.id ?? '') || video?.request.voice !== undefined,
       job:
         source && first && !trouble
           ? {
@@ -381,7 +381,7 @@ function whyNotRedo(video: SourceVideo | undefined): Trouble | null {
     const problem = `视频是用“${video.model_label}”拍的，只有自部署 H3 拍的能做`;
     return { problem, place };
   }
-  if (!isLocked(video)) {
+  if (!isLocked(video) && !video.request.voice) {
     return { problem: '拍的时候没有用配音，分不清哪里在说话。配好音再拍一条', place };
   }
   return null;

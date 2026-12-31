@@ -377,14 +377,20 @@ class Planner {
       const { seconds, images } = size;
       return [seconds, model.modes.map((spec) => [spec.mode, spec.cents({ seconds, images })])];
     });
-    return [lines, [stage === 'expired', isSpoken, offers]];
+    // 照标准音说的不用配音。和用哪个模型有没有关系，由上面的报价说。
+    const { own, workDefault, missing } = content.speaking;
+    const canSpeak = (own ?? workDefault) === 'own' && missing.length === 0;
+    return [lines, [stage === 'expired', isSpoken, offers, ...(canSpeak ? ['own'] : [])]];
   }
 
   /** 没有能用的配音的台词：能配的，和不能配的原因。 */
-  #planSpeech({ shots }: SegmentContent) {
+  #planSpeech({ shots, speaking }: SegmentContent) {
     const todo: SpeechQuote[] = [];
     const reasons: BatchReason[] = [];
-    if (!this.#options.speech) return { todo, reasons, warnings: [] };
+    // 照标准音说的用不到配音，不替主人花这份钱；还差东西的，由视频那边说差什么。
+    if (!this.#options.speech || speaking.isUsed || speaking.isStuck) {
+      return { todo, reasons, warnings: [] };
+    }
     let replaced = 0;
     for (const shot of shots) {
       const waiting = shot.lines.flatMap(({ id, characterId }) => {
@@ -478,6 +484,9 @@ class Planner {
       if (isPrevizProblem(text)) return { text, place: { kind: 'previz', id: null } };
       if (!link) return { text, place: { kind: 'shot', id: null } };
       // 台词在哪个镜头，就去哪个镜头，不一定是这一段的第一个。
+      if (link.kind === 'english') {
+        return { text, place: { kind: 'shot', id: null }, shotId: link.id };
+      }
       return link.kind === 'speech'
         ? { text, place: { kind: 'speech', id: null }, shotId: link.id }
         : { text, place: { kind: link.kind, id: link.id } };

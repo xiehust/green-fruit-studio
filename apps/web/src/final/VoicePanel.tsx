@@ -81,9 +81,16 @@ export function VoicePanel({
   // 选的是以前重说的那一条，就和没有选过一样。
   const isOldRevoice = choice?.use === 'revoiced' && choice.soundId !== revoiced?.soundId;
   const use: Use = isOldRevoice ? 'auto' : (choice?.use ?? 'auto');
-  const options = (revoiced ? WITH_REVOICED : USES).filter(
-    ({ value }) => value !== 'video' || ownSoundId,
-  );
+  /** 拍的时候就照标准音说的，重说的就是视频自己的那一条，不列两遍；没有配音的也不列录音。 */
+  const isNative = revoiced?.isNative === true;
+  const hasFiles = sharing.some(({ lines }) => lines.some(({ speech }) => speech !== null));
+  const options = (revoiced ? WITH_REVOICED : USES)
+    .filter(
+      ({ value }) =>
+        (value !== 'video' || (ownSoundId && !isNative)) &&
+        (value !== 'files' || hasFiles || !isNative),
+    )
+    .map((one) => (isNative && one.value === 'revoiced' ? { ...one, label: '视频的' } : one));
 
   const change = (next: VoiceChoice | null) => {
     setNote('');
@@ -129,12 +136,19 @@ export function VoicePanel({
   };
 
   const isUsed = shot.voice === 'chosen';
+  const which = isNative ? '拍出来的台词' : '重说的那一条';
+  const listen = isNative
+    ? '听一遍，对的话选“视频的”，不对就在“声音”里再说一遍。'
+    : '选“重说的”听一遍，对的话留着。';
   const numbers = sharing.map(({ number }) => number).join('、');
   return (
     <div className="inspector-section">
       <Segmented label="台词的声音" value={use} options={options} onChange={choose} />
       <p className="hint">
-        {use === 'auto' && FOUND[auto.voice]}
+        {use === 'auto' &&
+          (isNative && auto.voice === 'revoiced'
+            ? '拍的时候就照角色的标准音说，放的是视频自己的声音，里面连现场声都有。'
+            : FOUND[auto.voice])}
         {use === 'auto' &&
           auto.hasExtraSound &&
           '里面还有一点别的声音，放一遍听听，不要的话选“只放录音”。'}
@@ -150,8 +164,8 @@ export function VoicePanel({
         <div className="final-group">
           <p className="hint warn" role="status">
             {revoiced.verdict === 'unchecked'
-              ? '重说的那一条没有核对过，选“重说的”听一遍，对的话留着。'
-              : `重说的那一条：${revoiced.problems.join('；')}。也可能是听写听错了，选“重说的”听一遍，对的话留着。`}
+              ? `${which}没有核对过，${listen}`
+              : `${which}：${revoiced.problems.join('；')}。也可能是听写听错了，${listen}`}
           </p>
           {revoiced.details.map((detail) => (
             <p key={detail} className="hint">

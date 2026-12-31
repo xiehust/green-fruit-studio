@@ -304,3 +304,67 @@ test('照角色的声音重说：先做标准音、听过定稿，再一次重�
   await openTab(page, '记录');
   await expect(page.getByText('结果在成片页的“声音”里').first()).toBeVisible();
 });
+
+test('不先配音：选照标准音说，还差什么写在旁边、点得过去；写齐了一次拍出来，能换回照配音拍', async ({
+  page,
+}) => {
+  test.slow();
+  omni.state.models = [FULL_H3];
+  const story = await openReadyShot(page, { name: '直接拍', text: '末班车，还有七分钟。' });
+  const { episodeId, shotId } = story;
+  await openTab(page, '生成');
+  await choose(panel(page).getByLabel('视频模型'), FINAL);
+  const way = panel(page).getByLabel('台词怎么拍');
+  await expect(way).toContainText('跟作品：照标准音说');
+  await expect(panel(page)).toContainText('还没有定稿的标准音');
+  await expect(panel(page)).not.toContainText('还没有配音');
+  // 先借录音做一段标准音。
+  await openTab(page, '画面和台词');
+  const speech = page.getByRole('region', { name: '配音', exact: true });
+  await speech.getByLabel(/上传录音/).setInputFiles({
+    ...{ name: '录音.wav', mimeType: 'audio/wav' },
+    buffer: await makeRecording({ seconds: 3.8 }),
+  });
+  await expect(speech.getByText('自己上传', { exact: true })).toBeVisible(SLOW);
+  await openTab(page, '生成');
+  await expect(panel(page)).toContainText('这一次照配音拍');
+  const { workId } = story;
+  const { characters } = await (await page.request.get(`/api/works/${workId}/settings`)).json();
+  await page.goto(`/characters/${characters[0].id}`);
+  await page.getByText('或者用几句配音接成一段').click();
+  await page.getByRole('checkbox', { name: /末班车，还有七分钟/ }).check();
+  await page.getByRole('button', { name: '用这 1 句做一段' }).click();
+  await page.getByRole('button', { name: '听过了，定稿' }).click(SLOW);
+  await expect(page.getByText('正在用的标准音')).toBeVisible();
+
+  await page.goto(`/shots/${shotId}#english`);
+  await page.getByLabel('英文的拍摄说明').fill('阿栀 looks up as the clock ticks.');
+  await page.getByLabel('第 1 句的语气（英文）').fill('quiet, hopeful');
+  await page.getByRole('button', { name: '保存', exact: true }).first().click();
+  await expect(page.getByText('已保存').first()).toBeVisible();
+  await openTab(page, '生成');
+  await expect(panel(page)).toContainText('画面和声音一次拍出来，每句多长按字数估');
+  for (const theme of THEMES) {
+    await page.evaluate((value) => localStorage.setItem('theme', value), theme);
+    await page.reload();
+    await openTab(page, '生成');
+    await expect(way).toBeVisible();
+    await checkAccessibility(theme)(page, `镜头：台词怎么拍，${theme}`);
+  }
+  await panel(page).getByRole('button', { name: '生成视频（不另外计费）', exact: true }).click();
+  await expect(page.getByRole('article', { name: '候选 1', exact: true })).toBeVisible(SLOW);
+  const request = [...omni.jobs.values()].at(-1)?.request;
+  expect(request?.voice).toBeTruthy();
+  expect(request?.prompt).toContain('quiet, hopeful');
+
+  await page.goto(`/episodes/${episodeId}/final`);
+  const voice = page.getByRole('group', { name: '台词的声音' });
+  await expect(voice.getByText('视频的', { exact: true })).toBeVisible(SLOW);
+  await page.goto(`/shots/${shotId}`);
+  await openTab(page, '生成');
+  await choose(way, '照配音拍');
+  await expect(panel(page)).toContainText('先配好音，视频照着它对口型');
+  await expect(page.getByRole('article', { name: '候选 1', exact: true })).not.toContainText(
+    '可能过期',
+  );
+});

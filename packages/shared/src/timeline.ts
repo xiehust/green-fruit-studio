@@ -399,6 +399,8 @@ export interface Revoiced {
   details: string[];
   /** 照的是以前的标准音。 */
   isOld?: true;
+  /** 不是重说的：拍的时候就照标准音说，声音就是视频自己的，见 ADR 0032。 */
+  isNative?: true;
 }
 
 /** 预演里一个镜头用什么画面。 */

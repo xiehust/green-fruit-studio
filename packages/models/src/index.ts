@@ -18,7 +18,7 @@ export {
   toContentChange,
   withoutSettled,
 } from './changes.ts';
-export { findAbsent, withoutEnglish } from './english.ts';
+export { findAbsent, NO_SOUND, pickEnglish, withoutEnglish } from './english.ts';
 export { estimateEpisode, SEGMENT_LIMITS, segmentLimitsOf } from './estimate.ts';
 export { guessSheet } from './guess-sheet.ts';
 export {
@@ -81,7 +81,13 @@ export {
 export { billedSeconds, checkMerged } from './regroup.ts';
 export { PAUSED_FOR_CREDITS, resumesOnTopUp } from './sand-ai/paused.ts';
 export { scheduleLines } from './schedule.ts';
-export { isLateStartNote, isPrevizProblem, isPrevizWarning, previzOf } from './segment-video.ts';
+export {
+  isLateStartNote,
+  isPrevizProblem,
+  isPrevizWarning,
+  previzOf,
+  voiceInputOf,
+} from './segment-video.ts';
 export {
   type ApprovedSnapshot,
   type CharacterSnapshot,
@@ -90,6 +96,7 @@ export {
   type PrevizSnapshot,
   type SegmentSnapshot,
   type ShotSnapshot,
+  type SnapshotVoice,
   snapshotHash,
 } from './snapshot.ts';
 export {

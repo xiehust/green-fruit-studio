@@ -172,9 +172,11 @@ function SpeechButton({
 
 /** 台词下面：一起生成、规则和提醒。 */
 export function SpeechFooter({ speech }: { speech: Speech }) {
-  const { shot } = useShot();
+  const { shot, preview } = useShot();
   const jobs = useJobs();
   const { rows, busy, problem, unconfirmed, noBudget } = speech;
+  // 照标准音说的用不上配音，不请他花这份钱。
+  const isSpoken = preview?.speaking?.isUsed === true;
   const ready = rows.filter((row) => !row.speech.pending && !row.speech.problem);
   const missing = ready.filter((row) => row.speech.takes.length === 0);
   // 过期的在各自的提示里重做。有好几句时，才多给一个一起重做的。
@@ -185,6 +187,11 @@ export function SpeechFooter({ speech }: { speech: Speech }) {
   const settled = jobs.candidates.length > 0 && !expiredCandidate(jobs);
   return (
     <div className="speech-footer">
+      {isSpoken && (
+        <p className="hint">
+          这一段照标准音说，不用配音，配了也用不上。要照配音拍，在“生成”的“台词怎么拍”里换。
+        </p>
+      )}
       {noBudget && <BudgetMissing workId={shot.work.id} />}
       {settled && rows.some((row) => row.speech.takes.length > 0 && !row.speech.take) && (
         <p>现在的视频不受影响。要重新生成视频时，才需要处理上面过期的配音。</p>
@@ -192,7 +199,7 @@ export function SpeechFooter({ speech }: { speech: Speech }) {
       <Problem text={problem} />
       <UnconfirmedNotice unconfirmed={unconfirmed} busy={busy} />
       <div className="actions submit">
-        {missing.length > 0 && (
+        {missing.length > 0 && !isSpoken && (
           <SpeechButton
             rows={missing}
             speech={speech}

@@ -148,6 +148,15 @@ const KINDS: readonly {
     isMinor: true,
   },
   {
+    // 没有别的声音能放，所以先放着，但是导出之前要听。
+    test: (shot, { voices }) =>
+      shot.voice === 'revoiced' &&
+      (videoOf(shot)?.revoiced?.verdict ?? 'ok') !== 'ok' &&
+      voiceChoiceOf(voices, shot)?.use !== 'revoiced',
+    text: (count) => `${count} 个镜头的台词照标准音说，核对没有过或者没有核对，请听一遍`,
+    opensShot: true,
+  },
+  {
     test: (shot) => shot.voice === 'revoiced' && videoOf(shot)?.revoiced?.isOld === true,
     text: (count) => `${count} 个镜头的台词照的是以前的标准音`,
     isMinor: true,

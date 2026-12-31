@@ -8,6 +8,7 @@ import {
   scheduleLines,
   type VideoInput,
   type VideoModel,
+  videoModelId,
   videoModelOf,
   withoutSettled,
 } from '@green-fruit/models';
@@ -18,11 +19,13 @@ import {
   type HeardLine,
   heardAs,
   isTalking,
+  judgeSpeech,
   type RequestMaterial,
   type Selection,
   SHOT_SIZE_LABELS,
   SHOT_TEXT_FIELDS,
   SHOT_TEXT_LABELS,
+  type SpeechCheck,
   STYLE_TYPE_LABELS,
   seconds,
 } from '@green-fruit/shared';
@@ -122,6 +125,7 @@ export async function compareCandidates(
       'heard.lines as heard_lines',
       'heard.extra_ms',
       'heard.talk_ms',
+      'heard.speech',
 
       'jobs.id',
       'jobs.segment_id',
@@ -173,7 +177,8 @@ export async function compareCandidates(
       ),
     };
     const model = videoModelOf(row);
-    const now = nowFor(content, model ?? content.videoModel);
+    // 当时怎么拍的，就拿现在的那一份来比：只换了拍的方式，不算过期。
+    const now = nowFor(content, model ?? content.videoModel, then.voice !== undefined);
     const changes = compareSegments(before, now);
     const candidate: Candidate = {
       jobId: row.id,
@@ -188,7 +193,10 @@ export async function compareCandidates(
       aspectRatio: then.aspectRatio,
       frameRate: model?.frameRate ?? DEFAULT_FRAME_RATE,
       ...describeTimes(then),
-      soundNotes: describeSound(then, row.heard_lines ?? [], row.extra_ms ?? 0, row.talk_ms ?? 0),
+      soundNotes: [
+        ...describeSound(then, row.heard_lines ?? [], row.extra_ms ?? 0, row.talk_ms ?? 0),
+        ...(request.voice ? describeSpoken(then, row.speech) : []),
+      ],
       simulated: row.simulated,
       free: model?.free ?? false,
       costCents: row.cost_cents,
@@ -227,23 +235,37 @@ function describeSound(
   ];
 }
 
-/** 同一段、同一个模型只算一次。 */
+/** 照标准音拍的，听写核对出来哪里不对。没有核对的不说：候选本来就要自己听一遍。 */
+function describeSpoken({ shots }: SegmentSnapshot, speech: SpeechCheck | null): string[] {
+  const names = new Map(
+    shots.flatMap(({ number, lines }) =>
+      lines.map(({ id }, at) => [id, `镜头 ${number} 第 ${at + 1} 句`] as const),
+    ),
+  );
+  const { problems, details } = judgeSpeech(speech, (id) => names.get(id) ?? '');
+  return [...problems, ...details];
+}
+
+/** 同一段、同一个模型、同一种拍法只算一次。 */
 function memoizeNow() {
-  const nows = new Map<SegmentContent, Map<VideoModel, ComparedSegment>>();
-  return (content: SegmentContent, model: VideoModel): ComparedSegment => {
-    const own = nows.get(content) ?? new Map<VideoModel, ComparedSegment>();
+  const nows = new Map<SegmentContent, Map<string, ComparedSegment>>();
+  return (content: SegmentContent, model: VideoModel, isSpoken: boolean): ComparedSegment => {
+    const own = nows.get(content) ?? new Map<string, ComparedSegment>();
     nows.set(content, own);
-    const now = own.get(model) ?? toCompared(content, model);
-    own.set(model, now);
+    const key = `${videoModelId(model)} ${isSpoken}`;
+    const now = own.get(key) ?? toCompared(content, model, isSpoken);
+    own.set(key, now);
     return now;
   };
 }
 
 /** 现在的内容，写成可以和生成时比较的样子。 */
 function toCompared(
-  { snapshot, location, looks, speech }: SegmentContent,
+  { snapshot: dubbed, spoken, location, looks, speech }: SegmentContent,
   model: VideoModel,
+  isSpoken: boolean,
 ): ComparedSegment {
+  const snapshot = (isSpoken && spoken) || dubbed;
   let materials: RequestMaterial[] | undefined;
   // 要拼一次提示词才知道会发送什么。内容没变时用不到，所以用到才算。
   const sent = () => {
