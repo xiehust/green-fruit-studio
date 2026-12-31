@@ -1,0 +1,92 @@
+import { z } from 'zod';
+import { type BatchPlace, batchScopeSchema } from './batch.ts';
+import { fingerprintSchema } from './jobs.ts';
+import type { ShotLink } from './shots.ts';
+
+/*
+ * 给一集补声音，见 ADR 0030：现场声一段一条，环境声一个地点一条。做好了自动用上，不用选。
+ */
+
+const soundFields = {
+  scope: batchScopeSchema,
+  /** 给有台词的段补现场声。 */
+  fields: z.boolean().default(true),
+  /** 给用到的地点做环境声。 */
+  beds: z.boolean().default(true),
+  /** 已经有的也重做。平常只做没有的和不能用的。 */
+  remake: z.boolean().default(false),
+  /** 不做的段和地点。 */
+  exclude: z.array(z.uuid()).max(600).default([]),
+};
+export const soundQuoteSchema = z.strictObject(soundFields);
+export type SoundOptions = z.input<typeof soundQuoteSchema>;
+/** 提交。选项要和看到的一样，再带上指纹：内容变了、别处又做过，就一个都不提交。 */
+export const soundSubmissionSchema = z.strictObject({
+  ...soundFields,
+  requestId: z.uuid(),
+  fingerprint: fingerprintSchema,
+});
+export type SoundSubmission = z.input<typeof soundSubmissionSchema>;
+
+/**
+ * 一段或者一个地点的声音现在怎么样。
+ *
+ * none：还没有做。blocked：做不了，problem 写明原因。busy：正在做。checking：做好了，后台还在处理。done：正在用。
+ * stale：正在用，但是写的声音后来改过，或者还有更新的没有做成。talking、silent：做好了，但是里面有人说话，或者没有
+ * 声音，没有用。failed：上一次没有做成。
+ */
+export type SoundState =
+  'none' | 'blocked' | 'busy' | 'checking' | 'done' | 'stale' | 'talking' | 'silent' | 'failed';
+export const SOUND_STATE_LABELS: Record<SoundState, string> = {
+  none: '还没有做',
+  blocked: '做不了',
+  busy: '正在做',
+  checking: '做好了，正在处理',
+  done: '用着',
+  stale: '用着，写的声音后来改过',
+  talking: '里面像是有人在说话，没有用',
+  silent: '做出来没有声音，没有用',
+  failed: '上一次没有做成',
+};
+
+export interface SoundItem {
+  kind: 'field' | 'bed';
+  /** 段或者地点的编号。 */
+  id: string;
+  /** 地点的名称。现场声是空的，用镜头编号说。 */
+  name: string;
+  /** 用到它的镜头，按先后。 */
+  shots: ShotLink[];
+  /** 要有的声音，英文，每个镜头一段；环境声只有一段。 */
+  sounds: string[];
+  state: SoundState;
+  /** 做不了的原因，或者上一次为什么没有做成。没有时是空的。 */
+  problem: string;
+  /** 去哪里处理。 */
+  place: BatchPlace | null;
+  /** 最近的一次任务。 */
+  jobId: string | null;
+  /** 用着的声音文件。 */
+  mediaId: string | null;
+  /** 这一次会做。 */
+  included: boolean;
+}
+
+export interface SoundQuote {
+  workId: string;
+  items: SoundItem[];
+  modelLabel: string;
+  /** 要多久，费用怎么算。 */
+  waitNote: string;
+  priceNote: string;
+  /** 一条都不能做的原因，例如没有设置机器。能做时为 null。 */
+  problem: string | null;
+  /** 提交时带上。没有要做的为 null。 */
+  fingerprint: string | null;
+}
+
+/** 给人看的名称，例如“镜头 3、4 的现场声”。 */
+export const soundName = ({ kind, name, shots }: Pick<SoundItem, 'kind' | 'name' | 'shots'>) =>
+  kind === 'bed'
+    ? `${name}的环境声`
+    : `镜头 ${shots.map(({ number }) => number).join('、')} 的现场声`;

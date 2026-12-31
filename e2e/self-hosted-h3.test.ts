@@ -1,6 +1,8 @@
 import { expect, type Page, test } from '@playwright/test';
+import { makeRecording } from '../test/support/recordings.ts';
 import { FASTH3, FULL_H3, type Omni, startOmni } from '../test/support/vllm-omni.ts';
 import { checkAccessibility, THEMES } from './accessibility.ts';
+import { watchPlayback } from './playback.ts';
 import { inStudio, SELF_HOSTED, SELF_HOSTED_H3_PORT } from './studios.ts';
 import { choose, openReadyShot, openTab, signIn } from './support.ts';
 
@@ -128,4 +130,81 @@ test('写齐了英文：提交之前写明会有声音；中文改了就标成�
   await english.getByLabel('英文的拍摄说明').fill('阿栀 drops the 雨伞.');
   await save.click();
   await expect(cameraNote).toHaveCount(0, SLOW);
+});
+
+test('补声音：写好听得到什么，在成片页一次补齐；都放在配音下面，能单独关掉；导出和预览照同一份', async ({
+  page,
+}) => {
+  test.slow();
+  omni.state.models = [FULL_H3];
+  const story = await openReadyShot(page, { name: '现场声', text: '末班车，还有七分钟。' });
+  const { episodeId, shotId, locationId } = story;
+  const read = async (url: string) => (await page.request.get(url)).json();
+  const speech = page.getByRole('region', { name: '配音', exact: true });
+  await openTab(page, '画面和台词');
+  await speech
+    .getByLabel(/上传录音/)
+    .setInputFiles({ name: '录音.wav', mimeType: 'audio/wav', buffer: await makeRecording() });
+  await expect(speech.getByText('自己上传', { exact: true })).toBeVisible(SLOW);
+  await openTab(page, '生成');
+  await choose(panel(page).getByLabel('视频模型'), FINAL);
+  await panel(page).getByRole('button', { name: '生成视频（不另外计费）', exact: true }).click();
+  await expect(page.getByRole('article', { name: '候选 1', exact: true })).toBeVisible(SLOW);
+
+  await page.goto(`/episodes/${episodeId}/final`);
+  const gaps = page.getByRole('list', { name: '还差什么' });
+  await expect(gaps).toContainText('只有人声，说话之外是安静的');
+  await gaps.getByRole('button', { name: '去补' }).click();
+  const list = page.getByRole('list', { name: '现场声和环境声' });
+  await expect(list).toContainText('没有用英文写要有什么声音');
+  await expect(list).toContainText('没有写这个地点听得到什么');
+  await expect(page.getByRole('button', { name: /^补齐/ })).toHaveCount(0);
+
+  // 去写好再回来。
+  await list.getByRole('link', { name: '去写' }).click();
+  await expect(page).toHaveURL(new RegExp(`/locations/${locationId}`));
+  await page.getByLabel('听得到什么（英文）').fill('steady rain on a tin roof');
+  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(page.getByText('已保存').first()).toBeVisible();
+  await page.goto(`/shots/${shotId}`);
+  await openTab(page, '画面和台词');
+  const english = page.locator('details').filter({ hasText: '给模型看的英文' });
+  await english.locator('summary').click();
+  await english.getByLabel('英文的拍摄说明').fill('阿栀 looks up slowly.');
+  await english.getByLabel('要有的声音（英文）').fill('cloth rustling, a wooden bench creaking');
+  await page.getByRole('button', { name: '保存', exact: true }).first().click();
+  await expect(page.getByText('已保存').first()).toBeVisible();
+
+  await page.goto(`/episodes/${episodeId}/final`);
+  await page.getByRole('tab', { name: '现场声' }).click();
+  await page.getByRole('button', { name: '补齐 2 条' }).click();
+  await expect(list.getByText('用着', { exact: true })).toHaveCount(2, { timeout: 60_000 });
+  for (const theme of THEMES) {
+    await page.evaluate((value) => localStorage.setItem('theme', value), theme);
+    await page.reload();
+    await page.getByRole('tab', { name: '现场声' }).click();
+    await expect(list.getByText('用着', { exact: true })).toHaveCount(2);
+    await checkAccessibility(theme)(page, `成片：现场声，${theme}`);
+  }
+  await expect(gaps).not.toContainText('只有人声');
+
+  // 真的放一遍：配音、现场声和环境声三条都排上了。
+  const preview = page.getByRole('region', { name: '成片预览' });
+  await watchPlayback(page);
+  await page.reload();
+  await preview.getByRole('button', { name: '播放', exact: true }).click();
+  await expect(preview.locator('.preview-time b')).toHaveText('0:02', SLOW);
+  await preview.getByRole('button', { name: '暂停', exact: true }).click();
+  const { sounds } = await page.evaluate(() => window.playback);
+  expect(sounds.length).toBeGreaterThanOrEqual(3);
+
+  // 单独一个镜头关掉，保存之后别处也照着。
+  const timeline = () => read(`/api/episodes/${episodeId}/timeline`);
+  expect((await timeline()).shots[0].picture.fieldId).toBeTruthy();
+  expect((await timeline()).bedPasses).toHaveLength(1);
+  await page.getByRole('tab', { name: /^镜头/ }).click();
+  await page.getByText('放补的现场声').click();
+  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(page.getByText('已保存').first()).toBeVisible();
+  expect((await timeline()).shots[0].picture.fieldId).toBeUndefined();
 });

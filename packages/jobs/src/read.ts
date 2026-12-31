@@ -61,11 +61,14 @@ export async function readJobs(
               .where('jobs.script_episode_id', '=', filter.scriptEpisodeId)
               .where(isPartialSplit, '=', filter.isPartial ?? false)
           : 'reference' in filter
-            ? query.where(
-                filter.reference.kind === 'look' ? 'jobs.look_id' : 'jobs.location_id',
-                '=',
-                filter.reference.id,
-              )
+            ? query
+                // 地点的环境声不算出图，见 ADR 0030。
+                .where('jobs.kind', '<>', 'sound')
+                .where(
+                  filter.reference.kind === 'look' ? 'jobs.look_id' : 'jobs.location_id',
+                  '=',
+                  filter.reference.id,
+                )
             : query.where((eb) =>
                 eb.or([
                   eb('jobs.shot_id', '=', filter.shotId),
@@ -134,7 +137,7 @@ export async function readJobs(
     stopped: row.stopped_at !== null,
     claimed: row.claimed,
     canResume:
-      row.kind === 'video' &&
+      (row.kind === 'video' || row.kind === 'sound') &&
       (row.stopped_at !== null || row.claimed) &&
       (row.status === 'failed' ||
         row.status === 'cancelled' ||
@@ -206,7 +209,7 @@ const isWaitingForPrompt = (row: Selectable<Database['jobs']>) =>
   row.status === 'queued' && row.prompt_job_id !== null && row.final_input === null;
 
 const whereToFindId = (row: Selectable<Database['jobs']>) => {
-  const model = row.kind === 'video' ? videoModelOf(row) : undefined;
+  const model = row.kind === 'video' || row.kind === 'sound' ? videoModelOf(row) : undefined;
   return model ? modeOf(model, row.video_mode).whereToFindId : '';
 };
 
@@ -228,7 +231,7 @@ function shotNumbersOf({ kind, input, shot_number }: Selectable<Database['jobs']
 
 function textOf({ kind, input }: { kind: Job['kind']; input: object }): string {
   if (kind === 'speech' || kind === 'voice_sample') return (input as SpeechInput).text;
-  if (kind === 'breakdown' || kind === 'image' || kind === 'image_prompt') {
+  if (kind === 'breakdown' || kind === 'image' || kind === 'image_prompt' || kind === 'sound') {
     return (input as Pick<BreakdownInput, 'title'>).title;
   }
   return '';

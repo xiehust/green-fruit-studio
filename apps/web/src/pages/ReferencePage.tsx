@@ -1,6 +1,7 @@
 import {
   type ApprovedReference,
   IMAGE_PURPOSE_LABELS,
+  LOCATION_SOUND_MAX_LENGTH,
   missingPurposes,
   REFERENCE_KIND_LABELS,
   type Reference,
@@ -22,6 +23,7 @@ import { SettingFields, type SettingForm } from '../SettingFields.tsx';
 import { Workspace } from '../shell/Page.tsx';
 import { useEnterWork } from '../shell/place.tsx';
 import { Button } from '../ui/Button.tsx';
+import { TextArea } from '../ui/Field.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { changesInWork, useKeepFresh } from '../useKeepFresh.ts';
 import { useLatest } from '../useLatest.ts';
@@ -56,13 +58,23 @@ function LatestReference({ loaded, url }: { loaded: Reference; url: string }) {
   );
 }
 
-const toForm = ({ name, description }: Reference): SettingForm => ({ name, description });
+/** 地点另外有一项：听得到什么。造型的是空的，也不显示。 */
+interface ReferenceForm extends SettingForm {
+  sound: string;
+}
+const toForm = ({ name, description, sound }: Reference): ReferenceForm => ({
+  ...{ name, description, sound },
+});
 
 /** 只提交改过的字段。 */
-function toChanges(form: SettingForm, saved: Reference) {
-  const next = { name: form.name.trim(), description: form.description.trim() };
+function toChanges(form: ReferenceForm, saved: Reference) {
+  const next = {
+    name: form.name.trim(),
+    description: form.description.trim(),
+    sound: form.sound.trim(),
+  };
   const changed = Object.entries(next).filter(
-    ([field, value]) => value !== saved[field as keyof SettingForm],
+    ([field, value]) => value !== saved[field as keyof ReferenceForm],
   );
   return { changes: Object.fromEntries(changed) };
 }
@@ -70,6 +82,9 @@ function toChanges(form: SettingForm, saved: Reference) {
 const describe = (reference: Reference) => [
   { label: '名称', value: reference.name },
   { label: '描述', value: reference.description },
+  ...(reference.kind === 'location'
+    ? [{ label: '听得到什么', value: reference.sound || '（空）' }]
+    : []),
 ];
 
 function ReferenceEditor({
@@ -91,7 +106,7 @@ function ReferenceEditor({
   const [approving, setApproving] = useState(false);
   /** 在这一页保存过几次。 */
   const [saves, setSaves] = useState(0);
-  const editor = useVersionedForm<Reference, SettingForm>({
+  const editor = useVersionedForm<Reference, ReferenceForm>({
     loaded,
     toForm,
     toChanges,
@@ -137,7 +152,21 @@ function ReferenceEditor({
                 <Link to={parent.path}>去角色页修改</Link>
               </div>
             )}
-            <SettingFields kind={loaded.kind} form={editor.form} onChange={editor.edit} />
+            <SettingFields
+              kind={loaded.kind}
+              form={editor.form}
+              onChange={(form) => editor.edit({ ...editor.form, ...form })}
+            />
+            {loaded.kind === 'location' && (
+              <TextArea
+                label="听得到什么（英文）"
+                hint="没有人的时候这里有什么声音，做环境声时用，见成片页的“现场声”。只能写英文，中文会被念出来。不影响定稿。"
+                value={editor.form.sound}
+                onChange={(sound) => editor.edit({ ...editor.form, sound })}
+                maxLength={LOCATION_SOUND_MAX_LENGTH}
+                placeholder="strong cold mountain wind, dry grass hissing, a few pebbles rolling"
+              />
+            )}
             <SaveSection editor={editor} describe={describe} />
           </form>
           <ApprovedVersions versions={latest.approved} />

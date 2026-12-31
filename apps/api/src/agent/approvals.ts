@@ -22,6 +22,11 @@ import {
   proposalSchema,
   type Reference,
   type ReferenceKind,
+  SOUND_STATE_LABELS,
+  type SoundItem,
+  type SoundQuote,
+  soundName,
+  soundQuoteSchema,
   spentCents,
 } from '@green-fruit/shared';
 import { type Kysely, type Selectable, sql } from 'kysely';
@@ -34,6 +39,7 @@ import { fingerprintOf } from '../freshness.ts';
 import { readHeldJobs } from '../held-jobs.ts';
 import { readImageContext, readImageGeneration } from '../image-generation.ts';
 import { findReference } from '../routes/settings.ts';
+import { planSounds } from '../sounds.ts';
 import { addAllowance, lockWork, readAllowance, whyNotCovered } from './allowances.ts';
 import {
   describeWhat,
@@ -45,6 +51,7 @@ import {
   readRehearsed,
   shotEntries,
   shotsLabel,
+  soundEntries,
   yuan,
 } from './approval-items.ts';
 import type { Call } from './call.ts';
@@ -68,6 +75,11 @@ interface SeenSegment {
 /** 提出来时看到的，读的时候照着它核对现在变了没有。 */
 type Seen =
   | { kind: 'shots'; options: z.output<typeof batchQuoteSchema>; segments: SeenSegment[] }
+  | {
+      kind: 'sounds';
+      options: z.output<typeof soundQuoteSchema>;
+      items: { kind: SoundItem['kind']; id: string; name: string }[];
+    }
   | {
       kind: 'image';
       reference: { kind: ReferenceKind; id: string };
@@ -246,11 +258,13 @@ export function createApprovals({
 
   async function prepareSubmission({
     shots,
+    sounds,
     images,
   }: Extract<z.output<typeof proposalSchema>, { kind: 'submit' }>): Promise<Prepared> {
     const parts: Prepared[] = [];
     // 镜头在前：它锁的东西多，先后要和别处一样，见 lockContent。
     if (shots) parts.push(await prepareShots(shots));
+    if (sounds) parts.push(await prepareSounds(sounds));
     for (const image of images) parts.push(await prepareImage(image));
     const [first] = parts;
     if (!first) throw INVALID('请写明给哪些镜头、造型或地点做');
@@ -285,6 +299,11 @@ export function createApprovals({
     };
     const quote = await call<BatchQuote>('POST', '/api/batches/quote', options);
     const requestId = crypto.randomUUID();
+    const { fills_sound_since: since } = await db
+      .selectFrom('works')
+      .select('fills_sound_since')
+      .where('id', '=', quote.workId)
+      .executeTakeFirstOrThrow();
     return {
       workId: quote.workId,
       requests: [
@@ -296,6 +315,49 @@ export function createApprovals({
       ],
       toEntries: (jobs) =>
         shotEntries(
+          quote,
+          jobs.filter((job) => job.request_id === requestId),
+          { fillsSound: since !== null },
+        ),
+    };
+  }
+
+  /** 和镜头一样，只写定现在能做的这几段和这几个地点。 */
+  async function prepareSounds(input: z.output<typeof soundQuoteSchema>): Promise<Prepared> {
+    const first = await call<SoundQuote>('POST', '/api/sounds/quote', input);
+    const wanted = first.items.filter(({ included }) => included);
+    if (wanted.length === 0) {
+      const stuck = first.items.find(({ problem }) => problem);
+      const why = first.problem ?? (stuck ? `${soundName(stuck)}：${stuck.problem}` : '都已经有了');
+      throw NOT_READY(`没有能补的。${why}`);
+    }
+    const rows = await db
+      .selectFrom('shots')
+      .select('segment_id')
+      .distinct()
+      .where('id', '=', anyOf(wanted.flatMap(({ shots }) => shots.map(({ id }) => id))))
+      .execute();
+    const scope = { kind: 'segments' as const, ids: rows.map((row) => row.segment_id) };
+    const wider = await call<SoundQuote>('POST', '/api/sounds/quote', { ...input, scope });
+    const isWanted = new Set(wanted.map(({ id }) => id));
+    const exclude = wider.items.flatMap(({ id }) => (isWanted.has(id) ? [] : [id]));
+    const options = { ...input, scope, exclude };
+    const quote = await call<SoundQuote>('POST', '/api/sounds/quote', options);
+    const requestId = crypto.randomUUID();
+    return {
+      workId: quote.workId,
+      requests: [
+        {
+          url: '/api/sounds',
+          body: { ...options, requestId, fingerprint: quote.fingerprint },
+          seen: {
+            ...{ kind: 'sounds', options },
+            items: wanted.map((item) => ({ kind: item.kind, id: item.id, name: soundName(item) })),
+          },
+        },
+      ],
+      toEntries: (jobs) =>
+        soundEntries(
           quote,
           jobs.filter((job) => job.request_id === requestId),
         ),
@@ -759,6 +821,22 @@ export function createApprovals({
         );
         return quote.fingerprint === fingerprint ? [] : describeShotChanges(seen.segments, quote);
       }
+      case 'sounds': {
+        const options = soundQuoteSchema.parse(seen.options);
+        const { quote } = await readConsistently(db, (snapshot) =>
+          planSounds(snapshot, runtime, options),
+        );
+        if (quote.fingerprint === fingerprint) return [];
+        const now = new Map(quote.items.map((item) => [item.id, item]));
+        const stuck = seen.items.flatMap(({ id, name }) => {
+          const item = now.get(id);
+          if (!item) return [`${name}：已经没有了，或者镜头分过、合过`];
+          if (item.included) return [];
+          return [`${name}：${item.problem || SOUND_STATE_LABELS[item.state]}`];
+        });
+        if (quote.problem) return [quote.problem];
+        return stuck.length > 0 ? stuck : ['换过候选，或者写的声音、参考图改过'];
+      }
       case 'image': {
         const { kind, id } = seen.reference;
         const { state, basis } = await readConsistently(db, async (snapshot) => {
@@ -869,6 +947,8 @@ function targetsOf({ seen }: ApprovedRequest): string[] {
   switch (seen.kind) {
     case 'shots':
       return seen.segments.map(({ segmentId }) => `segment:${segmentId}`);
+    case 'sounds':
+      return seen.items.map(({ id }) => `sound:${id}`);
     case 'image':
       return [`${seen.reference.kind}:${seen.reference.id}`];
     case 'job':

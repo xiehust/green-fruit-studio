@@ -341,6 +341,7 @@ async function readMonth(db: Kysely<Database>, monthStart: Date): Promise<Home['
     breakdown: noCost(),
     image_prompt: noCost(),
     voice_sample: noCost(),
+    sound: noCost(),
   });
   // 只记用量的，花费写的是 0，要另外说明，不然看起来像免费。
   const { unpriced } = await db
@@ -445,7 +446,7 @@ const selectJobs = (db: Kysely<Database>) =>
     .selectFrom('jobs')
     .select(['id', 'work_id', 'kind', 'status', 'shot_id', 'shot_number', 'model', 'simulated'])
     .select(['look_id', 'location_id', 'busy_refusals'])
-    // 配音是台词原文，拆剧本是集名，图片是画的是什么，视频没有。
+    // 配音是台词原文，拆剧本是集名，图片是画的是什么，环境声是哪个地点，视频没有。
     .select(sql<string>`coalesce(input->>'text', input->>'title', '')`.as('text'));
 
 const toJob = (row: UnfinishedJob) => ({

@@ -92,16 +92,25 @@ function addCue(chunk: Float32Array, from: number, cue: ExportCue, samples: Floa
   const offset = samplesIn(cue.offsetMs);
   const available = samples.length / CHANNELS - offset;
   const length = cue.lengthMs === null ? available : Math.min(available, samplesIn(cue.lengthMs));
-  const level = cue.level ?? 1;
-  const fade = cue.isCut ? Math.min(samplesIn(CUE_FADE_MS), length / 2) : 0;
+  const { levels } = cue;
+  const level = levels ? 1 : (cue.level ?? 1);
+  // 照折线的，两头的渐变也写在折线里。
+  const fade = cue.isCut && !levels ? Math.min(samplesIn(CUE_FADE_MS), length / 2) : 0;
   const first = Math.max(0, from - start);
   const last = Math.min(length, from + chunk.length / CHANNELS - start);
+  let own = 1;
+  let step = 0;
   for (let index = first; index < last; index += 1) {
+    if (levels && (index === first || (index - first) % LEVEL_STEP === 0)) {
+      const msAt = (at: number) => ((start + at) * 1000) / RATE;
+      own = levelAt(levels, msAt(index));
+      step = (levelAt(levels, msAt(index + LEVEL_STEP)) - own) / LEVEL_STEP;
+    } else own += step;
     const edge = fade > 0 ? Math.min(1, index / fade, (length - index) / fade) : 1;
     for (let channel = 0; channel < CHANNELS; channel += 1) {
       const at = (start + index - from) * CHANNELS + channel;
       const value = samples[(offset + index) * CHANNELS + channel] ?? 0;
-      chunk[at] = (chunk[at] ?? 0) + value * edge * level;
+      chunk[at] = (chunk[at] ?? 0) + value * edge * level * own;
     }
   }
 }

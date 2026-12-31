@@ -9,6 +9,7 @@ import {
   prepareVideo,
   say,
 } from './segment-video.ts';
+import type { SoundSpec } from './sound.ts';
 import type { VideoCapabilities, VideoModel } from './video.ts';
 
 /** 数字的依据见 docs/research/minimax-h3-self-hosted.md。 */
@@ -92,10 +93,6 @@ const h3 = (
 export const SELF_HOSTED_FASTH3 = h3('self-hosted-fasth3', {
   label: '自部署 H3（草稿）',
   waitNote: '用 FastH3，只走 8 步，适合出草稿，5 秒的一两分钟；一次只做一条，多的排队',
-});
-export const SELF_HOSTED_H3 = h3('self-hosted-h3', {
-  label: '自部署 H3（定稿）',
-  waitNote: '用原版 H3，走 50 步，适合出定稿，5 秒的要七八分钟；一次只做一条，多的排队',
 });
 
 // ---- 提示词 ----
@@ -439,4 +436,62 @@ export const SELF_HOSTED_H3_PROMPT: PromptSpec = {
   shotTime: readShotTimes,
   write: writePrompt,
   quote: speak,
+};
+
+// ---- 现场声和环境声 ----
+
+const NO_MUSIC = ['non_diegetic_music:', 'None. No music, no score, no instruments.'];
+
+/** 现场声和环境声的提示词，真的试过的写法。里面只能有英文。 */
+const SOUND: SoundSpec = {
+  bedSeconds: 12,
+  writeField: ({ sounds, styleType }) => {
+    const all = sounds.map((sound) => sound.trim().replace(/[.;,\s]+$/, '')).join('; then ');
+    return [
+      'subject_definitions:',
+      '<Subject 1> is the scene shown in <Picture 1>.',
+      '',
+      'summary:',
+      '[reference generation] A video of <Subject 1>.',
+      '',
+      'retention_analysis:',
+      '<Subject 1> (appears in [Shot 1]): fully_preserved - the same people and place throughout.',
+      '',
+      PROCESS_HEADING,
+      `The target video is ${STYLES[styleType]}. The soundtrack is only a clean location recording of foley and ambience: the voices were recorded separately and are not in it. Lips may move, but no voice is heard.`,
+      `[Shot 1] The action of <Subject 1> plays out. Every visible movement makes its natural sound, in order: ${all}.`,
+      '',
+      'overall_soundscape:',
+      `Clear, close, realistic sounds exactly synchronized with the picture, over continuous ambience that never drops to silence: ${all}. No speech, no voices, no breathing words, no singing and no narration.`,
+      '',
+      ...NO_MUSIC,
+    ].join('\n');
+  },
+  writeBed: ({ sound, aspectRatio, styleType }) =>
+    [
+      'subject_definitions:',
+      '<Subject 1> is the location shown in <Picture 1>. Follow its landscape, layout and light; ignore any people in the picture.',
+      '',
+      'summary:',
+      `[reference generation] A ${aspectRatio === '9:16' ? 'vertical' : 'horizontal'} ${aspectRatio} video of <Subject 1>, one continuous take without cuts.`,
+      '',
+      'retention_analysis:',
+      '<Subject 1> (appears in [Shot 1]): fully_preserved - the same place throughout.',
+      '',
+      PROCESS_HEADING,
+      `The target video is ${STYLES[styleType]}. No people are in it.`,
+      '[Shot 1] An empty wide shot of <Subject 1>. Nobody is there and nothing happens. The camera drifts slowly.',
+      '',
+      'overall_soundscape:',
+      `The steady sound of the place itself, continuous and even from beginning to end: ${end(sound.trim())} No speech, no voices, no singing, no footsteps.`,
+      '',
+      ...NO_MUSIC,
+    ].join('\n'),
+};
+export const SELF_HOSTED_H3: Omit<VideoModel, 'simulated'> = {
+  ...h3('self-hosted-h3', {
+    label: '自部署 H3（定稿）',
+    waitNote: '用原版 H3，走 50 步，适合出定稿，5 秒的要七八分钟；一次只做一条，多的排队',
+  }),
+  sound: SOUND,
 };

@@ -2,8 +2,8 @@ import { z } from 'zod';
 import { type CaptionPlace, type CaptionSize, FRAME_SIZES } from './caption.ts';
 import { clipsOf } from './clips.ts';
 import { type Cue, cuesOf } from './cues.ts';
-import type { FinalCaption, FinalMusic, FinalPlan, LevelPoint } from './final-cut.ts';
-import type { TimelineShot, TimeSpan } from './timeline.ts';
+import type { FinalCaption, FinalMusic, FinalPlan } from './final-cut.ts';
+import type { LevelPoint, TimelineShot, TimeSpan } from './timeline.ts';
 import type { AspectRatio } from './works.ts';
 
 /*
@@ -71,7 +71,9 @@ export function toExportPlan(plan: FinalPlan): ExportPlan {
   const { aspectRatio, durationMs, shots } = timeline;
   return {
     ...{ aspectRatio, durationMs, captions, captionStyle, music, brightness, labeled },
-    cues: cuesOf(shots, clipsOf(shots)).map(({ instead, lineIds, ...cue }) => cue),
+    cues: cuesOf(shots, clipsOf(shots), timeline.bedPasses).map(
+      ({ instead, lineIds, ...cue }) => cue,
+    ),
     shots: shots.map((shot) => ({
       ...{ shotId: shot.shotId, number: shot.number, startMs: shot.startMs, endMs: shot.endMs },
       picture: toPicture(shot),
@@ -221,15 +223,18 @@ export function compareExports(before: ExportPlan, now: ExportPlan): string[] {
   );
   const soundsOf = ({ cues, shots }: ExportPlan, shotId: string) => {
     const startMs = shots.find((shot) => shot.shotId === shotId)?.startMs ?? 0;
-    return cues
-      .filter(({ shotIds }) => shotIds.includes(shotId))
-      .map((cue) => [
-        cue.mediaId,
-        cue.startMs - startMs,
-        cue.offsetMs,
-        cue.lengthMs,
-        cue.level ?? 1,
-      ]);
+    return (
+      cues
+        // 环境声一直连着，前面的长短一变，后面的都跟着挪，所以另外比。
+        .filter(({ shotIds, layer }) => shotIds.includes(shotId) && layer !== 'bed')
+        .map((cue) => [
+          cue.mediaId,
+          cue.startMs - startMs,
+          cue.offsetMs,
+          cue.lengthMs,
+          cue.level ?? 1,
+        ])
+    );
   };
   named(
     '声音变了：',
@@ -244,6 +249,7 @@ export function compareExports(before: ExportPlan, now: ExportPlan): string[] {
     changes.push('字幕的样子变了');
   }
   if (!same(musicOf(before), musicOf(now))) changes.push('背景音乐变了');
+  if (!same(bedsOf(before), bedsOf(now))) changes.push('环境声变了');
   if (!same(fadesOf(before), fadesOf(now))) changes.push('开头结尾的渐变变了');
   if (before.labeled !== now.labeled) changes.push('“AI 生成”的标识变了');
   // 上面没有说到的，也不能当成一样。
@@ -256,6 +262,17 @@ const sourceOf = (picture: ExportPicture) =>
 /** 音量的折线跟着台词变，台词变了已经说过，所以只看最大有多响。 */
 const musicOf = ({ music }: ExportPlan) =>
   music && [music.mediaId, music.fromMs, Math.max(...music.levels.map(({ level }) => level))];
+/** 有哪几条环境声，最响有多响。 */
+const bedsOf = ({ cues }: ExportPlan) =>
+  [
+    ...new Set(
+      cues
+        .filter(({ layer }) => layer === 'bed')
+        .map((cue) => `${cue.mediaId}:${peakOf(cue.levels)}`),
+    ),
+  ].sort();
+const peakOf = (levels: readonly LevelPoint[] = []) =>
+  Math.max(0, ...levels.map(({ level }) => level));
 const fadesOf = ({ brightness }: ExportPlan) => [
   brightness.at(0)?.level === 0,
   brightness.at(-1)?.level === 0,

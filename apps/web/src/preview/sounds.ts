@@ -1,4 +1,4 @@
-import { CUE_FADE_MS, type Cue, mediaUrl } from '@green-fruit/shared';
+import { CUE_FADE_MS, type Cue, type LevelPoint, levelAt, mediaUrl } from '@green-fruit/shared';
 
 interface SoundEvents {
   /** 有一段下载好了，或者确定读不到。 */
@@ -128,7 +128,8 @@ export class Sounds {
    * 从中间接着放，仍然对得上。
    */
   schedule(cues: readonly Cue[], nowMs: number, atContext: (episodeMs: number) => number) {
-    for (const { key, mediaId, startMs, endMs, offsetMs, lengthMs, isCut, level = 1 } of cues) {
+    for (const cue of cues) {
+      const { key, mediaId, startMs, endMs, offsetMs, lengthMs, isCut, level = 1, levels } = cue;
       const buffer = this.#loaded.get(mediaId)?.buffer;
       if (!buffer || this.#scheduled.has(key) || endMs <= nowMs) continue;
       const fromMs = Math.max(nowMs, startMs);
@@ -143,7 +144,13 @@ export class Sounds {
         source.start(at, offsetS);
       } else {
         const lengthS = (lengthMs - missedMs) / 1000;
-        source.connect(isCut ? this.#fade(at, lengthS, level) : this.#output);
+        source.connect(
+          levels
+            ? this.#shape(at, lengthS, startMs + missedMs, levels)
+            : isCut
+              ? this.#fade(at, lengthS, level)
+              : this.#output,
+        );
         source.start(at, offsetS, lengthS);
       }
       this.#scheduled.set(key, source);
@@ -158,6 +165,23 @@ export class Sounds {
     node.gain.linearRampToValueAtTime(level, at + Math.min(FADE_S, lengthS / 2));
     node.gain.setValueAtTime(level, Math.max(at + lengthS / 2, end - FADE_S));
     node.gain.linearRampToValueAtTime(0, end);
+    node.connect(this.#output);
+    return node;
+  }
+
+  /** 从 at 开始、放 lengthS 秒的声音，音量照折线走。fromMs 是 at 那一刻放到整集的哪里。 */
+  #shape(at: number, lengthS: number, fromMs: number, levels: readonly LevelPoint[]): GainNode {
+    const node = this.#context.createGain();
+    const { gain } = node;
+    const end = at + lengthS;
+    // 从中间接着放时，也先从没有声音渐强，不会“咔”一声。
+    gain.setValueAtTime(0, at);
+    gain.linearRampToValueAtTime(levelAt(levels, fromMs + CUE_FADE_MS), at + FADE_S);
+    for (const point of levels) {
+      const time = at + (point.atMs - fromMs) / 1000;
+      if (time > at + FADE_S && time < end) gain.linearRampToValueAtTime(point.level, time);
+    }
+    gain.linearRampToValueAtTime(levelAt(levels, fromMs + lengthS * 1000), end);
     node.connect(this.#output);
     return node;
   }

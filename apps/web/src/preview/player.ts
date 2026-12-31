@@ -138,7 +138,7 @@ export class PreviewPlayer {
     host.replaceChildren(...this.#slots.map((slot) => slot.root));
     this.#timeline = timeline;
     this.#clips = clipsOf(timeline.shots);
-    this.#cues = cuesOf(timeline.shots, this.#clips);
+    this.#cues = cuesOf(timeline.shots, this.#clips, timeline.bedPasses);
     document.addEventListener('visibilitychange', this.#onVisibility);
     this.#prepare();
     this.#report();
@@ -270,7 +270,7 @@ export class PreviewPlayer {
     const before = this.#timeline.shots[shotIndexAt(this.#timeline.shots, at)];
     this.#timeline = timeline;
     this.#clips = clipsOf(timeline.shots);
-    this.#cues = cuesOf(timeline.shots, this.#clips);
+    this.#cues = cuesOf(timeline.shots, this.#clips, timeline.bedPasses);
     if (!timeline.scenes.some(({ sceneId }) => sceneId === this.#loop)) this.#loop = null;
     const after = timeline.shots.find(({ shotId }) => shotId === before?.shotId);
     const to =

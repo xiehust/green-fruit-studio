@@ -122,4 +122,22 @@ test('不一样的写明是哪个镜头、哪里不一样，前面的长短变�
   expect(now({ music })).toEqual(['背景音乐变了']);
   expect(now({ brightness: [{ atMs: 0, level: 0 }] })).toEqual(['开头结尾的渐变变了']);
   expect(now({ labeled: false })).toEqual(['“AI 生成”的标识变了']);
+
+  // 环境声一直连着：换了、调了音量才说，前面裁短了一点不说。
+  const bed = (endMs: number, level = 1) => ({
+    ...{ key: `环境声${endMs}`, mediaId: '风声', startMs: 0, endMs, offsetMs: 0, lengthMs: endMs },
+    ...{ isCut: true, layer: 'bed' as const, levels: [{ atMs: 300, level }] },
+    shotIds: ['镜头1', '镜头2'],
+  });
+  expect(now({ cues: [...base.cues, bed(9000)] })).toEqual(['环境声变了']);
+  const bedded = { ...base, cues: [...base.cues, bed(9000)] };
+  const louder = { ...base, cues: [...base.cues, bed(9000, 0.5)] };
+  expect(compareExports(bedded, louder)).toEqual(['环境声变了']);
+  const shorter = {
+    ...{ ...base, durationMs: 8000, shots: [shot(1, 0, 3000), shot(2, 3000, 8000)] },
+    cues: [cue(1, 300), cue(2, 3300), bed(8000)],
+  };
+  expect(compareExports(bedded, shorter)).toEqual(['裁切或长短变了：镜头 1']);
+  const field = { ...cue(1, 0), key: '现场声', mediaId: '现场声', layer: 'field' as const };
+  expect(now({ cues: [...base.cues, field] })).toEqual(['声音变了：镜头 1']);
 });

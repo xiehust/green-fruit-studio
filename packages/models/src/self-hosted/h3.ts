@@ -62,9 +62,11 @@ export const H3_KIT = kit('full');
 /** 建任务的表单。参考图的先后就是提示词里 <Picture 1>、<Picture 2> 的先后，白模是 <Video 1>。 */
 async function toForm(
   media: MediaStore,
-  { prompt, durationSeconds, aspectRatio, files, seed }: VideoSubmission,
+  submission: VideoSubmission,
   weights: Weights,
 ): Promise<Blob> {
+  if (submission.redo) return toRedoForm(media, submission, submission.redo, weights);
+  const { prompt, durationSeconds, aspectRatio, files, seed } = submission;
   const images = files.filter(({ role }) => role === 'reference_image');
   const videos = files.filter(({ role }) => role === 'reference_video');
   const [source, ...rest] = files.filter(({ role }) => role === 'source_audio');
@@ -98,4 +100,47 @@ async function toForm(
     blob: await openAsBlob(media.localPath(file.mediaId), { type: file.contentType }),
   }));
   return toMultipart(fields, await Promise.all(uploads));
+}
+
+/** 声音的格子，每秒这么多格。 */
+const SOUND_STEPS_PER_SECOND = 40;
+
+/**
+ * 给拍好的视频重做声音。遮罩里 0 是保留、1 是重做，都要当成文件传。不能和锁录音一起用。
+ */
+async function toRedoForm(
+  media: MediaStore,
+  { prompt, aspectRatio, files, seed }: VideoSubmission,
+  { video, frames, kept }: NonNullable<VideoSubmission['redo']>,
+  weights: Weights,
+): Promise<Blob> {
+  if (weights === 'fast') throw new RejectedError('草稿的 H3 还不能补现场声，请换成原版');
+  const steps = Math.round((frames * SOUND_STEPS_PER_SECOND) / FRAME_RATE);
+  const sound = Array.from({ length: steps }, (_, index) => {
+    const atMs = ((index + 0.5) * 1000) / SOUND_STEPS_PER_SECOND;
+    return kept.some(({ startMs, endMs }) => startMs <= atMs && atMs <= endMs) ? 0 : 1;
+  });
+  const json = (value: unknown) => new Blob([JSON.stringify(value)], { type: 'application/json' });
+  const open = ({ mediaId, contentType: type }: VideoSubmission['files'][number]) =>
+    openAsBlob(media.localPath(mediaId), { type });
+  return toMultipart(
+    {
+      ...{ prompt, size: SIZES[aspectRatio], fps: String(FRAME_RATE), num_frames: String(frames) },
+      ...{ num_inference_steps: '50', flow_shift: '12' },
+      ...(seed === undefined ? {} : { seed: String(seed) }),
+      extra_params: JSON.stringify({ task: 'ref2va', audio_flow_shift: 3 }),
+    },
+    [
+      ...(await Promise.all(
+        files.map(async (file, index) => ({
+          field: 'input_references',
+          name: imageName(index, file),
+          blob: await open(file),
+        })),
+      )),
+      { field: 'source_video', name: 'source.mp4', blob: await open(video) },
+      { field: 'video_noise_mask', name: 'video-mask.json', blob: json(0) },
+      { field: 'audio_noise_mask', name: 'audio-mask.json', blob: json(sound) },
+    ],
+  );
 }

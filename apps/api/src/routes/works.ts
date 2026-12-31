@@ -26,6 +26,7 @@ function toWork(row: Selectable<WorksTable>): Work {
     budgetLimitCents: row.budget_limit_cents,
     videoModel: row.video_model,
     videoMode: row.video_mode,
+    fillsSound: row.fills_sound_since !== null,
     version: row.version,
     saveId: row.save_id,
     createdAt: row.created_at.toISOString(),
@@ -94,6 +95,7 @@ export function workRoutes(
         budget_limit_cents: input.budgetLimitCents ?? null,
         video_model: video.videoModel,
         video_mode: input.videoMode ?? video.videoMode,
+        fills_sound_since: input.fillsSound ? new Date() : null,
         save_id: input.requestId,
       })
       .onConflict((conflict) => conflict.column('request_id').doNothing())
@@ -131,6 +133,13 @@ export function workRoutes(
         budget_limit_cents: changes.budgetLimitCents,
         video_model: changes.videoModel,
         video_mode: changes.videoMode,
+        // 本来就开着的，还是从那时算起。
+        fills_sound_since:
+          changes.fillsSound === undefined
+            ? undefined
+            : changes.fillsSound
+              ? sql<Date>`coalesce(fills_sound_since, now())`
+              : null,
         save_id: saveId,
         updated_at: sql<Date>`now()`,
       })

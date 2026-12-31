@@ -71,7 +71,10 @@ export interface VideoInput {
  * 自己选种子的模型，提交时给每个候选换一个新的。同一个种子会画出同一个样子，参考图又是同一个种子画的时，画面还会
  * 过度锐化。不能在报价时就选：那样每次报价的指纹都不同。
  */
-export const withSeed = (identity: VendorIdentity, input: VideoInput): VideoInput =>
+export const withSeed = <Input extends { request: object }>(
+  identity: VendorIdentity,
+  input: Input,
+): Input =>
   videoModelOf(identity)?.picksSeed
     ? { ...input, request: { ...input.request, seed: randomInt(SEED_LIMIT) } }
     : input;

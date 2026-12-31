@@ -19,6 +19,7 @@ import { RefreshProblem } from '../RefreshProblem.tsx';
 import { SaveSection } from '../SaveSection.tsx';
 import { Page } from '../shell/Page.tsx';
 import { Button } from '../ui/Button.tsx';
+import { Switch } from '../ui/Field.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { useAction } from '../useAction.ts';
 import { changesInWork, useKeepFresh } from '../useKeepFresh.ts';
@@ -41,6 +42,7 @@ export function EditWorkPage() {
 interface EditForm extends WorkForm {
   videoModel: string;
   videoMode: VideoMode;
+  fillsSound: boolean;
 }
 
 const toForm = (work: Work): EditForm => ({
@@ -50,6 +52,7 @@ const toForm = (work: Work): EditForm => ({
   budgetYuan: budgetToInput(work.budgetLimitCents),
   videoModel: work.videoModel,
   videoMode: work.videoMode,
+  fillsSound: work.fillsSound,
 });
 
 /** 只提交改过的字段。 */
@@ -63,6 +66,7 @@ function toChanges(form: EditForm, saved: Work) {
     budgetLimitCents: budget.cents,
     videoModel: form.videoModel,
     videoMode: form.videoMode,
+    fillsSound: form.fillsSound,
   };
   const changed = Object.entries(next).filter(
     ([field, value]) => value !== saved[field as keyof Work],
@@ -80,6 +84,7 @@ const describe = (work: Work, models: VideoModelOption[]) => [
     value: models.find(({ id }) => id === work.videoModel)?.label ?? '已经没有的模型',
   },
   { label: '默认的生成方式', value: VIDEO_MODE_LABELS[work.videoMode] },
+  { label: '拍好自动补现场声', value: work.fillsSound ? '打开' : '关闭' },
 ];
 
 function WithModels({ work }: { work: Work }) {
@@ -138,6 +143,18 @@ function WorkEditor({ loaded, models }: { loaded: Work; models: VideoModelOption
           videoMode={editor.form.videoMode}
           onChange={(change) => editor.edit({ ...editor.form, ...change })}
         />
+        <div className="field">
+          <Switch
+            checked={editor.form.fillsSound}
+            onChange={(fillsSound) => editor.edit({ ...editor.form, fillsSound })}
+          >
+            视频拍好自动补现场声
+          </Switch>
+          <p className="hint">
+            只有自部署 H3
+            拍的、有台词、写了英文声音的才补。每段会再用你的机器一次，和拍一段差不多久。一段拍了几个的，选用之后才补。平常不打开，在成片页的“现场声”里补。
+          </p>
+        </div>
         <SaveSection editor={editor} describe={(work) => describe(work, models)} />
       </form>
       {editor.saved.archivedAt === null && <ArchiveSection workId={loaded.id} />}

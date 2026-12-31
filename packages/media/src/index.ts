@@ -8,9 +8,11 @@ export {
   extractSound,
   inspectAudioVideo,
   mixSpeech,
+  probeFrames,
   type RecordingInfo,
   requireFfmpeg,
   runFfmpeg,
+  takeFrame,
   UnsuitableMediaError,
 } from './audio-video.ts';
 export { drawCaption, drawLabel } from './caption.ts';
@@ -25,6 +27,7 @@ export {
 } from './export-video.ts';
 export { cropImage, fitImage, inspectImage, UnsuitableImageError } from './image.ts';
 export { limitConcurrency } from './limit.ts';
+export { findSpoken, keepOnlyField, prepareBed } from './location-sound.ts';
 export { CueError, MusicError, mixSound } from './mix.ts';
 export { composeSheet, type RawImage, type SheetRow } from './sheet.ts';
 export {

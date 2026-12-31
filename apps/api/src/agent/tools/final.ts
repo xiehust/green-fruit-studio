@@ -19,6 +19,7 @@ import {
   limitTrim,
   MUSIC_NAME_MAX_LENGTH,
   type Music,
+  playsField,
   playsOwnSound,
   playsVideo,
   type ShotCut,
@@ -121,6 +122,7 @@ export const finalTools: Tool[] = [
           tailMax: limits.tailMs / 1000,
           bothMax: limits.totalMs / 1000,
           ownSound: soundOf(shot, own),
+          ...(shot.picture.fieldId ? { fieldSound: fieldOf(shot, own) } : {}),
           ...(shot.lines.length > 0 ? voiceIn(voiced, shot, saved.voices) : {}),
         };
       });
@@ -154,6 +156,8 @@ export const finalTools: Tool[] = [
             seconds: durationMs / 1000,
           })),
           ownSoundVolume: saved.ownSoundVolume,
+          fieldSoundVolume: saved.fieldSoundVolume,
+          bedVolume: saved.bedVolume,
           ...{ fadesIn, fadesOut, labeled },
           shots: page.items,
           next: page.next,
@@ -189,6 +193,7 @@ export const finalTools: Tool[] = [
             head: seconds.optional().describe('开头裁掉几秒，一位小数'),
             tail: seconds.optional(),
             ownSound: z.boolean().optional().describe('放不放视频自己的声音，有台词的叠在配音上'),
+            fieldSound: z.boolean().optional().describe('补的现场声'),
             voice: z
               .enum(['auto', 'video', 'files'])
               .optional()
@@ -215,6 +220,8 @@ export const finalTools: Tool[] = [
         .optional(),
       music: musicSchema.nullable().optional().describe('null 是不要音乐'),
       ownSoundVolume: z.int().min(0).max(100).optional().describe('视频自己的声音，0 都不放'),
+      fieldSoundVolume: z.int().min(0).max(100).optional().describe('补的现场声'),
+      bedVolume: z.int().min(0).max(100).optional().describe('地点的环境声'),
       fadesIn: z.boolean().optional().describe('开头从黑渐渐出来'),
       fadesOut: z.boolean().optional(),
       labeled: z.literal(true).optional(),
@@ -382,6 +389,17 @@ function describeState(
     .join('');
 }
 
+/** 补的现场声现在放不放。 */
+const fieldOf = (shot: TimelineShot, own: ShotCut | undefined): string =>
+  playsField(shot, own)
+    ? '放着'
+    : shot.picture.kind === 'video' && shot.picture.fieldTalks && own?.fieldSound === undefined
+      ? '像是有人说话，没有放，要主人听过再决定'
+      : '关掉了';
+/** 选得和平常一样的不用记。 */
+const toField = (shot: TimelineShot, on: boolean | undefined): Pick<ShotCut, 'fieldSound'> =>
+  on === undefined || on === playsField(shot, undefined) ? {} : { fieldSound: on };
+
 /** 视频自己的声音现在放不放，能不能由主人选。 */
 function soundOf(shot: TimelineShot, own: ShotCut | undefined): string {
   const { picture, voice } = shot;
@@ -435,6 +453,7 @@ interface GivenShot {
   head?: number | undefined;
   tail?: number | undefined;
   ownSound?: boolean | undefined;
+  fieldSound?: boolean | undefined;
   voice?: 'auto' | VoiceChoice['use'] | undefined;
   lines?: { lineId: string; start: number; end: number }[] | undefined;
 }
@@ -528,7 +547,7 @@ function withTrims(
   const { shots } = applyVoices(timeline, voices);
   let cuts = saved.shots;
   for (const one of given) {
-    const { shotId, jobId, head, tail, ownSound } = one;
+    const { shotId, jobId, head, tail, ownSound, fieldSound } = one;
     const { index, shot, picture, where } = findShot(shots, one);
     if (ownSound && (playsVideo(shot.voice) || !picture.ownSoundId)) {
       throw new ApiError(
@@ -545,6 +564,7 @@ function withTrims(
       headMs: head === undefined ? now.headMs : toMs(head),
       tailMs: tail === undefined ? now.tailMs : toMs(tail),
       ownSound: ownSound ?? old?.ownSound ?? null,
+      ...toField(shot, fieldSound ?? old?.fieldSound),
     };
     const fits = limitTrim(next, limits);
     if (fits.headMs !== next.headMs || fits.tailMs !== next.tailMs) {

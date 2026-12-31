@@ -14,6 +14,7 @@ export const JOB_KINDS = [
   'breakdown',
   'image_prompt',
   'voice_sample',
+  'sound',
 ] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 export const JOB_KIND_LABELS: Record<JobKind, string> = {
@@ -23,6 +24,7 @@ export const JOB_KIND_LABELS: Record<JobKind, string> = {
   breakdown: '拆剧本',
   image_prompt: '图片提示词',
   voice_sample: '音色试听',
+  sound: '现场声',
 };
 
 /**

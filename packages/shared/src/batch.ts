@@ -205,6 +205,8 @@ export interface BatchProgress {
   jobs: number;
   speech: number;
   video: number;
+  /** 现场声和环境声。 */
+  sound: number;
   simulated: boolean;
   /** 真的生成的，全部是用自己部署的模型做的，不收钱。 */
   free: boolean;

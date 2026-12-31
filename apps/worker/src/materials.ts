@@ -1,12 +1,25 @@
 import { createReadStream } from 'node:fs';
 import { rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fitImage, inspectAudioVideo, inspectImage, mixSpeech } from '@green-fruit/media';
 import {
+  findSpoken,
+  fitImage,
+  inspectAudioVideo,
+  inspectImage,
+  mixSpeech,
+  probeFrames,
+  takeFrame,
+} from '@green-fruit/media';
+import {
+  GAPS_MIN_MS,
+  gapsMs,
+  keptSpans,
   type MaterialFile,
+  type SoundInput,
   scheduleLines,
   type VideoCapabilities,
   type VideoInput,
+  type VideoSubmission,
   videoModelOf,
 } from '@green-fruit/models';
 import type { Context, JobRow } from './context.ts';
@@ -25,6 +38,8 @@ export async function prepareMaterials(context: Context, job: JobRow): Promise<M
   if (!model) throw new Error(`没有 ${job.model_label} 这个模型了`);
   const { image } = model.capabilities;
   const mediaIds: string[] = [];
+  const { source } = job.input as Partial<SoundInput>;
+  if (source) mediaIds.push(await frameOf(context, job.work_id, source), source.mediaId);
   for (const id of request.imageIds) {
     mediaIds.push(await fitForModel(context, job.work_id, id, image));
   }
@@ -188,4 +203,61 @@ async function mix(
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+}
+
+/** 拿哪一刻的画面给模型认人和地方。太短的取中间。 */
+const FRAME_AT_MS = 1000;
+
+/** 视频里的一帧，存成图片。同一个视频只取一次。 */
+async function frameOf(
+  { db, media, signal }: Context,
+  workId: string,
+  { mediaId, durationMs }: NonNullable<SoundInput['source']>,
+): Promise<string> {
+  const find = () =>
+    db
+      .selectFrom('media_files')
+      .select('id')
+      .where('derived_from', '=', mediaId)
+      .where('derived_as', '=', 'frame')
+      .executeTakeFirst();
+  const existing = await find();
+  if (existing) return existing.id;
+  const atMs = Math.min(FRAME_AT_MS, durationMs / 2);
+  const bytes = await takeFrame(media.localPath(mediaId), atMs, signal);
+  const info = await inspectImage(bytes);
+  const id = crypto.randomUUID();
+  await media.write(id, bytes);
+  await db
+    .insertInto('media_files')
+    .values({
+      ...{ id, request_id: crypto.randomUUID(), work_id: workId },
+      ...{ content_type: info.contentType, byte_size: info.byteSize },
+      ...{ width: info.width, height: info.height },
+      ...{ derived_from: mediaId, derived_as: 'frame' },
+    })
+    .onConflict((conflict) => conflict.constraint('media_files_derived_unique').doNothing())
+    .execute();
+  return (await find())?.id ?? id;
+}
+
+/**
+ * 给拍好的视频重做声音时，要多传的：视频本身，有几帧，哪几段在说话、不能动。说话的地方每次都从视频里现量，视频不会
+ * 变，量出来也一样。别的任务返回 undefined。
+ */
+export async function readRedo(
+  { media, signal }: Context,
+  job: JobRow,
+  files: readonly MaterialFile[],
+): Promise<VideoSubmission['redo']> {
+  const { source } = job.input as Partial<SoundInput>;
+  const video = source && files.find(({ mediaId }) => mediaId === source.mediaId);
+  if (!video) return undefined;
+  const path = media.localPath(video.mediaId);
+  const spoken = await findSpoken(path, signal);
+  if (spoken.length === 0) throw new Error('视频里听不到配音，分不清哪里在说话');
+  if (gapsMs(spoken, source.durationMs) < GAPS_MIN_MS) {
+    throw new Error('从头到尾都在说话，没有空的地方能补');
+  }
+  return { video, frames: await probeFrames(path), kept: keptSpans(spoken) };
 }

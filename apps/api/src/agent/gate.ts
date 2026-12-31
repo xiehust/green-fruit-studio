@@ -9,9 +9,12 @@ type Guard = (body: Record<string, unknown>) => string | null;
 const ANY: Guard = () => null;
 
 /** 预算上限只有主人能定；真实的视频模型以后每一次生成都要花钱，或者占着主人的机器，也只有主人能选。 */
-const noMoney: Guard = ({ budgetLimitCents, videoModel }) => {
+const noMoney: Guard = ({ budgetLimitCents, videoModel, fillsSound }) => {
   if (budgetLimitCents !== undefined) {
     return '预算上限只能由主人在网页的作品设置里填，请用 show_owner 带主人去填';
+  }
+  if (fillsSound === true) {
+    return '“拍好自动补现场声”会一直用主人自己的机器，只能由主人在网页的作品设置里打开。要补一次，用 generate 的 sound';
   }
   if (videoModel === undefined) return null;
   const model = findVideoModel(String(videoModel));
@@ -99,6 +102,8 @@ export const AGENT_ROUTES: ReadonlyMap<string, Guard> = new Map([
   // 提交的都经过 submitJobs，没有主人批准的真实任务在那里拒绝；真实的任务也不能由它取消。
   ['POST /api/batches/quote', ANY],
   ['POST /api/batches', ANY],
+  ['POST /api/sounds/quote', ANY],
+  ['POST /api/sounds', ANY],
   ['GET /api/batches/:id', ANY],
   ['POST /api/batches/:id/cancel', ANY],
   ['GET /api/works/:id/jobs', ANY],
@@ -155,6 +160,7 @@ export const UNDO_ROUTES: ReadonlyMap<string, Guard> = new Map([
  */
 export const APPROVAL_ROUTES: ReadonlyMap<string, Guard> = new Map([
   ['POST /api/batches', ANY],
+  ['POST /api/sounds', ANY],
   ['POST /api/looks/:id/generated-images', ANY],
   ['POST /api/locations/:id/generated-images', ANY],
   ['POST /api/jobs/:id/cancel', ANY],

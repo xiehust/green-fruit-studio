@@ -164,7 +164,7 @@ export async function planBatch(
 // ---- 有哪些段 ----
 
 /** 这一次的全部段，按先后，以及它们属于哪部作品。 */
-async function readScope(
+export async function readScope(
   db: Kysely<Database>,
   scope: BatchScope,
 ): Promise<{ workId: string; segments: ScopeSegment[] }> {
@@ -773,7 +773,7 @@ export async function findBatch(db: Kysely<Database>, requestId: string): Promis
   return batch;
 }
 
-/** 几次提交各做到哪里，新的在前。只看配音和视频。 */
+/** 几次提交各做到哪里，新的在前。只看配音、视频和现场声。 */
 async function readBatches(
   db: Kysely<Database>,
   requestIds: readonly string[],
@@ -790,6 +790,7 @@ async function readBatches(
       sql<number>`count(*)::int`.as('jobs'),
       count(sql`kind = 'speech'`).as('speech'),
       count(sql`kind = 'video'`).as('video'),
+      count(sql`kind = 'sound'`).as('sound'),
       sql<boolean>`bool_and(simulated)`.as('simulated'),
       sql<string[]>`coalesce(array_agg(distinct model) filter (where not simulated), '{}')`.as(
         'realModels',
@@ -804,7 +805,7 @@ async function readBatches(
       sql<number>`sum(cost_cents)::float8`.as('costCents'),
     ])
     .where('request_id', '=', anyOf(requestIds))
-    .where('kind', 'in', ['speech', 'video'])
+    .where('kind', 'in', ['speech', 'video', 'sound'])
     .groupBy('request_id')
     .orderBy((eb) => eb.fn.min('created_at'), 'desc')
     .orderBy('request_id')

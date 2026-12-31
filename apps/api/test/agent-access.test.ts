@@ -93,6 +93,8 @@ test('名单就是这些，多一条都要在这里写明', () => {
       'POST /api/segments/regroup',
       'POST /api/batches/quote',
       'POST /api/batches',
+      'POST /api/sounds/quote',
+      'POST /api/sounds',
       'GET /api/batches/:id',
       'POST /api/batches/:id/cancel',
       'GET /api/works/:id/jobs',
@@ -196,6 +198,7 @@ test('agent 不能设预算，也不能换成真的视频模型，直接调用�
   for (const extra of [
     { budgetLimitCents: 100 },
     { budgetLimitCents: null },
+    { fillsSound: true },
     { videoModel: 'sand-ai:magi-2' },
     { videoModel: '不认识的' },
   ]) {

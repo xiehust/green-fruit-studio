@@ -86,6 +86,8 @@ export interface WorksTable {
   video_model: Generated<string>;
   /** 默认的生成方式。 */
   video_mode: Generated<VideoMode>;
+  /** 从什么时候起，新拍好的视频自动补现场声。关着的为 null。 */
+  fills_sound_since: ColumnType<Date | null, Date | null | undefined, Date | null>;
   /** 最近一次分给镜头的编号。 */
   last_shot_number: Generated<number>;
   version: Generated<number>;
@@ -148,6 +150,8 @@ export interface LocationsTable {
   work_id: Fixed<string>;
   name: string;
   description: string;
+  /** 这个地点听得到什么，用英文写，做环境声时用。没有写时是空的。 */
+  sound: Generated<string>;
   disabled_at: ColumnType<Date | null, never, Date | null>;
   version: Generated<number>;
   save_id: string;
@@ -155,7 +159,7 @@ export interface LocationsTable {
   updated_at: UpdatedAt;
 }
 
-export interface LooksTable extends LocationsTable {
+export interface LooksTable extends Omit<LocationsTable, 'sound'> {
   character_id: Fixed<string>;
   /** 主人选的底图。没有选过、或者改回自动的为空。 */
   picked_sheet: ColumnType<SheetChoice | null, never, string | null>;
@@ -348,7 +352,9 @@ export interface JobsTable {
   shot_number: Fixed<number | null>;
   /** 拆分的是哪一集剧本。 */
   script_episode_id: FixedNullable<string>;
-  /** 图片和图片提示词是为哪个造型或地点做的，正好一个；它被删除后为空。 */
+  /** 现场声是给哪个视频任务做的。环境声和别的任务为空。 */
+  source_job_id: FixedNullable<string>;
+  /** 图片和图片提示词是为哪个造型或地点做的，正好一个；它被删除后为空。环境声也写在 location_id。 */
   look_id: FixedNullable<string>;
   location_id: FixedNullable<string>;
   /** 画的是什么。只有图片才有。 */

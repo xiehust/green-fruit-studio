@@ -524,7 +524,7 @@ test('按钮点过之后变灰，焦点还在原处', async ({ page }) => {
   await page.keyboard.press('Enter');
   await page.keyboard.press('Space');
   await page.keyboard.press('Shift+Tab');
-  await expect(page.getByLabel('默认的视频模型')).toBeFocused();
+  await expect(page.getByRole('switch', { name: '视频拍好自动补现场声' })).toBeFocused();
   expect(saves).toBe(0);
 });
 

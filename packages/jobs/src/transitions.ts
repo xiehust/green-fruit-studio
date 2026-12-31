@@ -1338,11 +1338,11 @@ export const cancelHeld = (db: Db, workId: string, jobIds: readonly string[], us
     userId,
   );
 
-/** 这几个配音和视频，还没有交给供应商的一起取消。 */
+/** 这几个配音、视频和现场声，还没有交给供应商的一起取消。 */
 export const cancelMany = (db: Db, jobIds: readonly string[], userId: string) =>
   cancelUnsubmitted(
     db,
-    sql<boolean>`kind in ('video', 'speech') and id = any(${jobIds}::uuid[])`,
+    sql<boolean>`kind in ('video', 'speech', 'sound') and id = any(${jobIds}::uuid[])`,
     '主人把 agent 提的、还没交出去的一起取消，已释放预算',
     userId,
   );
@@ -1424,8 +1424,11 @@ type Ended = Pick<Selectable<Database['jobs']>, 'kind' | 'status' | 'cost_state'
  * 一直查不到结果、由人结束的不算，它还没有真正结算，要用 resumeWaiting 接着查。
  */
 export const isGivenUp = ({ kind, status, cost_state, stopped_at }: Ended) =>
-  kind === 'video' && status === 'failed' && cost_state === 'settled' && stopped_at === null;
-const GIVEN_UP = sql<boolean>`(kind = 'video' and cost_state = 'settled' and stopped_at is null)`;
+  (kind === 'video' || kind === 'sound') &&
+  status === 'failed' &&
+  cost_state === 'settled' &&
+  stopped_at === null;
+const GIVEN_UP = sql<boolean>`(kind in ('video', 'sound') and cost_state = 'settled' and stopped_at is null)`;
 
 /** 钱已经花了，所以费用不变，只重新下载。 */
 export const retryDownload = (db: Db, id: string, userId: string) =>

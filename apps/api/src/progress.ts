@@ -46,7 +46,8 @@ export async function readEpisodeProgressIn(
     db,
     shots.map((shot) => ({ id: shot.id, segmentId: shot.segment_id })),
   );
-  const unfinished = await readUnfinished(db, shots);
+  // 补现场声时视频已经有了，不能说成正在生成。
+  const unfinished = (await readUnfinished(db, shots)).filter(({ kind }) => kind !== 'sound');
   const segmentOf = new Map(shots.map((shot) => [shot.id, shot.segment_id]));
   const work = await db
     .selectFrom('episodes')
@@ -158,6 +159,7 @@ async function readUnfinished(db: Kysely<Database>, shots: { id: string; segment
     .selectFrom('jobs')
     .select([
       'id',
+      'kind',
       'shot_id',
       'segment_id',
       'status',

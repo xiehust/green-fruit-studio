@@ -10,6 +10,7 @@ import { createExporter } from './exports.ts';
 import { generateImage, resumeImage } from './images.ts';
 import { createPrevizVideos } from './previzes.ts';
 import { backoff } from './results.ts';
+import { createSoundFiller } from './sound-filler.ts';
 import { resumeSpeech, synthesize } from './speech.ts';
 import { pickVendor } from './vendors.ts';
 import { downloadVideo, pollVideo, postponeQuery, submitVideo, waitForMachine } from './video.ts';
@@ -20,7 +21,7 @@ import { createVoiceChecks } from './voices.ts';
  * 名额，否则一次拆很多集会挡住视频和配音；图片一张要半分钟左右，也一样。
  */
 const LANES: readonly { kinds: JobKind[]; max: number }[] = [
-  { kinds: ['video', 'speech', 'voice_sample'], max: 4 },
+  { kinds: ['video', 'speech', 'voice_sample', 'sound'], max: 4 },
   { kinds: ['image'], max: 4 },
   { kinds: ['breakdown', 'image_prompt'], max: 4 },
 ];
@@ -92,6 +93,7 @@ async function processJobs(context: Context, tickMs: number, waiting: Waiting): 
   const voiceChecks = createVoiceChecks(context);
   const exporter = createExporter(context);
   const previzVideos = createPrevizVideos(context);
+  const soundFiller = createSoundFiller(context);
 
   const start = (job: JobRow) => {
     const submitting = isToSubmit(job);
@@ -145,6 +147,7 @@ async function processJobs(context: Context, tickMs: number, waiting: Waiting): 
         voiceChecks.next();
         exporter.next();
         previzVideos.next();
+        soundFiller.next();
       } catch (error) {
         console.error('读取任务失败，稍后再试', messageOf(error));
       }
@@ -153,7 +156,7 @@ async function processJobs(context: Context, tickMs: number, waiting: Waiting): 
   } finally {
     await Promise.all([
       ...running.values(),
-      ...[voiceChecks, exporter, previzVideos].map((one) => one.finished()),
+      ...[voiceChecks, exporter, previzVideos, soundFiller].map((one) => one.finished()),
     ]);
   }
 }

@@ -93,6 +93,15 @@ export {
   snapshotHash,
 } from './snapshot.ts';
 export {
+  GAPS_MIN_MS,
+  gapsMs,
+  isEnglish,
+  isSoundStale,
+  keptSpans,
+  type SoundInput,
+  type SoundSpec,
+} from './sound.ts';
+export {
   deliveryFor,
   followsDelivery,
   minimaxSpeech,

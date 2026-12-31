@@ -146,6 +146,8 @@ const TYPES: Partial<Record<JobKind, string>> = {
   video: 'video/',
   speech: 'audio/',
   voice_sample: 'audio/',
+  // 交回来的是视频，后台再取出声音，见 voices.ts。
+  sound: 'video/',
   image: 'image/',
 };
 const isOfKind = (kind: JobKind, contentType: string) =>

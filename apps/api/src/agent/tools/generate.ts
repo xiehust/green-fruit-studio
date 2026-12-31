@@ -20,6 +20,10 @@ import {
   type Proposal,
   type Proposed,
   type ShotLink,
+  SOUND_STATE_LABELS,
+  type SoundItem,
+  type SoundQuote,
+  soundName,
   VIDEO_MODES,
   type WorkJobs,
 } from '@green-fruit/shared';
@@ -85,6 +89,10 @@ const fields = {
     .max(20)
     .default([])
     .describe('给造型和地点出图时填，每一项只填 lookId 或 locationId'),
+  sound: z
+    .enum(['missing', 'remake'])
+    .optional()
+    .describe('补现场声和地点的环境声，别的不做。missing 做没有的，remake 全部重做'),
 };
 type Options = z.output<z.ZodObject<typeof fields>>;
 /** 每次对话都要带着全部说明，同样的参数不写两遍：generate 的说明里写了和 quote 一样。 */
@@ -101,6 +109,14 @@ export const generateTools: Tool[] = [
     input: z.strictObject(fields),
     shown: { scope: { description: SCOPE_TEXT, ...SHOWN_SCOPE } },
     run: async ({ call }, options) => {
+      const sounds = await readSounds(call, options);
+      if (sounds) {
+        const { items, next } = pageOf(sounds.items.map(describeSound), 0);
+        return {
+          text: `${describeSounds(sounds)}${sounds.fingerprint ? NEXT_REAL : ''}`,
+          data: { items, more: next === null ? 0 : sounds.items.length - items.length },
+        };
+      }
       const { shots, images } = await readQuotes(call, options);
       const texts = [
         ...(shots ? [describeShots(shots)] : []),
@@ -146,6 +162,12 @@ export const generateTools: Tool[] = [
     input: z.strictObject(sameFields),
     shown: { scope: SHOWN_SCOPE },
     run: async ({ call, quote: words }, options) => {
+      const sounds = await readSounds(call, options);
+      if (sounds) {
+        if (!sounds.fingerprint) throw new ApiError(409, 'not_ready', describeSounds(sounds));
+        requireWords(words);
+        return propose(call, { kind: 'submit', sounds: toSoundOptions(options) });
+      }
       const { shots, images } = await readQuotes(call, options);
       const isReal =
         (shots?.real.jobs ?? 0) > 0 || images.some(({ state }) => !state.model.simulated);
@@ -155,7 +177,7 @@ export const generateTools: Tool[] = [
       }
       if (isReal) {
         requireWords(words);
-        const { images: wanted, ...own } = options;
+        const { images: wanted, sound, ...own } = options;
         return propose(call, {
           kind: 'submit',
           ...(own.scope ? { shots: { ...own, scope: own.scope } } : {}),
@@ -307,6 +329,38 @@ export const generateTools: Tool[] = [
     },
   }),
 ];
+
+/** 只补声音时才有。 */
+const readSounds = async (call: Call, options: Options): Promise<SoundQuote | null> =>
+  options.sound ? call('POST', '/api/sounds/quote', toSoundOptions(options)) : null;
+function toSoundOptions({ scope, sound }: Options) {
+  if (!scope) throw new ApiError(400, 'invalid_input', '补声音要填 scope');
+  return { scope, remake: sound === 'remake' };
+}
+const describeSound = (item: SoundItem) => ({
+  ...{ id: item.id, name: soundName(item), state: SOUND_STATE_LABELS[item.state] },
+  ...(item.included ? { willMake: true } : {}),
+  ...(item.problem ? { why: item.problem } : {}),
+});
+/** 地点的名称是作品里的内容，所以只写个数，哪几条在 data 里。 */
+function describeSounds({ items, problem, modelLabel }: SoundQuote): string {
+  if (problem) return `现在不能补声音：${problem}。`;
+  const count = (kind: SoundItem['kind']) =>
+    items.filter((item) => item.kind === kind && item.included).length;
+  const what = [
+    count('field') > 0 && `${count('field')} 段的现场声`,
+    count('bed') > 0 && `${count('bed')} 个地点的环境声`,
+  ].filter(Boolean);
+  const stuck = items.filter((item) => item.state === 'blocked').length;
+  return [
+    what.length > 0
+      ? `能补${what.join('、')}，用${modelLabel}，每条和拍一段差不多久，不收钱，但要主人批准。`
+      : '没有要补的。',
+    stuck > 0 && `有 ${stuck} 条做不了，原因见 why，能补的先补好。`,
+  ]
+    .filter(Boolean)
+    .join('');
+}
 
 const NEXT_SIMULATED = '参数不变，用 generate 提交。';
 const NEXT_REAL =

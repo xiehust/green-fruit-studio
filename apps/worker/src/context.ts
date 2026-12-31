@@ -4,7 +4,7 @@ import type { MediaStore } from '@green-fruit/media';
 import type { ImageVendor, SpeechVendor, TextModel, VideoVendor } from '@green-fruit/models';
 import type { ImageJobIdentity } from '@green-fruit/models/images';
 import type { SpeechJobIdentity } from '@green-fruit/models/minimax';
-import type { UnusableVendor, VideoJobIdentity } from '@green-fruit/models/sand-ai';
+import type { ModelRuntime, UnusableVendor, VideoJobIdentity } from '@green-fruit/models/sand-ai';
 import type { Kysely, Selectable } from 'kysely';
 import pg from 'pg';
 
@@ -23,6 +23,8 @@ export interface Context {
   openVideo: OpenVideo;
   openSpeech: OpenSpeech;
   openImage: OpenImage;
+  /** 看供应商现在能不能用，自动补现场声时用。没有时不自动补，例如只做模拟的。 */
+  runtime?: ModelRuntime;
   /** 失败之后，第一次隔多久再试。之后每次加倍。 */
   retryMs: number;
   /** 打开任务提交时选的文字模型。现在用不了时抛出 TextModelError，还没有联系供应商。 */

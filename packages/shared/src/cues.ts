@@ -1,5 +1,11 @@
 import type { Clip } from './clips.ts';
-import { playsVideo, type TimelineShot, type TimeSpan } from './timeline.ts';
+import {
+  type BedPass,
+  type LevelPoint,
+  playsVideo,
+  type TimelineShot,
+  type TimeSpan,
+} from './timeline.ts';
 
 /** 从中间切开的声音，两头用这么久渐入渐出。 */
 export const CUE_FADE_MS = 5;
@@ -16,6 +22,10 @@ export interface Cue extends TimeSpan {
   isCut: boolean;
   /** 放多响，0 到 1。照原来那么响时不写。 */
   level?: number;
+  /** 音量一直在变的，照这条折线，时间从整集的开头算起。这时不看 level，两头的渐变也写在里面。 */
+  levels?: LevelPoint[];
+  /** 叠在配音下面的：补的现场声，或者地点的环境声。配音和视频自己的声音不写。 */
+  layer?: 'field' | 'bed';
   shotIds: string[];
   /** 里面有哪几句台词。没有读到时，它们就没有声音。 */
   lineIds: string[];
@@ -27,9 +37,13 @@ export interface Cue extends TimeSpan {
  * 一集里全部要放的声音，按先后。放视频自己的声音的那一截，配音不另外放。clips 是同一份清单合好的画面：
  * 接着放的几个镜头，声音也是连着的一段，换镜头时不会断。
  */
-export function cuesOf(shots: readonly TimelineShot[], clips: readonly Clip[]): Cue[] {
+export function cuesOf(
+  shots: readonly TimelineShot[],
+  clips: readonly Clip[],
+  bedPasses: readonly BedPass[] = [],
+): Cue[] {
   const shotOf = new Map(shots.map((shot) => [shot.shotId, shot]));
-  return clips.flatMap(({ key, picture, startMs, endMs, shotIds }): Cue[] => {
+  const spoken = clips.flatMap(({ key, picture, startMs, endMs, shotIds }): Cue[] => {
     const own = shotIds.flatMap((id) => shotOf.get(id) ?? []);
     const spokenIn = (from: readonly TimelineShot[]) =>
       from.flatMap(({ shotId, lines }) =>
@@ -85,12 +99,53 @@ export function cuesOf(shots: readonly TimelineShot[], clips: readonly Clip[]): 
       ];
     });
   });
+  const fields = clips.flatMap(({ shotIds }) =>
+    fieldCuesOf(shotIds.flatMap((id) => shotOf.get(id) ?? [])),
+  );
+  return [...spoken, ...fields, ...bedPasses.map(toBedCue)];
 }
+
+/** 补的现场声和画面用同一截。接着放同一个视频的几个镜头，声音也连着。 */
+function fieldCuesOf(shots: readonly TimelineShot[]): Cue[] {
+  const fieldOf = ({ picture }: TimelineShot) =>
+    picture.kind === 'video' && picture.fieldId ? `${picture.fieldId}:${picture.fieldLevel}` : '';
+  return groupBy(shots, fieldOf).flatMap((group): Cue[] => {
+    const [first, last] = [group[0], group.at(-1)];
+    if (first?.picture.kind !== 'video' || last?.picture.kind !== 'video') return [];
+    const { fieldId, fieldLevel = 1, fromMs } = first.picture;
+    if (!fieldId) return [];
+    const lengthMs = last.picture.toMs - fromMs;
+    return [
+      {
+        key: `field:${first.shotId}:${fieldId}:${fromMs}:${lengthMs}:${fieldLevel}`,
+        mediaId: fieldId,
+        startMs: first.startMs,
+        endMs: Math.min(last.endMs, first.startMs + lengthMs),
+        ...{ offsetMs: fromMs, lengthMs, isCut: true, level: fieldLevel, layer: 'field' },
+        shotIds: group.map(({ shotId }) => shotId),
+        ...{ lineIds: [], instead: [] },
+      },
+    ];
+  });
+}
+
+const toBedCue = ({ mediaId, startMs, endMs, levels, shotIds }: BedPass): Cue => ({
+  key: `bed:${mediaId}:${startMs}:${endMs}:${Math.max(...levels.map(({ level }) => level))}`,
+  ...{ mediaId, startMs, endMs, offsetMs: 0, lengthMs: endMs - startMs, isCut: true },
+  ...{ levels, layer: 'bed', shotIds, lineIds: [], instead: [] },
+});
 
 /** 接着放的几个镜头，有的可能关掉了视频自己的声音。放得一样的连成一段，不一样的分开。 */
 function groupBySound(shots: readonly TimelineShot[]): TimelineShot[][] {
-  const soundOf = ({ picture }: TimelineShot) =>
-    picture.kind === 'video' ? `${picture.soundId}:${picture.soundLevel}` : '';
+  return groupBy(shots, ({ picture }) =>
+    picture.kind === 'video' ? `${picture.soundId}:${picture.soundLevel}` : '',
+  );
+}
+
+function groupBy(
+  shots: readonly TimelineShot[],
+  soundOf: (shot: TimelineShot) => string,
+): TimelineShot[][] {
   const groups: TimelineShot[][] = [];
   for (const shot of shots) {
     const last = groups.at(-1);

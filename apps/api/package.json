@@ -7,7 +7,8 @@
     "./agent": "./src/agent/index.ts",
     "./held": "./src/held-content.ts",
     "./password": "./src/cli/password.ts",
-    "./rescript-undo": "./src/rescript-undo.ts"
+    "./rescript-undo": "./src/rescript-undo.ts",
+    "./sounds": "./src/sounds.ts"
   },
   "dependencies": {
     "@fastify/cookie": "11.1.6",

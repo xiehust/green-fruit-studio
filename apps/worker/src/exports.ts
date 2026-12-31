@@ -77,6 +77,9 @@ const shotName = (numbers: readonly number[]) => `镜头 ${numbers.join('、')} 
 const MUSIC = '背景音乐';
 const CHANGE_VIDEO = '请到分镜页换一个候选，或者重新生成，再导出';
 const CHANGE_VOICE = '请到分镜页重新配音，或者换一个候选，再导出';
+const CHANGE_LAYER = '请在成片页的“现场声”里重做一条，或者把它调成 0，再导出';
+/** 坏的是补的声音时，不能让人去重新配音，白花钱。 */
+const changeSound = ({ layer }: ExportCue) => (layer ? CHANGE_LAYER : CHANGE_VOICE);
 const CHANGE_MUSIC = '请到成片页的“音乐”里换一段，再导出';
 
 /** 主人取消了。 */
@@ -257,7 +260,7 @@ async function checkFiles({ db, media }: Exporting, plan: ExportPlan) {
     }
   }
   for (const cue of plan.cues) {
-    await check(cue.mediaId, shotName(numbersOf(plan, cue)), '有一段声音的文件', CHANGE_VOICE);
+    await check(cue.mediaId, shotName(numbersOf(plan, cue)), '有一段声音的文件', changeSound(cue));
   }
   if (plan.music) await check(plan.music.mediaId, MUSIC, '的文件', CHANGE_MUSIC);
   return fileOf;
@@ -357,9 +360,13 @@ async function makePack(
   const pieces = piecesOf({ ...plan, captions: [] });
   const names = await encodePieces({ media, signal }, directory, plan, pieces, report);
 
-  const track = async (of: 'voices' | 'music') => {
+  const track = async (of: 'voices' | 'location' | 'music') => {
     const [raw, path] = [join(directory, `${of}.f32`), join(directory, `${of}.wav`)];
-    const own = of === 'voices' ? { ...plan, music: null } : { ...plan, cues: [] };
+    const own = {
+      ...plan,
+      music: of === 'music' ? plan.music : null,
+      cues: plan.cues.filter(({ layer }) => of === (layer ? 'location' : 'voices')),
+    };
     await mixVoices(media, own, raw, signal);
     await saveTrack(raw, path, { signal });
     await rm(raw);
@@ -512,7 +519,7 @@ const mixVoices = (
 const toSourceError = (plan: ExportPlan, error: CueError) =>
   new SourceError(
     shotName(numbersOf(plan, error.cue)),
-    `有一段声音读不出来，可能坏了。${CHANGE_VOICE}`,
+    `有一段声音读不出来，可能坏了。${changeSound(error.cue)}`,
     error,
   );
 

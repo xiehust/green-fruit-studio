@@ -6,6 +6,7 @@ import {
   imageConsoleOf,
   MINIMAX,
   type PrevizSnapshot,
+  type SoundInput,
   type SpeechInput,
   type VideoInput,
 } from '@green-fruit/models';
@@ -23,9 +24,12 @@ import {
   type Job,
   type ReferenceKind,
   type ShotLink,
+  type SoundQuote,
+  soundName,
   VIDEO_MODE_LABELS,
 } from '@green-fruit/shared';
 import type { Kysely, Selectable } from 'kysely';
+import { canAddField } from '../sounds.ts';
 import { findVoice } from '../voices.ts';
 
 /** 试做一遍时建出来的一个任务，买的到底是什么都从这里读。 */
@@ -38,6 +42,7 @@ export type RehearsedJob = Pick<
   | 'simulated'
   | 'estimated_cents'
   | 'segment_id'
+  | 'location_id'
   | 'shot_id'
   | 'input'
   | 'prompt_job_id'
@@ -47,7 +52,7 @@ export const readRehearsed = (db: Kysely<Database>, approvalId: string): Promise
   db
     .selectFrom('jobs')
     .select(['kind', 'request_id', 'model', 'model_label', 'simulated', 'estimated_cents'])
-    .select(['segment_id', 'shot_id', 'input', 'prompt_job_id', 'final_input'])
+    .select(['segment_id', 'location_id', 'shot_id', 'input', 'prompt_job_id', 'final_input'])
     .where('approval_id', '=', approvalId)
     .orderBy('id')
     .execute();
@@ -58,7 +63,12 @@ export type Entry = [ApprovalItem, ApprovalDetails | null];
 export const shotsLabel = (shots: readonly Pick<ShotLink, 'number'>[]) =>
   `镜头 ${shots.map(({ number }) => number).join('、')}`;
 
-export function shotEntries(quote: BatchQuote, jobs: readonly RehearsedJob[]): Entry[] {
+export function shotEntries(
+  quote: BatchQuote,
+  jobs: readonly RehearsedJob[],
+  /** 作品打开了“拍好自动补现场声”。 */
+  { fillsSound = false } = {},
+): Entry[] {
   return quote.items.flatMap((item) => {
     const base = {
       name: shotsLabel(item.shots),
@@ -69,10 +79,30 @@ export function shotEntries(quote: BatchQuote, jobs: readonly RehearsedJob[]): E
     };
     return [
       ...speechEntries(base, item, jobs),
-      ...(item.video ? [videoEntry(base, item, item.video, jobs)] : []),
+      ...(item.video
+        ? [
+            videoEntry(
+              fillsSound && canBeFilled(item, jobs)
+                ? { ...base, warnings: [...base.warnings, FILLS] }
+                : base,
+              item,
+              item.video,
+              jobs,
+            ),
+          ]
+        : []),
     ];
   });
 }
+const FILLS = '拍好、确定要用之后会自动补现场声，再用一次你的机器';
+/** 锁着配音拍、之后补得了现场声的。 */
+const canBeFilled = ({ segmentId }: BatchItem, jobs: readonly RehearsedJob[]) =>
+  jobs.some(
+    ({ kind, segment_id, model, simulated, input }) =>
+      kind === 'video' &&
+      segment_id === segmentId &&
+      canAddField({ model, simulated, request: (input as VideoInput).request }),
+  );
 type Base = Pick<ApprovalItem, 'name' | 'note' | 'warnings' | 'target' | 'hasDetails'>;
 
 /** 一段里可能有的人用模拟的音色，有的人用真实的，分开写。 */
@@ -248,6 +278,51 @@ function imageDetails(job: RehearsedJob): ApprovalDetails {
   };
 }
 
+/** 补的现场声和地点的环境声，一条一项。 */
+export function soundEntries(quote: SoundQuote, jobs: readonly RehearsedJob[]): Entry[] {
+  return quote.items.flatMap((item): Entry[] => {
+    const { id, kind, shots } = item;
+    const job = jobs.find((one) => (kind === 'field' ? one.segment_id : one.location_id) === id);
+    if (!item.included || !job) return [];
+    const { prompt, imageIds, durationSeconds } = (job.input as SoundInput).request;
+    const [first] = shots;
+    return [
+      [
+        {
+          name: soundName(item),
+          note: kind === 'bed' ? `垫在${shotsLabel(shots.slice(0, 12))} 下面` : '画面不变',
+          modelLabel: job.model_label,
+          simulated: job.simulated,
+          free: isFreeJob(job),
+          how: `${Math.round(durationSeconds * 10) / 10} 秒${item.mediaId ? ' · 已经有了，重做' : ''}`,
+          consoleUrl: null,
+          makes: { kind: 'sound', count: 1 },
+          cents: job.estimated_cents,
+          isPriceUnknown: false,
+          warnings: [],
+          target:
+            kind === 'bed'
+              ? { page: 'location', id }
+              : first
+                ? { page: 'shot', shotId: first.id }
+                : null,
+          hasDetails: true,
+        },
+        {
+          references: imageIds.map((mediaId) => ({ mediaId, label: '参考图' })),
+          lines: [],
+          prompt,
+          notes: [
+            kind === 'bed'
+              ? '拍一段没有人的空镜头，只用它的声音'
+              : '把拍好的视频交给机器，只重做没有人说话的地方的声音',
+          ],
+        },
+      ],
+    ];
+  });
+}
+
 /** 已经有的一个任务：再试、接着交，或者取消。 */
 export function jobEntry(
   job: Job,
@@ -278,7 +353,13 @@ export function jobEntry(
   ];
 }
 
-const UNITS = { video: '个视频', speech: '句配音', image: '张图', job: '个任务' } as const;
+const UNITS = {
+  video: '个视频',
+  speech: '句配音',
+  image: '张图',
+  sound: '条现场声',
+  job: '个任务',
+} as const;
 const VERBS: Record<Exclude<ApprovalKind, 'submit'>, string> = {
   retry: '再试',
   resume: '接着交',
@@ -286,7 +367,7 @@ const VERBS: Record<Exclude<ApprovalKind, 'submit'>, string> = {
 };
 /** 一句话说这一份做什么，例如“做 2 个视频、4 张图”。 */
 export function describeWhat(kind: ApprovalKind, items: readonly ApprovalItem[]): string {
-  const counts = (['speech', 'video', 'image', 'job'] as const).flatMap((what) => {
+  const counts = (['speech', 'video', 'sound', 'image', 'job'] as const).flatMap((what) => {
     const count = items.reduce(
       (sum, { makes }) => sum + (makes.kind === what ? makes.count : 0),
       0,
