@@ -129,6 +129,24 @@ export const watchPlayback = (page: Page) =>
     requestAnimationFrame(look);
   });
 
+/**
+ * 每次要放声音时，都正好赶上声卡又往前走了一截：它一次取走好几毫秒的声音，算好时间、还没有开始放的那一会儿碰上了，算的就已经
+ * 过去了。平时偶尔才碰上，这样每次都碰得上。在 watchPlayback 之后、打开页面之前调用。
+ */
+export const advanceBeforeStart = (page: Page) =>
+  page.addInitScript(() => {
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      const { context } = this;
+      const [before, since] = [context.currentTime, performance.now()];
+      while (context.currentTime === before && performance.now() - since < 50);
+      // 一次取的分成几小份，等它取完。
+      const moved = performance.now();
+      while (performance.now() - moved < 1);
+      return start.apply(this, args);
+    };
+  });
+
 const MARK = '开始记录主线程';
 
 /**
