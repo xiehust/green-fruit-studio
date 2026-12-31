@@ -27,7 +27,8 @@ import type { Home } from '../src/home.ts';
 import { readPending } from '../src/pending.ts';
 import { readState } from '../src/state.ts';
 
-vi.setConfig({ testTimeout: 180_000 });
+// 有一条连着更新三回，平常两分钟，GitHub 上慢的机器要三分钟。
+vi.setConfig({ testTimeout: 240_000 });
 
 /** 新的一版各处坏了：坏在哪里，应该写出什么原因。 */
 const BROKEN: [string, (root: string) => Promise<unknown>, RegExp][] = [
