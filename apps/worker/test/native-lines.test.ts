@@ -383,6 +383,70 @@ test('重说的开口太早，前一个人还没有说完：标成有问题，�
   expect(item).toMatchObject({ state: 'doubtful', included: true, isPlaying: true });
   expect(item?.problem).toBe('镜头 1 第 1 句还没有说完，后一个人就开口了，接起来会少半截');
   expect(await readGaps()).toContain('核对没有过或者没有核对，请听一遍');
+  // 前一个人说得没有错，只重做开口太早的那个，这次照真的时候开口。
+  await start();
+  await revoice();
+  await expect
+    .poll(
+      async () =>
+        (await context.studio.pool.query('select from heard_voices where sound_id is not null'))
+          .rowCount,
+      { timeout: 40_000 },
+    )
+    .toBe(3);
+  const { rows } = await context.studio.pool.query(
+    "select speaker_id, input #>> '{voice,lines,1,startMs}' as start from jobs where kind = 'sound' order by id",
+  );
+  const late = { speaker_id: rows[0].speaker_id, start: '4960' };
+  expect(rows).toEqual([late, late]);
+  expect(late.speaker_id).not.toBe(characterId);
+  await stop();
+  await check(async () => ({ words: native, alike: 0.8 }));
+  expect((await quote()).items[0]).toMatchObject({ state: 'done', problem: '' });
+});
+
+test.for([
+  ['没有选定过：时间变了就重新接一条，不少话', false],
+  ['主人已经听过选定：他听的那一条留着', true],
+] as const)('先没有听写的模型，后来补着核对，%s', async ([, isKept]) => {
+  const SECOND = '你怎么现在才来？';
+  await addSpeaker(SECOND);
+  const { state } = context.omni;
+  state.replaceSound = await tone(330);
+  await start();
+  const video = await film();
+  await becomes('none');
+  state.replaceSound = await tone(880);
+  await revoice();
+  await becomes('unchecked');
+  await stop();
+  const readPicture = async () => {
+    const { picture } = (await readTimeline()).shots[0] ?? {};
+    if (picture?.kind !== 'video') throw new Error('没有视频');
+    return picture;
+  };
+  const before = (await readPicture()).revoiced?.soundId ?? '';
+  // 照估的时间换人，前一个人真的说到 4.6 秒。
+  expect((await readWho(before)).slice(38, 45)).toContain(true);
+  if (isKept) {
+    const url = `/api/episodes/${context.shot.episode.id}`;
+    const { cut } = (await context.me.send('GET', `${url}/final`)).json<FinalView>();
+    const voices = [{ jobId: video.id, use: 'revoiced', soundId: before, lines: [] }];
+    const saved = await context.me.send('PATCH', `${url}/final-cut`, {
+      body: change(cut.version, { voices }),
+    });
+    expect(saved.statusCode, saved.body).toBe(200);
+  }
+  await check(async () => ({
+    ...{ words: [...words(TEXT, 140, 385), ...words(SECOND, 4800)], alike: 0.8 },
+  }));
+  expect((await quote()).items[0]).toMatchObject({ state: 'done', isPlaying: true });
+  const { soundId } = await readPicture();
+  if (isKept) return expect(soundId).toBe(before);
+  expect(soundId).not.toBe(before);
+  const who = await readWho(soundId ?? '');
+  expect(who.slice(0, 45)).not.toContain(true);
+  expect(who.slice(50, 60)).not.toContain(false);
 });
 
 test('以前配过音的，照标准音拍好之后没有核对过：先放以前的配音，写明和嘴形对不上', async () => {

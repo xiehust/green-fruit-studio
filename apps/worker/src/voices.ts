@@ -1,6 +1,7 @@
 import { createReadStream } from 'node:fs';
 import { rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { isKeptVoice } from '@green-fruit/jobs';
 import {
   extractSound,
   findRespoken,
@@ -178,7 +179,13 @@ async function checkRevoiced(context: Checked, job: RevoicedJob & { media_id: st
           .insertInto('revoicings')
           .values(made)
           .onConflict((conflict) =>
-            conflict.columns(['source_job_id', 'take_ids']).doUpdateSet({ lines: made.lines }),
+            conflict
+              .columns(['source_job_id', 'take_ids'])
+              .doUpdateSet({ lines: made.lines, media_id: made.media_id })
+              // 接的时候主人刚选定旧的那一条：他选的留着。
+              .where((eb) =>
+                eb.or([eb('revoicings.media_id', '=', made.media_id), eb.not(isKeptVoice)]),
+              ),
           )
           .execute();
       }

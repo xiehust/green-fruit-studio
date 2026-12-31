@@ -490,7 +490,8 @@ export interface RevoicingsTable {
   work_id: Fixed<string>;
   source_job_id: Fixed<string>;
   take_ids: Fixed<string[]>;
-  media_id: Fixed<string>;
+  /** 时间换了，换人的地方也要跟着变，会重新接一条。 */
+  media_id: string;
   /** 后来才有听写的模型时，时间会换成听出来的。 */
   lines: JSONColumnType<RevoicedLine[], string, string>;
   created_at: CreatedAt;

@@ -164,15 +164,15 @@ export const worstOf = (verdicts: readonly SpeechVerdict[]): SpeechVerdict =>
 // ---- 接成一条 ----
 
 /** 前一个人说完和后一个人开口差这么多以内的不算叠着：听写的时间只准到这样。 */
-const OVERLAP_MS = 150;
-/** 几个人各说各的，接起来时前一个人还没有说完、后一个人就开口的，是哪几句。换人的地方会切掉他的后半截。 */
-export const findCutOff = (
-  lines: readonly (TimeSpan & { lineId: string; speakerId: string })[],
-): string[] =>
-  lines.flatMap(({ lineId, speakerId, endMs }, index) => {
+export const OVERLAP_MS = 150;
+/** 几个人各说各的，接起来时前一个人还没有说完、后一个人就开口的，是哪两句。换人的地方会切掉前一个人的后半截。 */
+export const findCutOff = <Line extends TimeSpan & { speakerId: string }>(
+  lines: readonly Line[],
+): { line: Line; next: Line }[] =>
+  lines.flatMap((line, index) => {
     const next = lines[index + 1];
-    return next && next.speakerId !== speakerId && endMs - next.startMs > OVERLAP_MS
-      ? [lineId]
+    return next && next.speakerId !== line.speakerId && line.endMs - next.startMs > OVERLAP_MS
+      ? [{ line, next }]
       : [];
   });
 

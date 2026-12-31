@@ -18,6 +18,7 @@ import {
   isSoundPending,
   judgeSpeech,
   likelyPlaceOf,
+  OVERLAP_MS,
   type Revoiced,
   type SoundItem,
   type SoundState,
@@ -64,12 +65,15 @@ async function readLineNames(
 const VOICE = sql`coalesce(jobs.input -> 'voice', jobs.input #> '{request,voice}')`;
 const SPEAKER = sql<string | null>`${VOICE} ->> 'speakerId'`;
 
+type SpokenLine = TimeSpan & { lineId: string; speakerId: string };
+type CutOff = { line: SpokenLine; next: SpokenLine };
+
 /** 接好的一条，和它用的几条各自核对得怎么样。 */
 interface Combined extends Revoiced {
   /** 用了哪几条，每人一条。 */
   takeIds: string[];
-  /** 前一个人还没有说完，后一个人就开口的是哪几句，接起来会少半截。 */
-  cutOff: string[];
+  /** 前一个人还没有说完，后一个人就开口的是哪几处，接起来会少半截。 */
+  cutOff: CutOff[];
   /** 主人听过，选了放它。 */
   isKept: boolean;
   /** 主人选了放别的：视频自己的声音，或者录音。 */
@@ -138,7 +142,11 @@ async function readCombined(
         own.flatMap(({ speech, speaker_id: speakerId }) =>
           (speech?.lines ?? [])
             .filter((line) => line.lineId === lineId)
-            .map((line) => ({ ...line, speakerId: speakerId ?? '' })),
+            .map(
+              ({ startMs, endMs }): SpokenLine => ({
+                ...{ lineId, speakerId: speakerId ?? '', startMs, endMs },
+              }),
+            ),
         ),
       ),
     );
@@ -174,8 +182,23 @@ function pickCombined(all: readonly Combined[] | undefined): Combined | undefine
   return whole.find(isUsable) ?? all?.find(({ isKept }) => isKept) ?? whole[0] ?? all?.[0];
 }
 /** 接起来会少半截的几句。 */
-const describeCutOff = (lineIds: readonly string[], nameOf: (lineId: string) => string) =>
-  lineIds.map((id) => `${nameOf(id)}还没有说完，后一个人就开口了，接起来会少半截`);
+const describeCutOff = (all: readonly CutOff[], nameOf: (lineId: string) => string) =>
+  all.map(({ line }) => `${nameOf(line.lineId)}还没有说完，后一个人就开口了，接起来会少半截`);
+
+/**
+ * 叠着的两句，要重说的是谁：比现在请他说的说得久的，开口比现在请他的早的。例如没有听写的模型时，是照估的时间请后一个人说
+ * 的。看不出是谁的，两个都算。
+ */
+function isAtFault({ line, next }: CutOff, speakerId: string, asked: readonly VoiceLine[]) {
+  const askedOf = ({ lineId }: SpokenLine) => asked.find((one) => one.lineId === lineId);
+  const isSlow = line.endMs - (askedOf(line)?.endMs ?? line.endMs) > OVERLAP_MS;
+  const isEarly = (askedOf(next)?.startMs ?? next.startMs) - next.startMs > OVERLAP_MS;
+  const isUnclear = !isSlow && !isEarly;
+  return (
+    (speakerId === line.speakerId && (isSlow || isUnclear)) ||
+    (speakerId === next.speakerId && (isEarly || isUnclear))
+  );
+}
 
 /** 这几个视频各用哪一条重说的。没有的不在里面。 */
 export async function readRevoiced(
@@ -359,15 +382,13 @@ export async function draftVoices(
           isSoundStale(toneOf(voice.lines), toneOf(lines))
         );
       });
-      const late = lines.flatMap((line) =>
-        line.characterId === speakerId && cutOff.includes(line.lineId) ? [line.lineId] : [],
-      );
+      const mine = cutOff.filter((one) => isAtFault(one, speakerId, lines));
       const [latest] = own;
-      if (!latest || late.length === 0 || !['done', 'stale', 'fallback'].includes(state)) {
+      if (!latest || mine.length === 0 || !['done', 'stale', 'fallback'].includes(state)) {
         return { speakerId, state, latest };
       }
-      // 自己说得都对，但是太慢，和后一个人叠着。
-      const problems = describeCutOff(late, nameOf);
+      // 自己说得都对，但是和别人叠着。
+      const problems = describeCutOff(mine, nameOf);
       return { speakerId, state: 'doubtful' as const, latest: { ...latest, problems } };
     });
     const worst = URGENT.map((state) => states.find((one) => one.state === state)).find(Boolean);

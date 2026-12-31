@@ -66,7 +66,9 @@ test('前一个人还没有说完、后一个人就开口的写明是哪几句�
     ...{ lineId, speakerId, startMs, endMs },
   });
   const [first, second] = [said('一', '甲', 500, 2000), said('二', '乙', 1700, 3000)];
-  expect(findCutOff([first, second, said('三', '乙', 2000, 4000)])).toEqual(['一']);
+  expect(findCutOff([first, second, said('三', '乙', 2000, 4000)])).toEqual([
+    { line: first, next: second },
+  ]);
   expect(findCutOff([first, { ...second, startMs: 1900 }])).toEqual([]);
   expect(findCutOff([first])).toEqual([]);
 });

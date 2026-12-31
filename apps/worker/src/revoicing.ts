@@ -176,7 +176,7 @@ export async function retryOnce({ db }: Pick<Own, 'db'>, job: RevoicedJob): Prom
 /**
  * 每个人都有了，就接成一条。每人用最新一条核对过没有问题的，没有这样的用最新的：重做得更差，不会把好的换掉。还缺人时，拍
  * 的时候就照标准音说的先把视频自己的声音记下，凑齐之前放它。没有要记的，或者选出来的正好已经接过，时间也没有变，返回
- * null。own 是刚核对完、还没有写进数据库的这一条。
+ * null。时间变了，换人的地方也要跟着变，所以重新接；主人听过选定的那一条不动。own 是刚核对完、还没有写进数据库的这一条。
  */
 export async function combineTakes(
   { db, media, signal }: Own,
@@ -216,7 +216,7 @@ export async function combineTakes(
   const takeIds = picked.map(({ id }) => id);
   const existing = await db
     .selectFrom('revoicings')
-    .select(['take_ids', 'media_id', 'lines'])
+    .select(['take_ids', 'lines', isKeptVoice.as('kept')])
     .where('source_job_id', '=', job.sourceJobId)
     .execute();
   const same = existing.find((one) => one.take_ids.join() === takeIds.join());
@@ -244,14 +244,11 @@ export async function combineTakes(
   }));
   const key = (all: readonly RevoicedLine[]) =>
     all.map(({ startMs, endMs }) => `${startMs}-${endMs}`).join();
-  if (same && key(same.lines) === key(timed)) return null;
+  const [only] = picked.length === 1 ? picked : [];
+  if (same && (key(same.lines) === key(timed) || (same.kept && !only))) return null;
   return {
     ...{ work_id: job.work_id, source_job_id: job.sourceJobId, take_ids: takeIds },
-    media_id:
-      same?.media_id ??
-      (picked.length === 1 && picked[0]
-        ? picked[0].soundId
-        : await compose({ media, db, signal }, job, spoken, picked)),
+    media_id: only?.soundId ?? (await compose({ media, db, signal }, job, spoken, picked)),
     lines: JSON.stringify(timed),
   };
 }
