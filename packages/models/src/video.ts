@@ -104,7 +104,7 @@ export function checkMaterials(
 export interface VideoUsage {
   seconds: number;
   images: number;
-  /** 参考视频一共多少秒。没有带，或者供应商没有说时不写。 */
+  /** 参考视频按多少秒收费，没有收的是 0。供应商没有说时不写。 */
   videoSeconds?: number;
 }
 

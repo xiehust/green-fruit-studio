@@ -192,6 +192,34 @@ test('两个窗口同时点、没收到回答再点，都只提交一次', async
   expect(await spent()).toEqual({ jobs: 1, cents: 250 });
 });
 
+test('MAGI-2.5 要为白模另外收费：agent 报价和批准页都写明多少', async () => {
+  const { shot } = await me.newReadyShot();
+  await agent.use('save_previz', {
+    shotId: shot.id,
+    code: "person('甲')\ncamera(1, { look: [0, 1, 0] })",
+  });
+  const how = async (options: object) => {
+    const quote = await agent.use('quote', { ...scopeOf(shot), ...REAL, ...options });
+    const { id } = await propose([shot], options);
+    const [item] = (await read(id)).items;
+    return { text: quote.text, data: quote.data, how: item?.how, cents: item?.cents };
+  };
+  const one = await how({ videoModel: 'magi-2-5' });
+  expect(one.text).toContain('共 4.00 元。里面有 1.50 元是为带着的白模另收的');
+  expect(one.data.canDo).toMatchObject([{ previz: '照着白模第 1 版（另收 1.50 元）' }]);
+  expect(one).toMatchObject({
+    how: '实时 · 5 秒 · 参考图 4 张 · 照着白模第 1 版（另收 1.50 元） · 1 个候选',
+    cents: 400,
+  });
+  const two = await how({ videoModel: 'magi-2-5', mode: 'batch', candidates: 2 });
+  expect(two.text).toContain('共 4.80 元。里面有 1.80 元是为带着的白模另收的');
+  expect(two.how).toContain('照着白模第 1 版（每个候选另收 0.90 元） · 2 个候选');
+  // MAGI-2 不另外收，不写。
+  const free = await how({});
+  expect(free.text).not.toContain('白模');
+  expect(free.data.canDo).toMatchObject([{ previz: '照着白模第 1 版' }]);
+});
+
 test('带着白模的：批准之前看得到会发出去哪一版；换了一版就不能照旧的提交，价格不变', async () => {
   const { shot } = await me.newReadyShot();
   const write = (height: number) =>

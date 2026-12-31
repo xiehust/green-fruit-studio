@@ -1129,7 +1129,7 @@ test('添加时先列出已经有的；地址填得和已有的一样时提醒�
   await expect(existing.getByRole('link', { name, exact: true })).toBeVisible();
   // 只列能提供这一类的。
   await expect(page.getByRole('link', { name: 'OpenAI 兼容', exact: true })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Sand.ai（MAGI-2 视频）' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Sand.ai（MAGI-2、MAGI-2.5 视频）' })).toHaveCount(0);
   await page.getByRole('link', { name: 'OpenAI 兼容', exact: true }).click();
   await page.getByLabel('接口地址').fill(`${baseUrlOf('openai')}/chat/completions`);
   await expect(page.getByText('已经是这一家了')).toBeVisible();
@@ -1235,7 +1235,7 @@ test('整个 studio 默认的视频：新作品照它来，已有的不变；第
   const card = page.getByRole('region', { name: '视频候选' });
   await expect(card).toContainText('现在是模拟的，新作品不会真的生成视频');
   await card.getByRole('link', { name: '添加视频供应商' }).click();
-  await page.getByRole('link', { name: 'Sand.ai（MAGI-2 视频）' }).click();
+  await page.getByRole('link', { name: 'Sand.ai（MAGI-2、MAGI-2.5 视频）' }).click();
   await keyInput(page).fill(SAND_AI_KEY);
   await page.getByRole('button', { name: '保存', exact: true }).click();
   await expect(opened(page)).toHaveAccessibleName('Sand.ai');

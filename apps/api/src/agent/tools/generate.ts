@@ -32,6 +32,7 @@ import {
 } from '@green-fruit/shared';
 import { z } from 'zod';
 import { ApiError } from '../../errors.ts';
+import { describePreviz } from '../approval-items.ts';
 import type { Call } from '../call.ts';
 import { type PictureQuote, quotePictures } from './pictures.ts';
 import {
@@ -659,11 +660,17 @@ function describeShots(quote: BatchQuote): string {
     ({ jobs, leftCents }) => jobs > 0 && leftCents !== null && leftCents < 0,
   );
   const later = items.filter((item) => item.included && item.videoLater).length;
+  const previzCents = items.reduce(
+    (sum, { included, video }) =>
+      included && video ? sum + video.previzCents * video.candidates : sum,
+    0,
+  );
   return [
     real.jobs > 0 &&
       (real.cents > 0
         ? `${real.jobs} 个会真的花钱，共 ${yuan(real.cents)}。`
         : `${real.jobs} 个用主人自己的机器做，不另外收费。`),
+    previzCents > 0 && `里面有 ${yuan(previzCents)}是为带着的白模另收的，告诉主人。`,
     simulated.jobs > 0 && `${simulated.jobs} 个是模拟的，不花钱。`,
     real.jobs > 0 &&
       later > 0 &&
@@ -699,6 +706,7 @@ function summarize(quote: BatchQuote) {
       speechLines: item.speech?.lines ?? 0,
       videos: item.video?.candidates ?? 0,
       model: item.video?.modelLabel,
+      ...(item.video?.previz ? { previz: describePreviz(item.video) } : {}),
       ...(item.videoLater ? { videoLater: true } : {}),
       ...(item.warnings.length > 0
         ? { warnings: item.warnings.map(({ text }) => cut(text, 100)) }

@@ -76,6 +76,22 @@ test('MAGI-2.5 带着白模：报价、占用和结算都算上白模的钱；�
   expect(generation?.body).toMatchObject({ model: 'magi-2-5' });
 }, 90_000);
 
+test('供应商说没有按参考视频收费：照它结算，不算上白模的钱', async () => {
+  context.fake.state.chargesVideo = false;
+  await choose(context.shot, 'magi-2-5');
+  await context.me.post(`/api/segments/${context.shot.segment.id}/previz`, {
+    requestId: crypto.randomUUID(),
+    code: "camera(1, { look: [0, 1, 0] })\nbeat([0, 2], '起风')",
+    replaces: null,
+  });
+  await start();
+  const job = await context.me.submitVideo(context.shot);
+  expect(job.estimatedCents).toBe(400);
+  const done = await wait(job, 'succeeded', 60_000);
+  expect(costOf(done)).toEqual({ costCents: CENTS, costState: 'settled' });
+  expect(messages(done)).toContain('按实际用量结算 2.50 元');
+}, 90_000);
+
 test('没有开通 MAGI-2.5：任务失败，写明怎么办，不花钱', async () => {
   context.fake.state.closedModels = ['magi-2-5'];
   await choose(context.shot, 'magi-2-5');
