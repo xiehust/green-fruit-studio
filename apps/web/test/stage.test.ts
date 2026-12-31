@@ -1,7 +1,14 @@
 import { cameraSpot, completeStage, isLeftOf, reviewStage, standingIn } from '@green-fruit/previz';
 import type { StageContent, StagePerson, StageShot } from '@green-fruit/shared';
 import { expect, test } from 'vitest';
-import { axisOf, boundsOf, type Spot } from '../src/stage/top-view.ts';
+import {
+  axisOf,
+  boundsOf,
+  CAMERA_BEYOND,
+  cameraAt,
+  dragTo,
+  type Spot,
+} from '../src/stage/top-view.ts';
 
 const person = (characterId: string, x: number, facing: number): StagePerson => ({
   ...{ characterId, x, z: 0, facing, height: 1.7, color: 'tan' },
@@ -88,4 +95,33 @@ test('从正面看，站在左边的在左边', () => {
     aspectRatio: '16:9',
   });
   expect(reviewStage(plain, '16:9').sides.get('乙 甲')).toEqual({ left: '甲', shotId: '1' });
+});
+
+test('机位往外拖，越拖越远；往里拖越近；一次拖不出太远', () => {
+  for (const angle of [0, 35, -90, 140, 180]) {
+    let own = shot('1', { angle, distance: 1.7 });
+    // 从最近一直拖到最远，每次松手之后图都跟着重新取。
+    for (let step = 0; step < 12; step += 1) {
+      const standing = standingIn(PEOPLE, own);
+      const bounds = boundsOf(PEOPLE, own, 1.2);
+      const at = cameraSpot(own.camera, standing);
+      const turned = (angle * Math.PI) / 180;
+      const drag = (far: number) =>
+        cameraAt(
+          dragTo(
+            { x: at.x + Math.sin(turned) * far, z: at.z + Math.cos(turned) * far },
+            bounds,
+            CAMERA_BEYOND,
+          ),
+          own.camera,
+          standing,
+        );
+      const { distance } = own.camera;
+      expect(drag(-0.4).distance, `${angle} 度，${distance} 米`).toBeLessThan(distance);
+      const next = drag(0.6);
+      expect(next.distance, `${angle} 度，${distance} 米`).toBeCloseTo(distance + 0.6, 1);
+      expect(drag(100).distance).toBeLessThan(distance + 12);
+      own = { ...own, camera: next };
+    }
+  }
 });

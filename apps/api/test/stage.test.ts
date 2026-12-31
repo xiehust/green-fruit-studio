@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   type AgentOverview,
+  englishSourceOf,
   type SavedStage,
   type Shot,
   STAGE_COLORS,
@@ -245,6 +246,29 @@ test('已经拍过的、写了英文说明的，站位不换，写明为什么',
   const saved = await save(ready.scene.id, 1, { people: [{ ...person, facing: 0 }] });
   expect([saved.wrote, saved.kept]).toEqual([[], [{ shots: [1], why: 'filmed' }]]);
   expect(await blockingOf(ready.shot)).toBe('');
+});
+
+test('拍过、写了英文说明的，就算站位是自己写的，也说是这两样：清空了反而会过期', async () => {
+  const ready = await me.newReadyShot({ texts: [] });
+  await write(ready.shot, '阿栀靠着栏杆');
+  await me.submitVideo(await me.readShot(ready.shot.id));
+  await completeJobs(studio);
+  const second = await me.saveShot(await me.newShot(ready.scene.id), {
+    ...{ cast: ready.shot.cast, action: '转身', size: 'close', cameraMove: null },
+  });
+  await write(second, '阿栀在门边');
+  const written = await me.readShot(second.id);
+  const source = englishSourceOf(written, {
+    ...{ time: ready.scene.time, blocking: written.segment.blocking },
+  });
+  await me.saveShot(written, { english: { text: 'She turns around.', sound: '', source } });
+  const { wrote, kept } = await save(ready.scene.id, 1, nudge(await read(ready.scene.id)));
+  expect(wrote).toEqual([]);
+  expect(kept).toEqual([
+    { shots: [1], why: 'filmed' },
+    { shots: [2], why: 'english' },
+  ]);
+  expect(await blockingOf(ready.shot)).toBe('阿栀靠着栏杆');
 });
 
 test('两个窗口先后存：后一个说明被改过，带着最新的；没收到回答再发一次不算冲突', async () => {

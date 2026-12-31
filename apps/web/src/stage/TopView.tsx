@@ -15,7 +15,9 @@ import {
   axisOf,
   type Bounds,
   boundsOf,
+  CAMERA_BEYOND,
   cameraAt,
+  dragTo,
   facingTo,
   insideOf,
   moveIn,
@@ -151,7 +153,7 @@ export function TopView({
               amount={own.x}
               value={`左右 ${own.x} 米，前后 ${own.z} 米`}
               // 拖出图外的停在边上，不会一下子跑到很远。
-              onDrag={(spot) => change(person, placeAt(insideOf(spot, bounds)))}
+              onDrag={(spot) => change(person, placeAt(dragTo(spot, bounds)))}
               onStep={(x, z, isBig) => {
                 const step = isBig ? BIG_STEP : STEP;
                 change(person, placeAt({ x: own.x + x * step, z: own.z + z * step }));
@@ -192,7 +194,10 @@ export function TopView({
           amount={shot.camera.angle}
           value={`${describeAngle(shot.camera.angle)}，${shot.camera.distance} 米远`}
           onDrag={(spot) =>
-            onShot({ ...shot, camera: cameraAt(insideOf(spot, bounds), shot.camera, standing) })
+            onShot({
+              ...shot,
+              camera: cameraAt(dragTo(spot, bounds, CAMERA_BEYOND), shot.camera, standing),
+            })
           }
           onStep={(x, z, isBig) => {
             const at = cameraSpot(shot.camera, standing);
