@@ -252,6 +252,30 @@ test('加、挪、合、拆都能改回去；一次几件，有一件不行就�
   expect((await me.readEpisode(episode.id)).scenes).toHaveLength(1);
 });
 
+test('agent 写的英文提到没有出场的角色：存的时候就说，是谁只放在数据里；加进 cast 就不提', async () => {
+  const { work, character, look, shot } = await me.newReadyShot();
+  const other = await me.newCharacter(work.id, '周野');
+  await me.send('PATCH', `/api/characters/${other.id}`, { body: change(1, { aliases: ['老周'] }) });
+  const coat = await me.approve(await me.readyLook(other.id, '风衣'));
+  const edit = async (changes: object) =>
+    agent.use('edit_shot', {
+      ...{ shotId: shot.id, version: (await shotOf(shot.id)).version },
+      ...changes,
+    });
+  const text = 'Over 老周 and his shoulder, 阿栀 turns; 周野 laughs.';
+  const told = await edit({ english: { text, sound: 'rain' } });
+  expect(told.text).toContain('见 notInCast');
+  expect(told.text).not.toMatch(/老周|周野/);
+  expect(told.data.notInCast).toEqual(['老周', '周野']);
+  const cast = [
+    { characterId: character.id, lookId: look.id },
+    { characterId: other.id, lookId: coat.id },
+  ];
+  const added = await edit({ cast });
+  expect(added.data).not.toHaveProperty('notInCast');
+  expect((await edit({ cast: cast.slice(0, 1) })).data.notInCast).toEqual(['老周', '周野']);
+});
+
 test('agent 写了英文之后只改运镜：说英文对不上了；一起重写就对得上', async () => {
   const { shot } = await me.newReadyShot();
   const edit = async (changes: object) =>
@@ -676,4 +700,28 @@ test('真实的一律拒绝：工具、绕过工具直接调用、没有批准�
   } finally {
     worker = await startWorker(studio);
   }
+});
+
+test('以前写的英文没有记景别和运镜：读镜头时提醒看看写了没有；重写一遍就不提', async () => {
+  await me.post('/api/providers', {
+    ...{ requestId: crypto.randomUUID(), name: 'H3', protocol: 'self_hosted_h3' },
+    ...{ auth: 'none', baseUrl: 'http://127.0.0.1:9' },
+  });
+  const { shot } = await me.newReadyShot();
+  await me.post(`/api/segments/${shot.segment.id}/video-model`, {
+    ...{ videoModel: 'self-hosted-fasth3', replaces: null },
+  });
+  const { action, cameraPosition, lens, composition, eyeline, focus } = shot;
+  const source = { action, cameraPosition, lens, composition, eyeline, focus };
+  const english = { text: '阿栀 turns.', sound: 'rain' };
+  await me.saveShot(await shotOf(shot.id), {
+    size: 'close',
+    english: { ...english, source: { ...source, time: shot.scene.time, blocking: '' } },
+  });
+  const read = async () => (await agent.use('read_shot', { shotId: shot.id })).data;
+  const old = await read();
+  expect(old.englishCheck).toContain('看看 english 里写了没有');
+  expect(old).not.toHaveProperty('englishStale');
+  await agent.use('edit_shot', { shotId: shot.id, version: old.version, english });
+  expect(await read()).not.toHaveProperty('englishCheck');
 });

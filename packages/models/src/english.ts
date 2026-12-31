@@ -1,5 +1,5 @@
-import { hideNames } from './names.ts';
-import type { SegmentSnapshot, ShotSnapshot } from './snapshot.ts';
+import { findNames, hideNames } from './names.ts';
+import type { NameEntry, SegmentSnapshot, ShotSnapshot } from './snapshot.ts';
 
 /*
  * 哪些镜头的英文拍摄说明能用。提示词里只要还有中文，有的模型就会把它念出来，所以英文里不能剩下别的文字；角色的称呼
@@ -10,6 +10,18 @@ import type { SegmentSnapshot, ShotSnapshot } from './snapshot.ts';
 const FOREIGN = /[^\P{L}\p{Script=Latin}]+/gu;
 /** 文字里连着的几截别的文字，不重复。 */
 export const findForeign = (text: string): string[] => [...new Set(text.match(FOREIGN))];
+
+/** 文字里提到了、却不在 cast 里的角色，写的是文字里的称呼，不重复。分不清是谁的不算。 */
+export const findAbsent = (
+  text: string,
+  { cast, names }: { cast: readonly string[]; names: readonly NameEntry[] },
+): string[] => [
+  ...new Set(
+    findNames(text, names).flatMap(({ name, characterId }) =>
+      characterId && !cast.includes(characterId) ? name : [],
+    ),
+  ),
+];
 
 const withEnglish = (
   segment: SegmentSnapshot,
@@ -38,25 +50,37 @@ export interface UsableEnglish {
 export function pickEnglish(segment: SegmentSnapshot): UsableEnglish {
   const fresh = withEnglish(segment, ({ english }) => !english?.stale);
   const hidden = hideNames(fresh).segment;
-  const foreignIn = new Map(
-    hidden.shots.map(({ id, english }) => [
-      id,
-      findForeign(`${english?.text ?? ''}\n${english?.sound ?? ''}`.replace(/人物\d+/g, ' ')),
-    ]),
+  /** 换掉出场的人之后，还剩下的别的文字。没有出场的角色单独列，说得清是谁。 */
+  const leftIn = new Map(
+    hidden.shots.map(({ id, english }) => {
+      const text = `${english?.text ?? ''}\n${english?.sound ?? ''}`.replace(/人物\d+/g, ' ');
+      const absent = findAbsent(text, { cast: [], names: segment.names }).filter(
+        (name) => findForeign(name).length > 0,
+      );
+      const rest = absent.reduce((all, name) => all.replaceAll(name, ' '), text);
+      return [id, { absent, foreign: findForeign(rest) }] as const;
+    }),
   );
-  const isClean = ({ id }: ShotSnapshot) => foreignIn.get(id)?.length === 0;
+  const leftOf = ({ id }: ShotSnapshot) => leftIn.get(id) ?? { absent: [], foreign: [] };
+  const isClean = (shot: ShotSnapshot) =>
+    leftOf(shot).absent.length === 0 && leftOf(shot).foreign.length === 0;
   const { shots } = segment;
-  const mixed = shots.filter((shot) => !isClean(shot));
   const stale = shots.filter(({ english }) => english?.stale);
   const rejected = [
     ...stale.map(
       ({ number, english }) =>
         `镜头 ${number} 的${english?.stale?.join('、')}改过，英文的拍摄说明对不上了，要重新写`,
     ),
-    ...mixed.map(
-      ({ id, number }) =>
-        `镜头 ${number} 的英文拍摄说明里还有别的文字“${foreignIn.get(id)?.slice(0, 3).join('”“')}”，要换成英文；角色的称呼要先加进出场角色`,
-    ),
+    ...shots.flatMap((shot) => {
+      const { absent, foreign } = leftOf(shot);
+      const where = `镜头 ${shot.number} 的英文拍摄说明`;
+      return [
+        ...(absent.length > 0
+          ? [`${where}提到了没有出场的角色${quoted(absent)}，${ADD_FIRST}`]
+          : []),
+        ...(foreign.length > 0 ? [`${where}里还有别的文字${quoted(foreign)}，要换成英文`] : []),
+      ];
+    }),
   ];
   const numbers = (list: readonly ShotSnapshot[]) => list.map(({ number }) => number).join('、');
   const unwritten = shots.filter(({ english }) => !english);
@@ -71,3 +95,15 @@ export function pickEnglish(segment: SegmentSnapshot): UsableEnglish {
     ],
   };
 }
+
+const quoted = (words: readonly string[]) => `“${words.slice(0, 3).join('”“')}”`;
+const ADD_FIRST = '先加进出场角色，或者改写这一处';
+
+/** 同一段别的镜头里有、这个镜头却没有出场的人：名字换得掉，可是提示词前面写着画面里没有他。 */
+export const remindOfAbsent = ({ shots, names }: SegmentSnapshot): string[] =>
+  shots.flatMap(({ number, english, cast }) => {
+    const absent = findAbsent(english?.text ?? '', { cast, names });
+    return absent.length > 0
+      ? [`镜头 ${number} 的英文拍摄说明提到了${quoted(absent)}，但没有在这个镜头出场。${ADD_FIRST}`]
+      : [];
+  });
