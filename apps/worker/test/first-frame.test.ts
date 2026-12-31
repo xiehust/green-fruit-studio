@@ -311,6 +311,54 @@ test('整场一起送：只拍选好开场图的，照老办法拍过的也再�
   expect((await quoteScene()).items[0]?.video?.opening?.number).toBe(2);
 });
 
+test('过没过期只看照这张拍的那几个：旧候选过期了不会白拍一遍，照这张拍的过期了才能再拍', async () => {
+  const { me } = context;
+  await me.saveShot(await readShot(), { durationMs: 4000 });
+  await use({ fromOpening: false });
+  await start();
+  const old = await film();
+  const select = async (jobId: string, replaces: string | null) => {
+    const url = `/api/segments/${context.shot.segment.id}/selection`;
+    const response = await me.send('POST', url, { body: { jobId, replaces } });
+    expect([response.statusCode, response.body]).toEqual([204, '']);
+  };
+  await select(old.id, null);
+  // 选用的是照老办法拍的那一个，改了英文之后过期；再从开场图拍一个，照的是新的。
+  await use({ fromOpening: true });
+  await writeEnglish({ action: '阿栀回头' });
+  const fresh = await film();
+  expect((await candidates()).map(({ expired }) => expired)).toEqual([false, true]);
+  for (const remakeExpired of [false, true]) {
+    const { items, done, expired } = await quoteScene({ remakeExpired });
+    expect([items, done, expired]).toEqual([[], 1, 0]);
+  }
+  // 反过来：照老办法拍的没有过期，照这张拍的过期了，要能再拍。
+  await use({ fromOpening: false });
+  await writeEnglish({ action: '阿栀坐下' });
+  const usual = await film();
+  await select(usual.id, old.id);
+  await use({ fromOpening: true });
+  expect((await candidates()).find(({ jobId }) => jobId === fresh.id)?.expired).toBe(true);
+  expect(await quoteScene()).toMatchObject({ items: [], done: 0, expired: 1 });
+  expect((await quoteScene({ remakeExpired: true })).items).toHaveLength(1);
+});
+
+test('还差英文的，去处理要直接到写英文的地方；横屏的不提竖屏没有试过', async () => {
+  const { me, studio, shot } = context;
+  expect((await quoteScene()).items[0]?.warnings.map(({ text }) => text)).toEqual([
+    '竖屏的还没有在真的机器上试过从开场图开始拍，先拍一条看看',
+  ]);
+  await me.saveShot(await readShot(), { english: null });
+  expect((await quoteScene()).blocked[0]?.reasons).toEqual([
+    { text: '镜头 1 还没有英文的拍摄说明', place: { kind: 'english', id: null }, shotId: shot.id },
+  ]);
+  await writeEnglish();
+  await studio.pool.query(`update works set aspect_ratio = '16:9' where id = $1`, [shot.work.id]);
+  expect((await quoteScene()).items[0]?.warnings.map(({ text }) => text).join()).not.toContain(
+    '竖屏',
+  );
+});
+
 test('选项怎么换，每一段的指纹都不变；选了照老办法的说明为什么不拍', async () => {
   const basisOf = async (changes: Partial<BatchOptions>) =>
     (await quoteScene(changes)).basis.map(({ fingerprint }) => fingerprint);
@@ -368,13 +416,17 @@ test('agent：报价写着从哪张开始，批准页列出那张图；提了之
     ...{ fromOpenings: true, videoModel: 'self-hosted-h3' },
   };
   const quoted = await agent.use('quote', wish);
-  expect(quoted.data.canDo[0]).toMatchObject({ start: '从开场图第 1 张开始' });
+  expect(quoted.data.canDo[0]).toMatchObject({
+    start: '从开场图第 1 张开始',
+    warnings: [expect.stringContaining('竖屏的还没有在真的机器上试过')],
+  });
   const asked = await agent.use('generate', { ...wish, owner_words: '选好的都拍了' });
   const read = async (): Promise<Approval> =>
     (await me.send('GET', `/api/approvals/${asked.data.approvalId}`)).json();
   const approval = await read();
   expect(approval).toMatchObject({ free: true, what: '做 1 个视频', changes: [] });
   expect(approval.items[0]?.how).toContain('从开场图第 1 张开始');
+  expect(approval.items[0]?.warnings.join()).toContain('竖屏的还没有在真的机器上试过');
   const [details] = (await me.send('GET', `/api/approvals/${approval.id}/details`)).json();
   expect(details.references.map(({ label }: { label: string }) => label)).toEqual([
     '开场图第 1 张，视频从它开始',

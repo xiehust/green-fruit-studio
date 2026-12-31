@@ -23,9 +23,24 @@ export function BatchList({
     onExclude(on ? others : [...others, ...ids]);
   };
   const scenes = [...Map.groupBy(items, (item) => item.sceneId).values()];
+  // 每一段都一样的只在上面说一遍，一场几十个镜头时，各自要留意的才看得到。
+  const shared =
+    items.length > 1
+      ? (items[0]?.warnings ?? []).filter(
+          ({ text, speechShotId }) =>
+            !speechShotId &&
+            items.every(({ warnings }) => warnings.some((one) => one.text === text)),
+        )
+      : [];
+  const isShared = (text: string) => shared.some((one) => one.text === text);
   const notes = [...new Set(items.flatMap(({ video }) => (video ? priceNote(video) : [])))];
   return (
     <div className="batch-list">
+      {shared.map(({ text }) => (
+        <p key={text} className="warning-text">
+          每一段都要留意：{text}
+        </p>
+      ))}
       {scenes.map((own) => (
         <section key={own[0]?.sceneId} aria-label={own[0]?.sceneLabel}>
           <div className="batch-scene">
@@ -45,16 +60,19 @@ export function BatchList({
                     {item.video && `${item.video.modelLabel}（${item.video.modeLabel}），`}
                     {describePrice(item)}
                   </p>
-                  {item.warnings.map((warning) => (
-                    <p key={warning.text} className="warning-text">
-                      {warning.text}
-                      {warning.speechShotId && (
-                        <>
-                          。<Link to={`/shots/${warning.speechShotId}#speech`}>去补上真的声音</Link>
-                        </>
-                      )}
-                    </p>
-                  ))}
+                  {item.warnings
+                    .filter(({ text }) => !isShared(text))
+                    .map((warning) => (
+                      <p key={warning.text} className="warning-text">
+                        {warning.text}
+                        {warning.speechShotId && (
+                          <>
+                            。
+                            <Link to={`/shots/${warning.speechShotId}#speech`}>去补上真的声音</Link>
+                          </>
+                        )}
+                      </p>
+                    ))}
                 </div>
                 <span className="nowrap">{describeCents(item)}</span>
               </li>

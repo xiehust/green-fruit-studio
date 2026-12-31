@@ -84,7 +84,7 @@ export function jobPath(
 
 /** 镜头页上写英文的那一块。 */
 export const ENGLISH_ID = 'english';
-/** 去写镜头要有的声音，直接到那里并打开。 */
+/** 去写英文的拍摄说明和要有的声音，直接到那里并打开。平常藏着的也会出来。 */
 export const writeSoundPath = (shotId: string) => `${shotPagePath(shotId)}#${ENGLISH_ID}`;
 
 /** 作品的生成记录里，直接到那一条。 */
@@ -205,6 +205,8 @@ export function batchReasonPath({ place, shotId }: BatchReason, from: string): s
       return `/shots/${shotId}#speech`;
     case 'previz':
       return previzPath(shotId);
+    case 'english':
+      return writeSoundPath(shotId);
     case 'shot':
       return `/shots/${shotId}`;
   }

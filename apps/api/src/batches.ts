@@ -2,6 +2,7 @@ import type { Database } from '@green-fruit/db';
 import { isStuck, type NewJob, readBudget, readPendingVideosOf } from '@green-fruit/jobs';
 import {
   findVideoModel,
+  isEnglishProblem,
   isLateStartNote,
   isPrevizProblem,
   isPrevizWarning,
@@ -39,6 +40,7 @@ import {
 import { type Kysely, sql } from 'kysely';
 import type { z } from 'zod';
 import { anyOf } from './any-of.ts';
+import { compareCandidates } from './candidates.ts';
 import { ApiError } from './errors.ts';
 import { fingerprintOf } from './freshness.ts';
 import {
@@ -271,8 +273,8 @@ interface Unfinished {
 interface Known {
   /** 选好的开场图之后变了什么，按镜头。 */
   openingChanges: ReadonlyMap<string, string[]>;
-  /** 已经照现在选的那张开场图拍过的段。 */
-  filmed: ReadonlySet<string>;
+  /** 已经照现在选的那张开场图拍过的段，拍好的里面有没有还没过期的。 */
+  filmed: ReadonlyMap<string, 'fresh' | 'expired'>;
   workId: string;
   lines: ReadonlyMap<string, SpeechQuote>;
   stages: ReadonlyMap<string, SegmentStage>;
@@ -378,9 +380,9 @@ class Planner {
     const stage = this.#known.stages.get(content.id)?.stage;
     const isDone = (stage && stage !== 'expired') || this.#whyWait(content.id);
     const { opening } = content;
-    const isFilmed = this.#known.filmed.has(content.id);
+    const filmed = this.#known.filmed.get(content.id) ?? null;
     // 有候选了，只拍开场图时仍然可能要拍，所以这时也要算。
-    if (isDone && (!opening || isFilmed)) return [lines, null];
+    if (isDone && (!opening || filmed === 'fresh')) return [lines, null];
     const isSpoken = content.speechProblems.length === 0;
     const contentKey = fingerprintOf([content.snapshot, ...(opening ? [opening] : [])]);
     const canOpen = opening?.use.fromOpening === true && content.shots.length === 1;
@@ -404,7 +406,7 @@ class Planner {
     return [
       lines,
       [stage === 'expired', isSpoken, offers, ...(canSpeak ? ['own'] : [])],
-      ...(opening ? [[canOpen, isFilmed, Boolean(isDone)]] : []),
+      ...(opening ? [[canOpen, filmed, Boolean(isDone)]] : []),
     ];
   }
 
@@ -500,11 +502,11 @@ class Planner {
         return { ...nothing, reasons: [{ text, place, shotId: opening.shotId }] };
       }
     }
-    // 照别的图拍的，不算有了。
-    if (!fromOpenings || this.#known.filmed.has(content.id)) {
-      if (stage && stage !== 'expired') return nothing;
-      if (stage === 'expired' && !remakeExpired) return { ...nothing, isExpired: true };
-    }
+    // 只看照现在这张拍的：照别的图、照老办法拍的过没过期，都不算。
+    const filmed = this.#known.filmed.get(content.id);
+    const isExpired = fromOpenings ? filmed === 'expired' : stage === 'expired';
+    if (isExpired ? !remakeExpired : fromOpenings ? filmed : stage)
+      return { ...nothing, isExpired };
 
     const going = this.#whyWait(content.id);
     if (going) return { ...nothing, reasons: [going] };
@@ -523,12 +525,13 @@ class Planner {
     const { preview, unfilled, unspoken } = quote;
     const toReason = (text: string): Reason => {
       const link = content.links.find((one) => one.text === text);
+      // 平常用的模型不看英文时，写英文的那一块藏着，所以要直接到那里，不能只到镜头页。
+      if (link?.kind === 'english' || isEnglishProblem(text)) {
+        return { text, place: { kind: 'english', id: null }, ...(link ? { shotId: link.id } : {}) };
+      }
       if (isPrevizProblem(text)) return { text, place: { kind: 'previz', id: null } };
       if (!link) return { text, place: { kind: 'shot', id: null } };
       // 台词在哪个镜头，就去哪个镜头，不一定是这一段的第一个。
-      if (link.kind === 'english') {
-        return { text, place: { kind: 'shot', id: null }, shotId: link.id };
-      }
       return link.kind === 'speech'
         ? { text, place: { kind: 'speech', id: null }, shotId: link.id }
         : { text, place: { kind: link.kind, id: link.id } };
@@ -660,27 +663,37 @@ function sizeOf(
   return size;
 }
 
-/** 哪几段已经照现在选好的那张开场图拍过。 */
+/** 哪几段已经照现在选好的那张开场图拍过，拍好的还对不对得上现在的内容。 */
 async function readFilmed(
   db: Kysely<Database>,
   contents: ReadonlyMap<string, SegmentContent>,
-): Promise<Set<string>> {
+): Promise<Map<string, 'fresh' | 'expired'>> {
   const wanted = new Map(
     [...contents].flatMap(([id, { opening }]) => (opening ? [[id, opening.mediaId]] : [])),
   );
-  if (wanted.size === 0) return new Set();
+  if (wanted.size === 0) return new Map();
   const rows = await db
     .selectFrom('jobs')
-    .select('segment_id')
+    .select(['id', 'segment_id'])
     .select(sql<string | null>`input #>> '{request,openingId}'`.as('opening_id'))
     .where('kind', '=', 'video')
     .where('status', '=', 'succeeded')
     .where('segment_id', '=', anyOf([...wanted.keys()]))
     .execute();
-  return new Set(
-    rows.flatMap(({ segment_id: id, opening_id }) =>
-      id && opening_id === wanted.get(id) ? id : [],
-    ),
+  const own = rows.flatMap(({ id, segment_id, opening_id }) =>
+    segment_id && opening_id === wanted.get(segment_id) ? [{ id, segmentId: segment_id }] : [],
+  );
+  const compared = await compareCandidates(
+    db,
+    contents,
+    own.map(({ id }) => id),
+  );
+  const isFresh = ({ id }: { id: string }) => compared.get(id)?.candidate.expired === false;
+  return new Map(
+    [...Map.groupBy(own, ({ segmentId }) => segmentId)].map(([segmentId, made]) => [
+      segmentId,
+      made.some(isFresh) ? 'fresh' : 'expired',
+    ]),
   );
 }
 

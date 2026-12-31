@@ -61,6 +61,7 @@ export type BatchSubmission = z.input<typeof batchSubmissionSchema>;
 export interface BatchPlace {
   kind:
     | 'shot'
+    | 'english'
     | 'speech'
     | 'previz'
     | 'job'

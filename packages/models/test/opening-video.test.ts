@@ -133,6 +133,18 @@ test('写了出场、开场图里没有的人，提醒模型不知道是谁；�
     opening: opening(),
   });
   expect(H3.prepare(extra).request.prompt).toContain('Exactly 2 people are in the picture');
+  // 出场里没有写的那个人也看得到，别人说话时同样要闭着嘴。
+  const [talking] = spoken().shots;
+  if (!talking) throw new Error('要有镜头');
+  const heard = H3.prepare(spoken({ shots: [{ ...talking, cast: [A.characterId] }] }));
+  expect(heard.request.prompt).toContain('The others listen with their mouths closed.');
+  const alone = H3.prepare(
+    spoken({
+      shots: [{ ...talking, cast: [A.characterId] }],
+      opening: opening({ people: [A.characterId] }),
+    }),
+  );
+  expect(alone.request.prompt).not.toContain('The others listen');
 });
 
 test('没有选开场图的照原来的办法，带着定稿的图', () => {

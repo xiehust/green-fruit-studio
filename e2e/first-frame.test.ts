@@ -58,9 +58,10 @@ test('舞台页一次把选好的送去拍：先看报价；还差英文的写�
   await expect(dialog.getByLabel('视频模型')).toContainText(FINAL);
   await expect(dialog).toContainText('还没有英文的拍摄说明');
   await expect(dialog.getByText('还没有的配音')).toHaveCount(0);
-  await page.keyboard.press('Escape');
-
-  await page.goto(`/shots/${shotId}#english`);
+  // 作品平常用的模型不看英文，写英文的那一块藏着：点过去要直接看得到、写得了。
+  await dialog.getByRole('link', { name: '去处理' }).click();
+  await expect(page).toHaveURL(new RegExp(`/shots/${shotId}`));
+  await expect(page.getByLabel('英文的拍摄说明')).toBeInViewport();
   await page.getByLabel('英文的拍摄说明').fill('阿栀 lifts the rim of the umbrella.');
   await page.getByLabel('要有的声音（英文）').fill('rain on the umbrella');
   await page.getByRole('button', { name: '保存', exact: true }).first().click();
@@ -69,6 +70,7 @@ test('舞台页一次把选好的送去拍：先看报价；还差英文的写�
   await page.goto(`/scenes/${sceneId}/stage`);
   await send.click();
   await expect(dialog).toContainText('从开场图第 1 张开始，出 1 个视频候选');
+  await expect(dialog).toContainText('竖屏的还没有在真的机器上试过');
   for (const theme of THEMES) {
     await page.evaluate((value) => {
       document.documentElement.dataset.theme = value;

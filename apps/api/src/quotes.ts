@@ -303,6 +303,7 @@ const describeOpening = (
 
 const FROM_OPENING = '从开场图第 ';
 const OLD_WAY = '。这一次照老办法拍';
+const UNTRIED = '竖屏的还没有在真的机器上试过从开场图开始拍，先拍一条看看';
 const OUTDATED = '开场图对不上现在的样子了：';
 /** 试拍的几条，帧数和用的时间差不多在一条直线上：107 帧 163 秒，158 帧 286 秒。 */
 const filmingMinutes = (frames: number) => Math.max(1, Math.round((frames * 2.4 - 94) / 60));
@@ -322,13 +323,13 @@ function noteOpening(
     ...(changes.length > 0
       ? [`${OUTDATED}${changes.join('、')}。照样会从它开始拍；不对的话，先到舞台再出一张`]
       : []),
-    ...(aspectRatio === '9:16' ? ['竖屏的还没有在真的机器上试过从开场图开始拍，先拍一条看看'] : []),
+    ...(aspectRatio === '9:16' ? [UNTRIED] : []),
     ...(previz ? ['从开场图开始拍的不带白模。想照白模拍，请改成照老办法拍'] : []),
   ];
 }
-/** 开场图对不上了，或者选好了却用不上。一次做很多个、提出来等批准时也要写明。 */
+/** 开场图对不上了，选好了却用不上，或者这种画幅没有试过。一次做很多个、提出来等批准时也要写明。 */
 export const isOpeningWarning = (note: string) =>
-  note.startsWith(OUTDATED) || note.endsWith(OLD_WAY);
+  note.startsWith(OUTDATED) || note.endsWith(OLD_WAY) || note === UNTRIED;
 
 /** 不收提示音的模型，配音只有提示音时会怎样。 */
 const NOT_SENT = {

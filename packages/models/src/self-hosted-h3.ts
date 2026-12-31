@@ -508,7 +508,8 @@ function writeFromOpening({ segment, timeline, opening, isSpoken }: OpeningConte
     [
       '[Shot 1] The video starts exactly from <Picture 1>.',
       end(labeled(shot.english?.text ?? '')),
-      ...lines.map((line) => describeLine(line, shot.cast.length)),
+      // 图里有、出场里没有写的人也在画面里，一样要闭着嘴。
+      ...lines.map((line) => describeLine(line, seen.length)),
       lines.length > 0 ? 'Nothing else is spoken.' : 'Nobody speaks.',
       seen.length === 0
         ? 'Nobody ever appears in the picture.'
