@@ -26,6 +26,8 @@ export async function startH3Image({ port: wanted = 0 }: { port?: number } = {})
     models: ['MiniMaxAI/MiniMax-H3-Image'],
     /** 画一张要多久。 */
     runMs: 0,
+    /** 画出来的就是图1，看得到交给它的是什么样。平常画一块灰蓝色。 */
+    copiesFirst: false,
     /** 隧道的这一头还开着，但机器已经没了。 */
     isGone: false,
   };
@@ -58,9 +60,11 @@ export async function startH3Image({ port: wanted = 0 }: { port?: number } = {})
     if (text('response_format') !== 'b64_json') return invalid('response_format');
     drawn.push({ prompt, size, seed: text('seed'), images });
     await new Promise((resolve) => setTimeout(resolve, state.runMs));
-    const png = await sharp({
-      create: { width: Number(width), height: Number(height), channels: 3, background: '#7a8ca0' },
-    })
+    const drawnSize = { width: Number(width), height: Number(height) };
+    const png = await (state.copiesFirst
+      ? sharp(images[0]?.bytes).resize({ ...drawnSize, fit: 'cover' })
+      : sharp({ create: { ...drawnSize, channels: 3, background: '#7a8ca0' } })
+    )
       .png({ compressionLevel: 1 })
       .toBuffer();
     const made = { b64_json: png.toString('base64'), url: null, revised_prompt: null };

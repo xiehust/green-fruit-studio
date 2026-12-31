@@ -1,6 +1,13 @@
 import { createHash } from 'node:crypto';
 import type { Database } from '@green-fruit/db';
-import type { Breakdown, Character, ImagePurpose, ShotJobs } from '@green-fruit/shared';
+import type {
+  Breakdown,
+  Character,
+  ImagePurpose,
+  PlateSide,
+  ScenePictures,
+  ShotJobs,
+} from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
 import { violatesForeignKey } from '../database-errors.ts';
 import { ApiError } from '../errors.ts';
@@ -8,6 +15,7 @@ import { readPickedSheet } from '../image-generation.ts';
 import { OWNER_COLUMNS } from '../references.ts';
 import { previewRegroup } from '../regroup.ts';
 import { lockReference, placeImage } from '../routes/references.ts';
+import { countPictures } from '../scene-pictures.ts';
 import type { Call } from './call.ts';
 
 /** 能把修改改回去的几张表，也是接口地址里的那一段。 */
@@ -42,6 +50,7 @@ const LABELS: Record<Editable, string> = {
  * - place：图位里换回原来的图，before 为 null 就是拿掉。
  * - final：成片的几项设置换回原来的，现在必须还是 agent 写完的那一次保存。和 edit 一样，保存编号也用原来的。
  * - previz：白模换回之前的一版，before 为 null 就是去掉。现在必须还是 agent 存的那一版。
+ * - pick：空景和开场图选的是哪一张。
  * - stage：一场的舞台换回原来的，现在必须还是 agent 写完的那一次保存。它顺带写的开场站位，另外用 edit 改回去。
  * - withdraw：撤回定稿，用它生成过的不行。
  * - archive：归档换回原来的样子，archived 是原来归档了没有。之后已经是那样了，就不用再做。
@@ -103,6 +112,15 @@ export type UndoStep =
       /** 存着的整份，见 StoredStage。 */
       before: object;
       beforeSaveId: string;
+    }
+  | {
+      kind: 'pick';
+      sceneId: string;
+      item: { kind: 'plate'; side: PlateSide } | { kind: 'opening'; shotId: string };
+      jobId: string | null;
+      before: string | null;
+      /** 原来的那一次选择。 */
+      choiceId: string | null;
     }
   | { kind: 'withdraw'; what: 'look' | 'location'; id: string; approvedId: string }
   | { kind: 'archive'; workId: string; archived: boolean };
@@ -199,6 +217,9 @@ export async function applyUndo(
         break;
       case 'final':
         await undoFinal(db, call, step);
+        break;
+      case 'pick':
+        await undoPick(call, step);
         break;
       case 'stage':
         await undoStage(db, call, step);
@@ -330,6 +351,26 @@ async function undoFinal(
     // 例如原来用的音乐已经删掉了。
     if (!(error instanceof ApiError)) throw error;
     throw new ApiError(409, 'version_conflict', `没有改回去：${error.message}`);
+  });
+}
+
+/** 空景和开场图换回原来选的那张。之后又选过别的就不动。 */
+async function undoPick(
+  call: Call,
+  { sceneId, item, jobId, before, choiceId }: Step<'pick'>,
+): Promise<void> {
+  const url = `/api/scenes/${sceneId}/pictures`;
+  const { plates, openings } = await call<ScenePictures>('GET', url);
+  const now =
+    item.kind === 'plate'
+      ? plates.find(({ side }) => side === item.side)
+      : openings.find(({ shotId }) => shotId === item.shotId);
+  if (!now || now.chosen !== jobId) {
+    throw new ApiError(409, 'version_conflict', '之后又选过别的图，没有改回去');
+  }
+  await call('POST', `${url}/choice`, {
+    ...{ ...item, jobId: before, replaces: now.choiceId },
+    ...(before && choiceId ? { restores: choiceId } : {}),
   });
 }
 
@@ -700,7 +741,12 @@ async function readState(db: Kysely<Database>, what: Creatable, id: string) {
         .where(IS_STAGED)
         .where(sql<boolean>`content -> 'shots' @> ${JSON.stringify([{ shotId: id }])}::jsonb`)
         .executeTakeFirst();
-      return { ...row, segments, jobs: jobs.length, ...(staged && { staged }) };
+      const pictures = await countPictures(db, { sceneIds: [], shotIds: [id] });
+      return {
+        ...{ ...row, segments, jobs: jobs.length },
+        ...(staged && { staged }),
+        ...(pictures && { pictures }),
+      };
     }
     case 'scenes': {
       const row = await db
@@ -723,7 +769,8 @@ async function readState(db: Kysely<Database>, what: Creatable, id: string) {
         .where('scene_id', '=', id)
         .where(IS_STAGED)
         .executeTakeFirst();
-      return { ...row, shots: states, ...(stage && { stage }) };
+      const pictures = await countPictures(db, { sceneIds: [id], shotIds: [] });
+      return { ...row, shots: states, ...(stage && { stage }), ...(pictures && { pictures }) };
     }
     case 'episodes': {
       const row = await db
@@ -793,8 +840,13 @@ async function readState(db: Kysely<Database>, what: Creatable, id: string) {
         .where(IS_STAGED)
         .orderBy('stages.scene_id')
         .execute();
+      const pictures = await countPictures(db, {
+        sceneIds: scenes.map((scene) => scene.id),
+        shotIds: shots.map((shot) => shot.id),
+      });
       return {
         ...{ ...row, scenes, segments, shots, jobs: jobs.length },
+        ...(pictures ? { pictures } : {}),
         ...(previzes.length > 0 ? { previzes: previzes.length } : {}),
         ...(stages.length > 0 ? { stages } : {}),
         ...(cut ? { cut } : {}),

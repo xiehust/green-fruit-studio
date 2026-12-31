@@ -68,8 +68,11 @@ export function jobPath(
     shotId,
     reference,
     kind,
-  }: Pick<Job, 'id' | 'shotId' | 'reference'> & { kind?: Job['kind'] },
+    stage,
+  }: Pick<Job, 'id' | 'shotId' | 'reference'> & Partial<Pick<Job, 'kind' | 'stage'>>,
 ): string {
+  // 舞台页上写着每一张画到哪里，没有一条一条的记录。
+  if (stage) return stagePath(stage.sceneId, stage.shotId ?? undefined);
   const page = shotId
     ? `/shots/${shotId}`
     : // 地点页上只有出图的记录，环境声的在作品的生成记录里。

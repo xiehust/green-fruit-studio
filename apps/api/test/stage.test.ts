@@ -226,6 +226,36 @@ test('合成一段之前拍过的也不换：以后拆开，原来的候选不�
   expect([saved.wrote, saved.kept]).toEqual([[], [{ shots: [1, 2], why: 'filmed' }]]);
 });
 
+test('合成一段再拆开，舞台写的站位还认得；主人写成和别的镜头一样的，不当成舞台写的', async () => {
+  const { scene, shots, cast } = await tell();
+  const saved = await save(scene.id, 1, nudge(await read(scene.id)));
+  const ids = async (list: readonly Shot[]) =>
+    Promise.all(list.map(async (shot) => (await me.readShot(shot.id)).segment.id));
+  const regroup = async (groups: string[][]) => {
+    const own = groups.flat().map((id) => shots.find((shot) => shot.id === id) as Shot);
+    const segments = [...new Set(await ids(own))];
+    const response = await me.send('POST', '/api/segments/regroup', { body: { segments, groups } });
+    expect([response.statusCode, response.body]).toEqual([200, expect.anything()]);
+  };
+  const [first, second] = shots;
+  await regroup([[first.id, second.id]]);
+  const merged = await save(scene.id, 2, nudge(saved, -1.8));
+  expect(merged.kept).toEqual([]);
+  await regroup([[first.id], [second.id]]);
+  const apart = await save(scene.id, 3, nudge(merged, 1.2));
+  expect(apart.kept).toEqual([]);
+
+  // 新加的镜头，主人写成和镜头 2 一字不差。
+  const added = await me.saveShot(await me.newShot(scene.id), { cast: cast.slice(0, 1) });
+  const same = await blockingOf(second);
+  await write(added, same);
+  const [, , , fourth] = (await read(scene.id)).shots;
+  const turned = { ...fourth, camera: { ...fourth?.camera, angle: 170 } };
+  const last = await save(scene.id, 4, { shots: [turned] });
+  expect(last.kept).toEqual([{ shots: [4], why: 'written' }]);
+  expect(await blockingOf(added)).toBe(same);
+});
+
 test('只写“想怎么站”不算摆过，也不写开场站位', async () => {
   const { scene, shots } = await tell();
   const saved = await save(scene.id, 1, { note: '面对面站着' });

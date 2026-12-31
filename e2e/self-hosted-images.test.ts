@@ -2,7 +2,15 @@ import { expect, type Page, test } from '@playwright/test';
 import { type H3Image, startH3Image } from '../test/support/h3-image.ts';
 import { checkAccessibility, THEMES } from './accessibility.ts';
 import { inStudio, SELF_HOSTED, SELF_HOSTED_IMAGE_PORT, SPEECH_KEY } from './studios.ts';
-import { answer, choose, fillBudget, openSecondLook, signIn } from './support.ts';
+import {
+  answer,
+  choose,
+  fillBudget,
+  openReadyShot,
+  openSecondLook,
+  save,
+  signIn,
+} from './support.ts';
 
 /** 用自己部署的 H3-Image 给角色出图，机器是本机的假服务。第一条接好，后面的都要用它。 */
 test.describe.configure({ mode: 'serial' });
@@ -167,4 +175,117 @@ test('给的不是图：没有保存下来，结束时不说会花钱', async ({
   expect(question).toContain('之后可以重新生成。');
   expect(question).not.toContain('花费');
   await expect(button(page, '不等了，结束这个任务')).toHaveCount(0);
+});
+
+test('开场图：整场一起出，选了才算；挪了人写明变了什么，看过照样用；改一处是新的一张', async ({
+  page,
+}) => {
+  test.slow();
+  const { sceneId, addShot } = await openReadyShot(page, { name: '开场图' });
+  await addShot({ action: '转身' });
+  await page.goto(`/scenes/${sceneId}/stage`);
+  const own = region(page, '镜头 1 的开场图');
+  const strip = page.getByRole('list', { name: '整场的开场图' });
+  await expect(own).toContainText('会画进去：阿栀');
+  machine.drawn.length = 0;
+  await button(page, '出没有的 2 张').click();
+  await expect(strip.getByRole('button', { name: /^镜头 1 .*1 张等你选$/ })).toBeVisible(SLOW);
+  await expect(strip.getByRole('button', { name: /^镜头 2 .*1 张等你选$/ })).toBeVisible(SLOW);
+  expect(machine.drawn).toHaveLength(2);
+  await expect(button(page, /^出没有的/)).toHaveCount(0);
+  await expect(page.getByRole('img', { name: '镜头 1 的开场图，第 1 张' })).toBeVisible();
+
+  await own.getByRole('button', { name: '选它' }).click();
+  await expect(own.getByText('选中的')).toBeVisible();
+  await expect(strip.getByRole('button', { name: /^镜头 1 .*选好了$/ })).toBeVisible();
+
+  // 一动手就换回站位图；没有保存时不能出。
+  await page.getByRole('slider', { name: '阿栀的位置' }).focus();
+  await page.keyboard.press('Shift+ArrowLeft');
+  await expect(page.getByRole('img', { name: '镜头 1 开场的站位图' })).toBeVisible();
+  await expect(own.getByRole('button', { name: '再出开场图' })).toBeDisabled();
+  await expect(own).toContainText('先保存再出');
+  await save(page);
+  await expect(own).toContainText('选的这一张之后，阿栀的站位改过');
+  // 镜头 2 出过、没有选，也对不上了，不能还说等着选。
+  await page.getByRole('group', { name: '整场看哪一种' }).getByText('开场图').click();
+  await expect(strip.getByRole('button', { name: /^镜头 2 .*出过的对不上了$/ })).toBeVisible();
+  await own.getByRole('button', { name: '看过了，还用它' }).click();
+  await expect(own).not.toContainText('可能对不上了');
+
+  await own.getByRole('button', { name: '改一处' }).click();
+  const dialog = page.getByRole('dialog', { name: '在第 1 张上改一处' });
+  await dialog.getByLabel('改哪里').fill('手再高一点');
+  await dialog.getByRole('button', { name: '出一张' }).click();
+  await expect(own.getByRole('button', { name: '放大看第 2 张开场图' })).toBeVisible(SLOW);
+  await expect(own).toContainText('手再高一点');
+  // 选中的还是第 1 张。
+  await expect(own.getByRole('listitem').filter({ hasText: '选中的' })).toContainText('第 1 张');
+
+  // 没有反方向的空景时，朝那边拍的先说明。
+  const back = region(page, '反方向的空景');
+  await back.getByRole('button', { name: '出空景' }).click();
+  await expect(back.getByRole('button', { name: '选它' })).toBeVisible(SLOW);
+  await page.getByRole('button', { name: '放大看', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: /开场图|站位图/ })).toBeVisible();
+  await page.keyboard.press('Escape');
+  for (const theme of THEMES) {
+    await page.evaluate((value) => {
+      document.documentElement.dataset.theme = value;
+    }, theme);
+    await checkAccessibility(theme)(page, `开场图，${theme}`);
+  }
+});
+
+test('开场图：先挪人再出整场，马上看得到画到哪里；机器停用之后，出过的照样能看、能选', async ({
+  page,
+}) => {
+  test.slow();
+  const { sceneId, addShot } = await openReadyShot(page, { name: '开场图停用' });
+  await addShot({ action: '转身' });
+  await page.goto(`/scenes/${sceneId}/stage`);
+  const own = region(page, '镜头 1 的开场图');
+  const strip = page.getByRole('list', { name: '整场的开场图' });
+  await page.getByRole('slider', { name: '阿栀的位置' }).focus();
+  await page.keyboard.press('Shift+ArrowLeft');
+  await save(page);
+  await button(page, '出没有的 2 张').click();
+  await expect(strip).toBeVisible();
+  await expect(strip.getByRole('button', { name: /^镜头 2 .*1 张等你选$/ })).toBeVisible(SLOW);
+  await expect(own.getByRole('button', { name: '选它' })).toBeVisible(SLOW);
+
+  const { providers } = await send(page, 'GET', '/api/model-settings');
+  const { id } = providers.find(
+    ({ protocol }: { protocol: string }) => protocol === 'self_hosted_h3_image',
+  );
+  await send(page, 'POST', `/api/providers/${id}/disable`, {});
+  try {
+    await page.reload();
+    await expect(
+      page.getByText(/图片机器“.+”停用了，不能再出。已经出好的照样能看、能选/),
+    ).toBeVisible();
+    await expect(own.getByRole('button', { name: '改一处' })).toBeDisabled();
+    await expect(own.getByRole('button', { name: /出开场图$/ })).toHaveCount(0);
+    await expect(button(page, /^出没有的/)).toHaveCount(0);
+    // 没有出过的空景不用占地方。
+    await expect(region(page, '正面的空景')).toHaveCount(0);
+    await own.getByRole('button', { name: '选它' }).click();
+    await expect(strip.getByRole('button', { name: /^镜头 1 .*选好了$/ })).toBeVisible();
+  } finally {
+    await send(page, 'POST', `/api/providers/${id}/restore`, {});
+  }
+});
+
+test('开场图：机器没开时先说；排着的写明在等，不说正在画', async ({ page }) => {
+  test.slow();
+  const { sceneId } = await openReadyShot(page, { name: '开场图没开机' });
+  await machine.turnOff();
+  await page.goto(`/scenes/${sceneId}/stage`);
+  await expect(page.getByText('没有开，或者隧道断了')).toBeVisible(SLOW);
+  const own = region(page, '镜头 1 的开场图');
+  await own.getByRole('button', { name: '出开场图' }).click();
+  await expect(own.getByText('1 张等着，机器没开')).toBeVisible(SLOW);
+  await expect(own.getByText('正在画')).toHaveCount(0);
+  await machine.reconnect();
+  await expect(own.getByRole('button', { name: '放大看第 1 张开场图' })).toBeVisible(SLOW);
 });

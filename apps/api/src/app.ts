@@ -50,6 +50,7 @@ import { referenceRoutes } from './routes/references.ts';
 import { regroupRoutes } from './routes/regroup.ts';
 import { rescriptRoutes } from './routes/rescripts.ts';
 import { sampleRoutes } from './routes/samples.ts';
+import { scenePictureRoutes } from './routes/scene-pictures.ts';
 import { stageRoutes } from './routes/scene-stages.ts';
 import { scriptRoutes } from './routes/scripts.ts';
 import { sessionRoutes } from './routes/session.ts';
@@ -261,6 +262,7 @@ function addRoutes(app: FastifyInstance, { db, pool, media, config }: RouteOptio
   shotRoutes(app, { db, runtime });
   previzRoutes(app, { db, media });
   stageRoutes(app, { db });
+  scenePictureRoutes(app, { db, media, runtime });
   scriptRoutes(app, { db, runtime });
   rescriptRoutes(app, { db, runtime });
   jobRoutes(app, { db, media, runtime });

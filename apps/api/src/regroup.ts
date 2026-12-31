@@ -597,6 +597,12 @@ export async function putInUse(
         .values({ ...content, work_id, scene_id })
         .returning('id')
         .executeTakeFirstOrThrow();
+  // 站位是舞台写的，换到新的一段也还是舞台写的，以后才跟着换。
+  await sql`
+    update stages set blockings = blockings || jsonb_build_object(${id}::text, ${group.blocking}::text)
+      where scene_id = ${scene_id} and ${group.blocking} = blockings ->> (
+        select segment_id::text from shots where id = ${group.shotIds[0] ?? null}
+      )`.execute(trx);
   await trx
     .updateTable('shots')
     .set({ segment_id: id })

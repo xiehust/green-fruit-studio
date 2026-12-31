@@ -1,0 +1,202 @@
+import {
+  type ContactSheet,
+  type Picture,
+  PLATE_SIDE_LABELS,
+  type PlateSide,
+  type Proposal,
+  type ScenePictures,
+  type Stage,
+} from '@green-fruit/shared';
+import { ApiError } from '../../errors.ts';
+import type { Call } from '../call.ts';
+import type { UndoDraft } from '../undo.ts';
+import type { ToolAnswer } from './tool.ts';
+
+/*
+ * 空景和开场图，放在报价、提交、看候选和选用的那几个工具里：另开几个放不下。镜头用编号写。
+ */
+
+const urlOf = (sceneId: string) => `/api/scenes/${sceneId}/pictures`;
+export type PictureWish = {
+  sceneId: string;
+  plate?: PlateSide | undefined;
+  shots: readonly number[];
+  count: number;
+  note: string;
+};
+type PictureProposal = NonNullable<Extract<Proposal, { kind: 'submit' }>['pictures']>[number];
+
+/** 报价时看到的：能出哪几样，不能的为什么。 */
+export interface PictureQuote {
+  name: string;
+  problem: string | null;
+  data: object;
+  proposal: PictureProposal;
+}
+const readBoth = async (call: Call, sceneId: string) => {
+  const stage = await call<Stage>('GET', `/api/scenes/${sceneId}/stage`);
+  const pictures = await call<ScenePictures>('GET', urlOf(sceneId));
+  return { stage, pictures };
+};
+const requireNumbers = (stage: Stage, numbers: readonly number[]) => {
+  const missing = numbers.filter((number) => stage.infos.every((info) => info.number !== number));
+  if (missing.length > 0) {
+    const known = stage.infos.map(({ number }) => number).join('、') || '一个都没有';
+    throw new ApiError(400, 'invalid_input', `这一场没有镜头 ${missing.join('、')}，有：${known}`);
+  }
+};
+
+export async function quotePictures(
+  call: Call,
+  { sceneId, plate, shots, count, note }: PictureWish,
+): Promise<PictureQuote> {
+  if (plate && shots.length > 0) {
+    throw new ApiError(400, 'invalid_input', '空景和开场图分成两项写：plate 和 shots 只填一样');
+  }
+  const { stage, pictures } = await readBoth(call, sceneId);
+  if (plate) {
+    const slot = pictures.plates.find(({ side }) => side === plate);
+    return {
+      name: `${PLATE_SIDE_LABELS[plate]}的空景`,
+      problem: slot?.problem ?? null,
+      data: { plate, existing: slot?.candidates.length ?? 0 },
+      proposal: { sceneId, items: [{ kind: 'plate', side: plate }], count, note },
+    };
+  }
+  requireNumbers(stage, shots);
+  // 不写就是还没有出过的全部。写明了的，不能出就说明；没有写明的，跳过不能出的。
+  const wanted = pictures.openings.flatMap((opening, index) => {
+    const number = stage.infos[index]?.number ?? 0;
+    const isWanted = shots.length > 0 ? shots.includes(number) : opening.candidates.length === 0;
+    return isWanted ? [{ ...opening, number }] : [];
+  });
+  const ready = wanted.filter(({ problem }) => problem === null);
+  const [stuck] = wanted.filter(({ problem }) => problem !== null);
+  const used = shots.length > 0 ? wanted : ready;
+  const numbers = used.map(({ number }) => number).join('、');
+  const problem =
+    wanted.length === 0
+      ? '每个镜头都出过了，要再出就写明是哪几个镜头'
+      : stuck && (shots.length > 0 || ready.length === 0)
+        ? `镜头 ${stuck.number}：${stuck.problem}`
+        : null;
+  return {
+    name: numbers ? `镜头 ${numbers} 的开场图` : '开场图',
+    problem,
+    data: {
+      openings: used.map(({ number, people, candidates, plate: behind }) => ({
+        ...{ number, people: people.map(({ name }) => name), existing: candidates.length },
+        plate: behind?.side,
+        // 照站位拍得到，出场里没有写，也会画进去。
+        ...(people.some(({ isExtra }) => isExtra)
+          ? { notInCast: people.flatMap(({ name, isExtra }) => (isExtra ? name : [])) }
+          : {}),
+      })),
+      ...(stuck && ready.length > 0 && shots.length === 0
+        ? { skipped: `镜头 ${stuck.number}：${stuck.problem}` }
+        : {}),
+    },
+    proposal: {
+      ...{ sceneId, count, note },
+      items: used.map(({ shotId }) => ({ kind: 'opening', shotId })),
+    },
+  };
+}
+
+const listCandidates = (candidates: readonly Picture[]) =>
+  candidates.slice(-6).map(({ jobId, number, note, changes }) => ({
+    ...{ jobId, number },
+    ...(note ? { note } : {}),
+    ...(changes.length > 0 ? { changedSince: changes } : {}),
+  }));
+
+/** 站位图和出好的图拼在一起看。numbers 是镜头的编号。 */
+export async function viewPictures(
+  call: Call,
+  sceneId: string,
+  numbers: readonly number[] | undefined,
+): Promise<ToolAnswer> {
+  const { stage, pictures } = await readBoth(call, sceneId);
+  if (numbers) requireNumbers(stage, numbers);
+  const shown = numbers ?? stage.infos.slice(0, 4).map(({ number }) => number);
+  const sheet = await call<ContactSheet>(
+    'GET',
+    `${urlOf(sceneId)}/contact-sheet?numbers=${shown.join(',')}`,
+  );
+  const more = stage.infos.filter(({ number }) => !shown.includes(number));
+  return {
+    text: [
+      `从上到下每一行：${sheet.rows.map((row, index) => `第 ${index + 1} 行是${row}`).join('；')}。`,
+      '对照站位图看人数、左右、大小、朝向和手，再上下几行对着看，接不接得上；推荐一张并说明理由，主人同意之后用 choose_candidate 的 pictures。',
+      more.length > 0 &&
+        `还有镜头 ${more.map(({ number }) => number).join('、')}，numbers 写它们再看。`,
+      pictures.problem && `现在不能出图：${pictures.problem}。`,
+    ]
+      .filter(Boolean)
+      .join(''),
+    data: {
+      openings: pictures.openings.flatMap(({ candidates, chosen, changes }, index) => {
+        const number = stage.infos[index]?.number ?? 0;
+        if (!shown.includes(number)) return [];
+        return [
+          {
+            ...{ number, chosen, candidates: listCandidates(candidates) },
+            ...(changes.length > 0 ? { changedSinceChosen: changes } : {}),
+          },
+        ];
+      }),
+      plates: pictures.plates.map(({ side, current, chosen, candidates, changes }) => ({
+        ...{ side, chosen, candidates: listCandidates(candidates) },
+        ...(current?.isLocation ? { using: '地点的定稿图' } : {}),
+        ...(changes.length > 0 ? { changedSinceChosen: changes } : {}),
+      })),
+    },
+    image: { contentType: sheet.contentType, base64: sheet.base64 },
+  };
+}
+
+export interface PicturePick {
+  sceneId: string;
+  shot?: number | undefined;
+  plate?: PlateSide | undefined;
+  jobId: string | null;
+  number: number | null;
+}
+/** 选一张。返回说了什么、怎样改回去；本来就是它的返回 null。 */
+export async function pickPicture(
+  call: Call,
+  { sceneId, shot, plate, jobId, number }: PicturePick,
+): Promise<{ said: string; undo: UndoDraft; stage: Stage } | null> {
+  if ((shot === undefined) === (plate === undefined)) {
+    throw new ApiError(400, 'invalid_input', 'pictures 的每一项，shot 和 plate 正好填一样');
+  }
+  const { stage, pictures } = await readBoth(call, sceneId);
+  if (shot !== undefined) requireNumbers(stage, [shot]);
+  const index = stage.infos.findIndex((info) => info.number === shot);
+  const slot = plate
+    ? pictures.plates.find(({ side }) => side === plate)
+    : pictures.openings[index];
+  if (!slot) throw new ApiError(404, 'not_found', '没有这个镜头');
+  const name = plate ? `${PLATE_SIDE_LABELS[plate]}的空景` : `镜头 ${shot} 的开场图`;
+  const found = slot.candidates.find((one) => one.jobId === jobId);
+  if (jobId && found?.number !== number) {
+    throw new ApiError(
+      400,
+      'invalid_input',
+      `${name}里，jobId 和编号对不上，没有选。先用 view_candidates 看一遍，再照上面的编号填`,
+    );
+  }
+  if (slot.chosen === jobId && slot.changes.length === 0) return null;
+  const item = plate
+    ? { kind: 'plate' as const, side: plate }
+    : { kind: 'opening' as const, shotId: stage.infos[index]?.shotId ?? '' };
+  await call('POST', `${urlOf(sceneId)}/choice`, { ...item, jobId, replaces: slot.choiceId });
+  return {
+    said: jobId ? `${name}选了第 ${number} 张` : `${name}不用了`,
+    undo: {
+      ...{ kind: 'pick', sceneId, item, jobId },
+      ...{ before: slot.chosen, choiceId: slot.choiceId },
+    },
+    stage,
+  };
+}

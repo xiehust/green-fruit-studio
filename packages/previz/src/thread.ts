@@ -130,10 +130,10 @@ export function drawSheet(
   );
 }
 
-/** 画几张各不相同的，例如舞台上每个镜头一张。和上面排同一个队。 */
+/** 画几张各不相同的，例如舞台上每个镜头一张。和上面排同一个队。isCutout 是只画人，别的透明。 */
 export function drawStills(
   tracks: readonly Uint8Array[],
-  size: { width: number; height: number },
+  size: { width: number; height: number; isCutout?: boolean },
   signal?: AbortSignal,
 ): Promise<Uint8Array[]> {
   return inTurn(SHEETS_WAITING_MAX, signal, async () => {

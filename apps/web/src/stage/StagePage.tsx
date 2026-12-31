@@ -1,13 +1,17 @@
-import { reviewStage, type SeenPerson, type StageNotes } from '@green-fruit/previz';
+import { framePlate, reviewStage, type SeenPerson, type StageNotes } from '@green-fruit/previz';
 import {
+  mediaUrl,
+  pictureActivity,
   type SavedStage,
   SHOT_SIZE_LABELS,
+  type ShotOpening,
   STAGE_NOTE_MAX_LENGTH,
   type Stage,
   type StagePerson,
   type StageShot,
+  thumbnailUrl,
 } from '@green-fruit/shared';
-import { TriangleAlert, Undo2, UsersRound } from 'lucide-react';
+import { ImagePlus, Maximize2, TriangleAlert, Undo2, UsersRound } from 'lucide-react';
 import { type ReactNode, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { AgentCanStage } from '../agent/AgentSetup.tsx';
@@ -22,7 +26,8 @@ import { useEnterWork } from '../shell/place.tsx';
 import { Button } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { EmptyState } from '../ui/EmptyState.tsx';
-import { TextArea } from '../ui/Field.tsx';
+import { Segmented, TextArea } from '../ui/Field.tsx';
+import { Modal } from '../ui/Modal.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { Panel } from '../ui/Panel.tsx';
 import { useAction } from '../useAction.ts';
@@ -31,9 +36,11 @@ import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 import { useVersionedForm } from '../useVersionedForm.ts';
 import { contentOf, describeStage, type StageForm, toChanges, toForm } from './form.ts';
+import { isWorthShowing, PicturePanel, PictureProblems, PlatePanels } from './PicturePanel.tsx';
 import { ShotStand } from './ShotStand.tsx';
 import { Still, StillsProvider } from './Still.tsx';
 import { colorOf, TopView } from './TopView.tsx';
+import { type Behind, chosenOf, isOf, lookOfOpening, usePictures } from './usePictures.ts';
 import { useSteps, useUndoKey } from './useSteps.ts';
 import '../previz/previz.css';
 import './stage.css';
@@ -97,8 +104,44 @@ function Opened({ loaded }: { loaded: Stage }) {
   const steps = useSteps(form, saved.version, editor.edit);
   const set = <K extends keyof StageForm>(what: K, value: StageForm[K]) =>
     steps.change(what, { ...form, [what]: value });
-  const setPerson = (person: StagePerson) => set(`person:${person.characterId}`, person);
-  const setShot = (next: StageShot) => set(`shot:${next.shotId}`, next);
+  const pictures = usePictures(loaded.sceneId, loaded.workId, loaded.episodeId);
+  const { data } = pictures;
+  /** 出开场图，顺便换过来看：刚挪过人的还停在站位图上，看不到画到哪里。 */
+  const drawOpenings: typeof pictures.draw = (...wanted) => {
+    setView('opening');
+    pictures.draw(...wanted);
+  };
+  /** 看站位图还是开场图。出过开场图的，一打开就看它。 */
+  const [view, setView] = useState<'stand' | 'opening' | null>(null);
+  /** 出过，或者正在出。第一次出的时候，下面一排要看得到画到哪里。 */
+  const hasOpenings =
+    data?.openings.some(
+      ({ candidates, shotId }) =>
+        candidates.length > 0 ||
+        pictureActivity(data.jobs.filter((job) => isOf({ kind: 'opening', shotId }, job))),
+    ) ?? false;
+  const isOpening = hasOpenings && (view ?? 'opening') === 'opening';
+  /** 大图里看的是哪一张，不写就看选中的，没有选过就看最新的。 */
+  const [looking, setLooking] = useState<string | null>(null);
+  const [isStripLarge, setStripLarge] = useState(false);
+  const [hidesPlate, setHidesPlate] = useState(false);
+  const setPerson = (person: StagePerson) => {
+    // 一动手就换回站位图，看得到在变。
+    setView('stand');
+    set(`person:${person.characterId}`, person);
+  };
+  const setShot = (next: StageShot) => {
+    setView('stand');
+    set(`shot:${next.shotId}`, next);
+  };
+  /** 站位图后面的空景，取景框照现在的机位，不等保存。 */
+  const behindOf = (one: StageShot): Behind | null => {
+    const { side } = framePlate(one, aspectRatio);
+    const plate = data?.plates.find((own) => own.side === side)?.current;
+    if (!plate || hidesPlate) return null;
+    const ratio = plate.width / plate.height;
+    return { mediaId: plate.mediaId, ratio, crop: framePlate(one, aspectRatio, ratio).crop };
+  };
   useUndoKey(steps.canUndo ? steps.undo : null);
   const { run, busy, problem: failure } = useAction();
   /** 舞台没有变，只把后来加的镜头的开场站位照着写好。 */
@@ -133,6 +176,74 @@ function Opened({ loaded }: { loaded: Stage }) {
       </Workspace>
     );
   }
+  const opening = data?.openings.find(({ shotId }) => shotId === info.shotId);
+  const opened =
+    opening &&
+    (opening.candidates.find(({ jobId }) => jobId === looking) ??
+      chosenOf(opening) ??
+      opening.candidates.at(-1));
+  /** 现在能出、还没有出过、也没有在出的。 */
+  const lacking = (data?.openings ?? []).filter(
+    ({ candidates, problem: why, shotId }) =>
+      candidates.length === 0 &&
+      why === null &&
+      !pictureActivity((data?.jobs ?? []).filter((job) => job.stage?.shotId === shotId)),
+  );
+  const strip = (
+    <ol
+      className="stand-strip"
+      data-ratio={aspectRatio}
+      aria-label={isOpening ? '整场的开场图' : '整场的站位图'}
+    >
+      {infos.map((one, at) => {
+        const own = settled.shots[at];
+        if (!own) return null;
+        const odd = isOdd(one);
+        const size = one.size ? SHOT_SIZE_LABELS[one.size] : '没写景别';
+        const drawn = data?.openings.find(({ shotId }) => shotId === one.shotId);
+        const look = isOpening ? lookOfOpening(drawn, data?.jobs ?? []) : null;
+        const image = drawn && (chosenOf(drawn) ?? drawn.candidates.at(-1));
+        const note = look ? look.text : odd ? '有要留意的' : '';
+        return (
+          <li key={one.shotId}>
+            <button
+              type="button"
+              className={classes('stand-tile', one === info && 'current')}
+              aria-pressed={one === info}
+              aria-label={`镜头 ${one.number} ${size}${note ? ` ${note}` : ''}`}
+              onClick={() => setWanted(one.shotId)}
+            >
+              {isOpening && image ? (
+                <img
+                  className={classes('stand-opening', image.jobId !== drawn?.chosen && 'unchosen')}
+                  data-ratio={aspectRatio}
+                  src={thumbnailUrl(image.mediaId, 640)}
+                  alt=""
+                />
+              ) : (
+                <Still
+                  people={settled.people}
+                  shot={own}
+                  aspectRatio={aspectRatio}
+                  behind={behindOf(own)}
+                  label=""
+                />
+              )}
+              <span className="stand-number">{one.number}</span>
+              <span className="stand-tile-note">
+                {size}
+                {look ? (
+                  <span className={classes('stand-look', look.tone)}>{look.text}</span>
+                ) : (
+                  odd && <TriangleAlert size={13} aria-hidden />
+                )}
+              </span>
+            </button>
+          </li>
+        );
+      })}
+    </ol>
+  );
   return (
     <StillsProvider>
       <Workspace
@@ -154,6 +265,8 @@ function Opened({ loaded }: { loaded: Stage }) {
               characters={characters}
               onShot={setShot}
               onPerson={setPerson}
+              plates={data?.plates ?? []}
+              aspectRatio={aspectRatio}
             />
             <section className="stand-group" aria-label="想怎么站">
               <TextArea
@@ -203,14 +316,41 @@ function Opened({ loaded }: { loaded: Stage }) {
               onSelect={setWanted}
             />
           </Panel>
-          <Panel title={`镜头 ${info.number} 的站位图`} note="一拖就变，不用先保存">
-            <Still
-              people={content.people}
-              shot={shot}
-              aspectRatio={aspectRatio}
-              label={`镜头 ${info.number} 开场的站位图`}
-              isLarge
-            />
+          <Panel
+            title={`镜头 ${info.number} 的${isOpening && opened ? '开场图' : '站位图'}`}
+            note={isOpening && opened ? `第 ${opened.number} 张` : '一拖就变，不用先保存'}
+            actions={
+              !isOpening &&
+              data?.plates[0]?.current && (
+                <Button
+                  unlocked
+                  size="small"
+                  className="toggle"
+                  aria-pressed={!hidesPlate}
+                  onClick={() => setHidesPlate(!hidesPlate)}
+                >
+                  背后放空景
+                </Button>
+              )
+            }
+          >
+            {isOpening && opened ? (
+              <img
+                className="stand-opening"
+                data-ratio={aspectRatio}
+                src={mediaUrl(opened.mediaId)}
+                alt={`镜头 ${info.number} 的开场图，第 ${opened.number} 张`}
+              />
+            ) : (
+              <Still
+                people={content.people}
+                shot={shot}
+                aspectRatio={aspectRatio}
+                label={`镜头 ${info.number} 开场的站位图`}
+                behind={behindOf(shot)}
+                isLarge
+              />
+            )}
             <Seen
               seen={review.seen.get(shot.shotId) ?? []}
               people={content.people}
@@ -248,36 +388,98 @@ function Opened({ loaded }: { loaded: Stage }) {
           numberOf={numberOf}
           onShot={setShot}
         />
-        <Panel title="整场的站位图" note="从左到右看左右、远近接不接得上">
-          <ol className="stand-strip" data-ratio={aspectRatio} aria-label="整场的站位图">
-            {infos.map((one, at) => {
-              const own = settled.shots[at];
-              const odd = isOdd(one);
-              if (!own) return null;
-              const size = one.size ? SHOT_SIZE_LABELS[one.size] : '没写景别';
-              return (
-                <li key={one.shotId}>
-                  <button
-                    type="button"
-                    className={classes('stand-tile', one === info && 'current')}
-                    aria-pressed={one === info}
-                    aria-label={`镜头 ${one.number} ${size}${odd ? '，有要留意的' : ''}`}
-                    onClick={() => setWanted(one.shotId)}
-                  >
-                    <Still people={settled.people} shot={own} aspectRatio={aspectRatio} label="" />
-                    <span className="stand-number">{one.number}</span>
-                    <span className="stand-tile-note">
-                      {size}
-                      {odd && <TriangleAlert size={13} aria-hidden />}
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ol>
+        <PictureProblems pictures={pictures} />
+        {data && opening && isWorthShowing(data)(opening) && (
+          <PicturePanel
+            key={info.shotId}
+            pictureKey={{ kind: 'opening', shotId: info.shotId }}
+            title={`镜头 ${info.number} 的开场图`}
+            about={<WhoIsIn opening={opening} />}
+            pictures={{ ...pictures, draw: drawOpenings }}
+            data={data}
+            isUnsaved={editor.changed}
+            shown={isOpening ? (opened?.jobId ?? null) : null}
+            onShow={(jobId) => {
+              setLooking(jobId);
+              setView('opening');
+            }}
+          />
+        )}
+        <Panel
+          title={isOpening ? '整场的开场图' : '整场的站位图'}
+          note="从左到右看左右、远近、天色接不接得上"
+          actions={
+            <>
+              {hasOpenings && (
+                <Segmented
+                  unlocked
+                  hideLabel
+                  label="整场看哪一种"
+                  value={isOpening ? 'opening' : 'stand'}
+                  options={[
+                    { value: 'stand', label: '站位图' },
+                    { value: 'opening', label: '开场图' },
+                  ]}
+                  onChange={setView}
+                />
+              )}
+              <Button unlocked size="small" icon={Maximize2} onClick={() => setStripLarge(true)}>
+                放大看
+              </Button>
+              {lacking.length > 0 && (
+                <Button
+                  size="small"
+                  variant="primary"
+                  icon={ImagePlus}
+                  disabled={
+                    pictures.busy ||
+                    pictures.submission.blocked ||
+                    editor.changed ||
+                    data?.budget.limitCents === null
+                  }
+                  title={editor.changed ? '舞台有没保存的修改，先保存再出' : undefined}
+                  onClick={() =>
+                    drawOpenings(
+                      lacking.map(({ shotId }) => ({ kind: 'opening', shotId })),
+                      { count: 1 },
+                      `${lacking.length} 个镜头的开场图`,
+                    )
+                  }
+                >
+                  出没有的 {lacking.length} 张
+                </Button>
+              )}
+            </>
+          }
+        >
+          {strip}
         </Panel>
+        {data?.plates.some(isWorthShowing(data)) && <PlatePanels pictures={pictures} data={data} />}
+        <Modal
+          open={isStripLarge}
+          onClose={() => setStripLarge(false)}
+          title={`${label}：${isOpening ? '开场图' : '站位图'}`}
+          full
+        >
+          <div className="modal-body stand-wall">{isStripLarge && strip}</div>
+        </Modal>
       </Workspace>
     </StillsProvider>
+  );
+}
+
+/** 这张开场图里会画谁。没有写出场、照站位又拍得到的也要画，不然他会凭空消失。 */
+function WhoIsIn({ opening: { people } }: { opening: ShotOpening }) {
+  const extra = people.filter(({ isExtra }) => isExtra);
+  return (
+    <p>
+      先看拍出来大概是什么样、前后接不接得上。现在拍视频还用不上它，从选好的这张开始拍以后才有。
+      {people.length === 0
+        ? '画面里没有人。'
+        : `会画进去：${people.map(({ name }) => name).join('、')}。`}
+      {extra.length > 0 &&
+        `${extra.map(({ name }) => name).join('、')}没有写进出场，照站位拍得到，所以也画。`}
+    </p>
   );
 }
 

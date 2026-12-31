@@ -24,6 +24,8 @@ import type {
   JobStatus,
   LineDelivery,
   MediaContentType,
+  PictureTarget,
+  PlateSide,
   PrevizBeat,
   PrevizPerson,
   PrevizShot,
@@ -306,6 +308,21 @@ export interface StagesTable {
   updated_at: Generated<Date>;
 }
 
+/** 空景和开场图选的是哪一张，最后一条算数，见 ADR 0034。空景有 scene_id 和 side，开场图有 shot_id。 */
+export interface PictureChoicesTable {
+  id: Generated<string>;
+  work_id: Fixed<string>;
+  scene_id: FixedNullable<string>;
+  side: FixedNullable<PlateSide>;
+  shot_id: FixedNullable<string>;
+  /** 为空表示不用了。 */
+  job_id: Fixed<string | null>;
+  /** 选的时候是什么样：开场图是 OpeningSnapshot，空景是 PlateBasis。 */
+  basis: ColumnType<object | null, string | null, never>;
+  chosen_by: Fixed<string>;
+  created_at: CreatedAt;
+}
+
 export interface ShotsTable {
   id: Generated<string>;
   request_id: Fixed<string>;
@@ -381,7 +398,10 @@ export interface JobsTable {
   look_id: FixedNullable<string>;
   location_id: FixedNullable<string>;
   /** 画的是什么。只有图片才有。 */
-  image_target: FixedNullable<ImageTarget>;
+  image_target: FixedNullable<ImageTarget | PictureTarget>;
+  /** 空景是给哪一场出的，开场图是给哪个镜头出的，见 ADR 0034。它被删除后为空。 */
+  scene_id: FixedNullable<string>;
+  opening_shot_id: FixedNullable<string>;
   /** 用了主人设置的哪个文字模型。模拟的为空。 */
   text_model_id: FixedNullable<string>;
   /** 供应商给的用量，几次请求加在一起，只有文字模型才有。算花费要用 job_answers 里每一次的。 */
@@ -913,6 +933,7 @@ export interface Database {
   segments: SegmentsTable;
   previzes: PrevizesTable;
   stages: StagesTable;
+  picture_choices: PictureChoicesTable;
   shots: ShotsTable;
   shot_cast: ShotCastTable;
   lines: LinesTable;

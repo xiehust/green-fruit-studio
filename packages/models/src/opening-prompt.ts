@@ -1,0 +1,121 @@
+import {
+  type PlateSide,
+  STAGE_ITEM_LABELS,
+  STAGE_POSE_LABELS,
+  type StageItem,
+  type StagePose,
+  type StyleType,
+} from '@green-fruit/shared';
+
+/*
+ * 空景和开场图的提示词，见 ADR 0034。骨架用英文，是在真的机器上试过的说法；人的外貌、动作和画风直接用主人写的中文，
+ * 模型看得懂。图的编号写成“图1”，发出去之前由 markPictures 换成机器认的写法。
+ */
+
+const PLACE_STYLE: Record<StyleType, string> = {
+  anime: 'a clean two-dimensional anime background painting',
+  realistic: 'a photorealistic live-action film still',
+};
+const lines = (...parts: (string | false)[]) => parts.filter(Boolean).join('\n');
+const styleOf = (style: string) => style.trim() !== '' && `Art style: ${style.trim()}`;
+
+/** 空景。正面照着地点的定稿图，反方向照着正面的空景。 */
+export function platePrompt({
+  side,
+  time,
+  style,
+  note,
+}: {
+  side: PlateSide;
+  /** 这一场的时间和光线。 */
+  time: string;
+  style: { type: StyleType; description: string };
+  note: string;
+}): string {
+  return lines(
+    side === 'front'
+      ? 'Edit 图1: the same place seen from the same camera position, with nobody in it. Remove every person and animal; keep the same floor, walls, objects, materials, colours and art style.'
+      : 'Show the same place as 图1, seen from the opposite side: the camera stands where the background of 图1 is and looks back towards the spot where 图1 was taken. The same floor, materials, objects, colours, art style, weather and time of day; the light now comes from the other side. What was on the left is now on the right.',
+    time.trim() !== '' && `Time and light: ${time.trim()}.`,
+    note.trim() !== '' && `Also: ${note.trim()}`,
+    styleOf(style.description),
+    `An empty place, ${PLACE_STYLE[style.type]}, everything in focus. Nobody in the picture, no text, no watermark.`,
+  );
+}
+
+/** 画面里的一个人。 */
+export interface OpeningFigure {
+  name: string;
+  /** 小人的颜色，英文。 */
+  color: string;
+  pose: StagePose;
+  /** 姿势是自己摆的，没有名字能说。 */
+  isOwnPose: boolean;
+  item?: StageItem | undefined;
+  /** 角色的关键外貌，和造型的描述，都是定稿里的。 */
+  appearance: string;
+  look: string;
+  /** 他的参考图有几张，接在图1 后面，按先后。 */
+  images: number;
+}
+
+const ORDER = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth'];
+/** 从左边数第几个。 */
+function placeOf(index: number, count: number): string {
+  if (count === 1) return '';
+  if (count === 2) return index === 0 ? ' on the left' : ' on the right';
+  return `, ${ORDER[index] ?? `number ${index + 1}`} from the left`;
+}
+const COUNTS = ['Nobody', 'Exactly one person', 'Exactly two people', 'Exactly three people'];
+
+/** 开场图：图1 是小人贴在空景上的样子，把小人换成定稿的人，别的都不动。people 从左到右。 */
+export function openingPrompt({
+  people,
+  action,
+  style,
+  note,
+}: {
+  people: readonly OpeningFigure[];
+  /** 镜头的动作，里面写着称呼。 */
+  action: string;
+  style: { type: StyleType; description: string };
+  note: string;
+}): string {
+  const isAnime = style.type === 'anime';
+  const people_ = isAnime ? 'characters drawn in the art style of the background' : 'real people';
+  let picture = 2;
+  const figures = people.map(({ name, color, appearance, look, images, ...one }, index) => {
+    const own = Array.from({ length: images }, (_, at) => `图${picture + at}`).join(' and ');
+    picture += images;
+    const pose = one.isOwnPose
+      ? 'exactly the gesture of the mannequin'
+      : `${STAGE_POSE_LABELS[one.pose]}, exactly the gesture of the mannequin`;
+    const item = one.item
+      ? ` What the mannequin holds becomes a real ${STAGE_ITEM_LABELS[one.item]} that fits the story.`
+      : '';
+    return `- The ${color} mannequin${placeOf(index, people.length)} becomes ${name}, the person of ${own}: the same face, hair, age, body and clothes. ${[appearance, look].filter((text) => text.trim() !== '').join('；')}. Pose: ${pose}.${item}`;
+  });
+  const count = COUNTS[people.length] ?? `Exactly ${people.length} people`;
+  if (people.length === 0) {
+    return lines(
+      'Edit 图1: the same picture, identical framing, content, light and colours, with fine sharp detail.',
+      note.trim() !== '' && `Also: ${note.trim()}`,
+      styleOf(style.description),
+      'Nobody in the picture, no text, no watermark.',
+    );
+  }
+  return lines(
+    `Edit 图1: replace the plastic mannequins with ${people_} and keep everything else of 图1 exactly as it is: the same framing, the same background, the same position, size, left and right order, facing direction and gesture of every figure. A figure cut off by the edge of the picture stays cut off at the same place.`,
+    ...figures,
+    action.trim() !== '' &&
+      `This is the very first moment of the shot, before the action happens. The action that will follow, only to get the mood and the faces right: ${action.trim()}`,
+    note.trim() !== '' && `Also: ${note.trim()}`,
+    `The figures are lit by the same light as the place around them, with soft shadows where they touch the ground.`,
+    styleOf(style.description),
+    `${isAnime ? 'A clean two-dimensional anime film frame' : 'A photorealistic live-action film still'}. ${count} in the picture. No mannequins, no plastic, no text, no watermark.`,
+  );
+}
+
+/** 照着出好的一张，只改一处。 */
+export const reviseOpeningPrompt = (note: string): string =>
+  `Edit 图1: change only this: ${note.trim()}\nKeep everything else of 图1 exactly the same: the framing, the background, the light, the faces, the clothes, and the position, size and direction of every figure. No text, no watermark.`;

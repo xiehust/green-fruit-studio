@@ -120,9 +120,27 @@ const stageActorSchema = z.strictObject({
 });
 export type StageActor = z.infer<typeof stageActorSchema>;
 
+/** 取景框：开场图的背景是空景里的哪一块，按空景的宽和高算，0 到 1。高照画幅算。 */
+const unit = z.number().min(0).max(1);
+export const PLATE_CROP_MIN = 0.15;
+const plateCropSchema = z.strictObject({
+  x: unit,
+  y: unit,
+  width: z.number().min(PLATE_CROP_MIN).max(1),
+});
+export type PlateCrop = z.infer<typeof plateCropSchema>;
+const stagePlateSchema = z.strictObject({
+  /** 用哪一面的空景。不写就看机位在哪一边。 */
+  side: z.enum(['front', 'back']).optional(),
+  /** 不写就照机位算一个，见 @green-fruit/previz 的 framePlate。 */
+  crop: plateCropSchema.optional(),
+});
+export type StagePlate = z.infer<typeof stagePlateSchema>;
+
 const stageShotSchema = z.strictObject({
   shotId: z.uuid(),
   camera: stageCameraSchema,
+  plate: stagePlateSchema.optional(),
   /** 这个镜头里各人的姿势。没有写到的站着。 */
   actors: z.array(stageActorSchema).max(STAGE_PEOPLE_MAX),
 });
@@ -160,7 +178,12 @@ export const stageChangesSchema = z.strictObject({
   shots: stageFields.shots.optional(),
   /** 改回去的时候用：整份换成以前存的，不按编号合。开场站位的文字另外改回去，这里不写。 */
   restores: z
-    .strictObject({ ...stageFields, blockings: z.record(z.uuid(), z.string()) })
+    .strictObject({
+      ...stageFields,
+      // 暂时不出场的也在里面，所以可能不止舞台上放得下的那几个。
+      people: z.array(stagePersonSchema).max(200),
+      blockings: z.record(z.uuid(), z.string()),
+    })
     .optional(),
 });
 

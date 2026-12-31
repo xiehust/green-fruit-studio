@@ -5,6 +5,7 @@ export {
   aimOf,
   cameraSpot,
   completeStage,
+  framePlate,
   isLeftOf,
   pairOf,
   reviewStage,

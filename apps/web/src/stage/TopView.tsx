@@ -189,7 +189,8 @@ export function TopView({
         <Dragged
           {...hold}
           className={classes('stand-camera', 'current', flipped.has(shot.shotId) && 'flipped')}
-          style={place(cameraSpot(shot.camera, standing))}
+          // 拖出图外的停在边上，松手之前也看得到它。
+          style={place(dragTo(cameraSpot(shot.camera, standing), bounds))}
           label={`镜头 ${numberOf(shot.shotId)} 的机位`}
           amount={shot.camera.angle}
           value={`${describeAngle(shot.camera.angle)}，${shot.camera.distance} 米远`}

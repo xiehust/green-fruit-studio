@@ -3,6 +3,12 @@ import type { AgentTarget } from './agent.ts';
 import { type Allowance, allowanceInputSchema } from './allowances.ts';
 import { batchQuoteSchema } from './batch.ts';
 import { fingerprintSchema, type JobStatus } from './jobs.ts';
+import {
+  OPENINGS_AT_ONCE_MAX,
+  PICTURE_NOTE_MAX_LENGTH,
+  PICTURES_AT_ONCE_MAX,
+  PLATE_SIDES,
+} from './openings.ts';
 import type { Previz } from './previz.ts';
 import { soundQuoteSchema } from './sounds.ts';
 import { textSchema } from './text.ts';
@@ -36,6 +42,26 @@ export const proposalSchema = z.discriminatedUnion('kind', [
           kind: z.enum(['look', 'location']),
           id: z.uuid(),
           count: z.int().min(1).max(4),
+        }),
+      )
+      .max(APPROVAL_IMAGES_MAX)
+      .default([]),
+    /** 给一场出空景，或者给里面的镜头出开场图。 */
+    pictures: z
+      .array(
+        z.strictObject({
+          sceneId: z.uuid(),
+          items: z
+            .array(
+              z.discriminatedUnion('kind', [
+                z.strictObject({ kind: z.literal('plate'), side: z.enum(PLATE_SIDES) }),
+                z.strictObject({ kind: z.literal('opening'), shotId: z.uuid() }),
+              ]),
+            )
+            .min(1)
+            .max(OPENINGS_AT_ONCE_MAX),
+          count: z.int().min(1).max(PICTURES_AT_ONCE_MAX),
+          note: textSchema().max(PICTURE_NOTE_MAX_LENGTH).default(''),
         }),
       )
       .max(APPROVAL_IMAGES_MAX)

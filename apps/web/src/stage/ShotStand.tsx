@@ -1,5 +1,12 @@
-import { COLORS } from '@green-fruit/previz';
+import { COLORS, framePlate } from '@green-fruit/previz';
 import {
+  type AspectRatio,
+  PLATE_CROP_MIN,
+  PLATE_SIDE_LABELS,
+  PLATE_SIDES,
+  type PlateCrop,
+  type PlateSide,
+  type ScenePlate,
   SHOT_SIZE_LABELS,
   STAGE_CAMERA_LIMITS,
   STAGE_COLORS,
@@ -12,6 +19,7 @@ import {
   type StageCharacter,
   type StageItem,
   type StagePerson,
+  type StagePlate,
   type StagePose,
   type StageShot,
   type StageShotInfo,
@@ -19,6 +27,7 @@ import {
 } from '@green-fruit/shared';
 import { Link } from 'react-router';
 import { shotPagePath } from '../links.ts';
+import { Button } from '../ui/Button.tsx';
 import { Checkbox } from '../ui/Field.tsx';
 import { Select } from '../ui/Select.tsx';
 import { Slider } from '../ui/Slider.tsx';
@@ -55,6 +64,8 @@ export function ShotStand({
   characters,
   onShot,
   onPerson,
+  plates,
+  aspectRatio,
 }: {
   info: StageShotInfo;
   shot: StageShot;
@@ -62,6 +73,8 @@ export function ShotStand({
   characters: readonly StageCharacter[];
   onShot: (shot: StageShot) => void;
   onPerson: (person: StagePerson) => void;
+  plates: readonly ScenePlate[];
+  aspectRatio: AspectRatio;
 }) {
   const setCamera = (next: Partial<StageCamera>) =>
     onShot({ ...shot, camera: { ...shot.camera, ...next } });
@@ -93,6 +106,7 @@ export function ShotStand({
           </div>
         ))}
       </section>
+      <PlateFields shot={shot} plates={plates} aspectRatio={aspectRatio} onShot={onShot} />
       {people.map((person) => (
         <Actor
           key={person.characterId}
@@ -104,6 +118,87 @@ export function ShotStand({
         />
       ))}
     </>
+  );
+}
+
+/** 背后是哪一面空景的哪一块。平常照机位算，左右算不准，所以能自己挪。 */
+function PlateFields({
+  shot,
+  plates,
+  aspectRatio,
+  onShot,
+}: {
+  shot: StageShot;
+  plates: readonly ScenePlate[];
+  aspectRatio: AspectRatio;
+  onShot: (shot: StageShot) => void;
+}) {
+  if (plates.every(({ current }) => current === null)) return null;
+  const { side } = framePlate(shot, aspectRatio);
+  const current = plates.find((one) => one.side === side)?.current;
+  const ratio = current ? current.width / current.height : undefined;
+  const { crop } = framePlate(shot, aspectRatio, ratio);
+  const own = shot.plate ?? {};
+  const setPlate = (next: StagePlate) => {
+    const { plate: _, ...rest } = shot;
+    onShot(Object.keys(next).length === 0 ? rest : { ...rest, plate: next });
+  };
+  const setCrop = (next: Partial<PlateCrop>) => setPlate({ ...own, crop: { ...crop, ...next } });
+  const percent = (value: number) => `${Math.round(value * 100)}%`;
+  return (
+    <section className="stand-group" aria-label="背后的空景">
+      <Select<PlateSide | ''>
+        label="背后的空景"
+        value={own.side ?? ''}
+        options={[
+          { value: '', label: `照机位（现在是${PLATE_SIDE_LABELS[side]}）` },
+          ...PLATE_SIDES.map((value) => ({ value, label: PLATE_SIDE_LABELS[value] })),
+        ]}
+        onChange={(value) => {
+          const { side: _, ...rest } = own;
+          setPlate(value === '' ? rest : { ...rest, side: value });
+        }}
+      />
+      {current ? (
+        <details open={own.crop !== undefined}>
+          <summary>挪背景（平常照机位自动取）</summary>
+          {(
+            [
+              ['x', '背景左右', 0, 1],
+              ['y', '背景上下', 0, 1],
+              ['width', '背景取多宽', PLATE_CROP_MIN, 1],
+            ] as const
+          ).map(([field, label, min, max]) => (
+            <div key={field} className="stand-slider">
+              <span aria-hidden>{label}</span>
+              <span aria-hidden>{percent(crop[field])}</span>
+              <Slider
+                label={label}
+                {...{ min, max, step: 0.01 }}
+                value={crop[field]}
+                format={percent}
+                onChange={(value) => setCrop({ [field]: round(value, 0.01) })}
+              />
+            </div>
+          ))}
+        </details>
+      ) : (
+        <p className="hint">这一面还没有空景，在下面出一张。</p>
+      )}
+      {own.crop && (
+        <div>
+          <Button
+            size="small"
+            onClick={() => {
+              const { crop: _, ...rest } = own;
+              setPlate(rest);
+            }}
+          >
+            背景照机位自动取
+          </Button>
+        </div>
+      )}
+    </section>
   );
 }
 

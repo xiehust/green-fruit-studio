@@ -994,6 +994,48 @@ test('去掉的一场摆过舞台：撤销之后回来，和原来一样', async
   });
 });
 
+test('去掉的一场出过空景：撤销之后还是它的，选的那张也还在', async () => {
+  const story = await newEpisode();
+  const { episode, work } = story;
+  const [, second] = (await settings.readEpisode(episode.id)).scenes;
+  const sceneId = second?.id ?? '';
+  // 任务和选用直接写库，出图由 openings.test.ts 查。
+  const made = await studio.db
+    .insertInto('jobs')
+    .values({
+      ...{ request_id: crypto.randomUUID(), request_item: 'front 1', work_id: work.id },
+      ...{ kind: 'image', image_target: 'plate', scene_id: sceneId, simulated: true },
+      ...{ model: 'self-hosted-h3-image', model_label: '自部署 H3-Image', shot_number: null },
+      input: JSON.stringify({ title: '空景', plate: { side: 'front', from: '', time: '' } }),
+      ...{ estimated_cents: 0, cost_cents: 0, cost_state: 'settled', status: 'succeeded' },
+      created_by: (await studio.db.selectFrom('users').select('id').executeTakeFirstOrThrow()).id,
+    })
+    .returning(['id', 'created_by'])
+    .executeTakeFirstOrThrow();
+  await studio.db
+    .insertInto('picture_choices')
+    .values({
+      ...{ work_id: work.id, scene_id: sceneId, side: 'front', job_id: made.id },
+      chosen_by: made.created_by,
+    })
+    .execute();
+  const nextId = await importNext(story, (text) => {
+    text.splice(6, 1);
+  });
+  const { plan } = await compare(story, nextId);
+  const { records } = await rescript(episode.id, nextId, follow(plan.changes));
+  const read = () =>
+    studio.db
+      .selectFrom('jobs')
+      .leftJoin('picture_choices as choice', 'choice.job_id', 'jobs.id')
+      .select(['jobs.scene_id', 'choice.scene_id as chosen_for'])
+      .where('jobs.id', '=', made.id)
+      .executeTakeFirst();
+  expect(await read()).toEqual({ scene_id: null, chosen_for: null });
+  expect((await undo(records[0]?.id ?? '')).statusCode).toBe(200);
+  expect(await read()).toEqual({ scene_id: sceneId, chosen_for: sceneId });
+});
+
 test('新加的一场摆过舞台之后，不能再撤销，写明原因', async () => {
   const story = await newEpisode();
   const { episode } = story;

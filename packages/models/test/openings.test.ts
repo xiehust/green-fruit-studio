@@ -1,0 +1,120 @@
+import { compareOpenings, type OpeningSnapshot, toStable } from '@green-fruit/shared';
+import { expect, test } from 'vitest';
+import {
+  findImageModel,
+  markPictures,
+  type OpeningFigure,
+  openingPrompt,
+  platePrompt,
+} from '../src/index.ts';
+
+const STYLE = { type: 'anime' as const, description: '清爽的赛璐璐' };
+const figure = (name: string, own: Partial<OpeningFigure> = {}): OpeningFigure => ({
+  ...{ name, color: 'tan', pose: 'stand', isOwnPose: false, appearance: '黑发', look: '白衬衫' },
+  images: 2,
+  ...own,
+});
+
+test('开场图的提示词：谁是哪个小人、在第几个、照哪几张图，都对得上；动作写明是之后才发生的', () => {
+  const text = openingPrompt({
+    people: [
+      figure('阿栀'),
+      figure('陆沉', { color: 'navy', images: 1, pose: 'sit', item: 'jar' }),
+      figure('黑衣人', { color: 'red', isOwnPose: true }),
+    ],
+    action: '阿栀伸手拉住陆沉',
+    style: STYLE,
+    note: '',
+  });
+  expect(text).toContain(
+    'The tan mannequin, first from the left becomes 阿栀, the person of 图2 and 图3',
+  );
+  expect(text).toContain(
+    'The navy mannequin, second from the left becomes 陆沉, the person of 图4:',
+  );
+  expect(text).toContain(
+    'The red mannequin, third from the left becomes 黑衣人, the person of 图5 and 图6',
+  );
+  expect(text).toMatch(/陆沉.*坐着.*罐子/);
+  expect(text).toMatch(/黑衣人.*Pose: exactly the gesture/);
+  expect(text).toContain('Exactly three people');
+  expect(text).toContain('before the action happens');
+  expect(text).toContain('Art style: 清爽的赛璐璐');
+  expect(text).not.toContain('Also:');
+  const model = findImageModel('self-hosted:h3-image');
+  if (!model) throw new Error('要有这个模型');
+  const marked = markPictures(model, text, 6);
+  expect(marked).not.toMatch(/图\d/);
+  expect(marked).toContain('<Picture 6>');
+});
+
+test('没有人的镜头只求清楚；空景写明没有人，反方向的写明从另一头看', () => {
+  const empty = openingPrompt({ people: [], action: '', style: STYLE, note: '' });
+  expect(empty).toContain('Nobody in the picture');
+  expect(empty).not.toContain('mannequin');
+  const wish = { time: '黄昏', style: STYLE, note: '把伞拿走' };
+  const front = platePrompt({ ...wish, side: 'front' });
+  expect(front).toContain('Remove every person');
+  expect(front).toContain('Time and light: 黄昏');
+  expect(front).toContain('Also: 把伞拿走');
+  expect(platePrompt({ ...wish, side: 'back' })).toContain('from the opposite side');
+});
+
+const SNAPSHOT: OpeningSnapshot = {
+  aspectRatio: '16:9',
+  camera: { at: [0, 1.4, 5], aim: [0, 1, 0], lens: 35 },
+  people: [
+    {
+      ...{ characterId: 'a', name: '阿栀', x: -0.7, z: 0, facing: 0, height: 1.7, pose: 'stand' },
+      ...{ lookId: 'l1', approvedId: 'v1' },
+    },
+    {
+      ...{ characterId: 'b', name: '陆沉', x: 0.7, z: 0, facing: 180, height: 1.8, pose: 'sit' },
+      ...{ lookId: 'l2', approvedId: 'v2' },
+    },
+  ],
+  plate: { mediaId: 'm1', view: null, side: 'front', crop: { x: 0.1, y: 0.1, width: 0.8 } },
+};
+type Person = OpeningSnapshot['people'][number];
+const withPerson = (own: Partial<Person>): OpeningSnapshot => ({
+  ...SNAPSHOT,
+  people: SNAPSHOT.people.map((one) => (one.characterId === 'a' ? { ...one, ...own } : one)),
+});
+
+test('变了哪样说哪样；存进数据库再读出来，先后变了不算', () => {
+  // 像数据库一样，把字段的先后打乱。
+  const shuffle = (value: unknown): unknown =>
+    Array.isArray(value)
+      ? value.map(shuffle)
+      : value && typeof value === 'object'
+        ? Object.fromEntries(
+            Object.entries(value)
+              .toReversed()
+              .map(([name, one]) => [name, shuffle(one)]),
+          )
+        : value;
+  expect(compareOpenings(shuffle(SNAPSHOT) as OpeningSnapshot, SNAPSHOT)).toEqual([]);
+  expect(toStable(shuffle(SNAPSHOT))).toBe(toStable(SNAPSHOT));
+  const { camera, plate, people } = SNAPSHOT;
+  const cases: [OpeningSnapshot | null, string[]][] = [
+    [withPerson({ x: 0.1 }), ['阿栀的站位改过']],
+    [withPerson({ pose: 'reach' }), ['阿栀的姿势改过']],
+    [withPerson({ joints: { head: { nod: 5 } } }), ['阿栀的姿势改过']],
+    [withPerson({ lookId: 'l9', approvedId: 'v9' }), ['阿栀换了造型']],
+    [withPerson({ approvedId: 'v9' }), ['阿栀重新定稿过']],
+    [{ ...SNAPSHOT, people: people.slice(1) }, ['画面里没有阿栀了']],
+    [{ ...SNAPSHOT, plate: { ...plate, mediaId: 'm2' } }, ['空景换过']],
+    [{ ...SNAPSHOT, plate: { ...plate, crop: { ...plate.crop, x: 0.2 } } }, ['取景框改过']],
+    // 取景框跟着机位走，不说两遍。
+    [
+      {
+        ...SNAPSHOT,
+        camera: { ...camera, lens: 50 },
+        plate: { ...plate, crop: { ...plate.crop, width: 0.5 } },
+      },
+      ['机位改过'],
+    ],
+    [null, ['现在缺空景或者定稿']],
+  ];
+  for (const [now, changes] of cases) expect(compareOpenings(SNAPSHOT, now)).toEqual(changes);
+});

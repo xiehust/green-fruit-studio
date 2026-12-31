@@ -231,6 +231,18 @@ test('正面的机位往外拖，越拖越远', async ({ page }) => {
     expect(now).toBeGreaterThan(last + 0.2);
     last = now;
   }
+  // 拖出图外、还没有松手的时候，也看得到它。
+  const box = await camera.boundingBox();
+  const map = await page.locator('.stand-top').boundingBox();
+  if (!box || !map) throw new Error('看不到机位');
+  const bottom = map.y + map.height;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2, bottom + 40, { steps: 5 });
+  const now = await camera.boundingBox();
+  expect(now?.y).toBeLessThan(bottom - 5);
+  expect(await far()).toBeGreaterThan(last + 0.5);
+  await page.mouse.up();
 });
 
 test('镜头页上拖好的站位不换；后来加的镜头提醒一声，点一下写好；有白模的写明照白模拍', async ({
@@ -283,6 +295,9 @@ test('没有人、没有镜头时说明先做什么；两种颜色都看得清',
   await stayBehind(page);
   const { create, episodeId, locationId } = await openStage(page, '舞台样子');
   await expect.poll(() => drawn(still(page, 1))).toBeGreaterThan(0);
+  // 没有接上图片机器：说清楚，不给出图的按钮，摆舞台照样能用。
+  await expect(page.getByText('还没有接上自己部署的图片机器')).toBeVisible();
+  await expect(page.getByRole('button', { name: /出没有的|出开场图|出空景/ })).toHaveCount(0);
   for (const color of THEMES) {
     await page.evaluate((next) => {
       document.documentElement.dataset.theme = next;

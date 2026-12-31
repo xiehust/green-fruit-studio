@@ -10,6 +10,7 @@ export { isKeptVoice } from './kept-voice.ts';
 export {
   isPartialSplit,
   type PendingScope,
+  pickSeenImages,
   readLastBreakdowns,
   readPendingVideos,
   readPendingVideosOf,
@@ -29,6 +30,7 @@ export {
   addAgentBreakdown,
   addRecording,
   confirmHeldJobs,
+  type ImageOwner,
   type NewBreakdownJob,
   type NewImageJob,
   type NewJob,

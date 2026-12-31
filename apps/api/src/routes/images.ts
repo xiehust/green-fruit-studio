@@ -328,7 +328,8 @@ async function findCandidate(
   if (!row?.image_target || !row.width || !row.height || !input) {
     throw new ApiError(404, 'not_found', '没有这张图');
   }
-  const { work_id: workId, image_target: target, id: mediaId, width, height } = row;
+  const { work_id: workId, id: mediaId, width, height } = row;
+  const target = row.image_target as ImageTarget;
   return { workId, target, mediaId, width, height, input };
 }
 

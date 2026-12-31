@@ -298,13 +298,8 @@ async function planSpots(
     );
     const text = writeBlocking(spotsOf(people, nameOf));
     if (text === row.blocking || text.length > BLOCKING_MAX_LENGTH) return [];
-    // 分法变过的段没有记过，这一场别的段记过同样的字，也是程序写的。
-    const known = blockings[segmentId];
-    const isOurs =
-      row.blocking === '' ||
-      (known === undefined
-        ? Object.values(blockings).includes(row.blocking)
-        : known === row.blocking);
+    // 分法变过的，合成一段和拆开时已经带过来了，见 regroup.ts。
+    const isOurs = row.blocking === '' || blockings[segmentId] === row.blocking;
     return [
       {
         ...{ segmentId, text, now: row.blocking, saveId: row.save_id },

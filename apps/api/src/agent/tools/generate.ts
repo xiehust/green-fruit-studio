@@ -17,6 +17,9 @@ import {
   isPaused,
   type Job,
   jobStatusLabel,
+  OPENINGS_AT_ONCE_MAX,
+  PICTURE_NOTE_MAX_LENGTH,
+  PLATE_SIDES,
   type Proposal,
   type Proposed,
   type ShotLink,
@@ -31,6 +34,7 @@ import { z } from 'zod';
 import { ApiError } from '../../errors.ts';
 import { describePreviz } from '../approval-items.ts';
 import type { Call } from '../call.ts';
+import { type PictureQuote, quotePictures } from './pictures.ts';
 import {
   type Activity,
   cut,
@@ -87,12 +91,16 @@ const fields = {
       z.strictObject({
         lookId: z.uuid().optional().describe('给这个造型出三视图'),
         locationId: z.uuid().optional().describe('给这个地点出全景'),
+        sceneId: z.uuid().optional().describe('给这一场出空景或开场图，见 references/stage.md'),
+        plate: z.enum(PLATE_SIDES).optional(),
+        shots: z.array(z.int().positive()).max(OPENINGS_AT_ONCE_MAX).default([]),
+        note: z.string().max(PICTURE_NOTE_MAX_LENGTH).default(''),
         count: z.int().min(1).max(IMAGES_AT_ONCE_MAX).default(1).describe('几张'),
       }),
     )
     .max(20)
     .default([])
-    .describe('给造型和地点出图时填，每一项只填 lookId 或 locationId'),
+    .describe('出图时填，每一项只填 lookId、locationId 或 sceneId'),
   sound: z
     .enum(['missing', 'remake', 'revoice', 'revoice_all'])
     .optional()
@@ -127,7 +135,7 @@ export const generateTools: Tool[] = [
           data: { items },
         };
       }
-      const { shots, images } = await readQuotes(call, options);
+      const { shots, images, pictures } = await readQuotes(call, options);
       const texts = [
         ...(shots ? [describeShots(shots)] : []),
         ...images.map(({ name, state, target, count, problem }) =>
@@ -139,9 +147,16 @@ export const generateTools: Tool[] = [
                 ? `${name}的 ${count} 张图用主人自己的机器画，不收钱，但要主人批准${describeBase(state, target)}。`
                 : `${name}的 ${count} 张图会真的花钱，每张 ${yuan(target.cents)}${describeBase(state, target)}。`,
         ),
+        ...pictures.map(({ name, problem, proposal }) =>
+          problem
+            ? `${name}现在不能出：${problem}。`
+            : `${name}，每样 ${proposal.count} 张，用主人自己的机器画，不收钱，但要主人批准。`,
+        ),
       ];
       const isReal =
-        (shots?.real.jobs ?? 0) > 0 || images.some(({ state }) => !state.model.simulated);
+        (shots?.real.jobs ?? 0) > 0 ||
+        images.some(({ state }) => !state.model.simulated) ||
+        pictures.some(({ problem }) => !problem);
       return {
         text: `${texts.join('')}${isReal ? NEXT_REAL : NEXT_SIMULATED}`,
         data: {
@@ -159,6 +174,7 @@ export const generateTools: Tool[] = [
                 })),
               }
             : {}),
+          ...(pictures.length > 0 ? { pictures: pictures.map(({ data }) => data) } : {}),
         },
       };
     },
@@ -170,7 +186,8 @@ export const generateTools: Tool[] = [
     description:
       '提交配音、视频和图片，参数和 quote 时一样，先看过报价再用。模拟的直接提交。里面有真实的（花钱的，或者用主人自己机器的）时，主人给过额度、够付整笔的，直接从额度里花，回答写还剩多少；不然整份变成“等主人批准”：什么都还没有提交，你得到一个网址和金额，原样告诉主人，等他在网页上点。所以真实的尽量一次提全，让主人只批准一次。',
     input: z.strictObject(sameFields),
-    shown: { scope: SHOWN_SCOPE },
+    // 每一项怎样填，quote 里写过了。
+    shown: { scope: SHOWN_SCOPE, images: { type: 'array', items: { type: 'object' } } },
     run: async ({ call, quote: words }, options) => {
       const sounds = await readSounds(call, options);
       if (sounds) {
@@ -178,10 +195,12 @@ export const generateTools: Tool[] = [
         requireWords(words);
         return propose(call, { kind: 'submit', sounds: toSoundOptions(options) });
       }
-      const { shots, images } = await readQuotes(call, options);
+      const { shots, images, pictures } = await readQuotes(call, options);
       const isReal =
-        (shots?.real.jobs ?? 0) > 0 || images.some(({ state }) => !state.model.simulated);
-      const stopped = images.find(({ problem }) => problem);
+        (shots?.real.jobs ?? 0) > 0 ||
+        images.some(({ state }) => !state.model.simulated) ||
+        pictures.length > 0;
+      const stopped = [...images, ...pictures].find(({ problem }) => problem);
       if (stopped) {
         throw new ApiError(409, 'not_ready', `${stopped.name}现在不能出图：${stopped.problem}`);
       }
@@ -192,6 +211,7 @@ export const generateTools: Tool[] = [
           kind: 'submit',
           ...(own.scope ? { shots: { ...own, scope: own.scope } } : {}),
           images: images.map(({ kind, id, count }) => ({ kind, id, count })),
+          pictures: pictures.map(({ proposal }) => proposal),
         });
       }
       if (shots && (!shots.fingerprint || shots.simulated.jobs === 0)) {
@@ -570,16 +590,19 @@ interface ImageQuote {
 async function readQuotes(
   call: Call,
   { images: wanted, ...options }: Options,
-): Promise<{ shots: BatchQuote | null; images: ImageQuote[] }> {
+): Promise<{ shots: BatchQuote | null; images: ImageQuote[]; pictures: PictureQuote[] }> {
   if (!options.scope && wanted.length === 0) {
-    throw new ApiError(400, 'invalid_input', '给镜头做要填 scope，给造型和地点出图要填 images');
+    throw new ApiError(400, 'invalid_input', '给镜头做要填 scope，出图要填 images');
   }
   const images: ImageQuote[] = [];
-  for (const { lookId, locationId, count } of wanted) {
+  const pictures: PictureQuote[] = [];
+  for (const { lookId, locationId, sceneId, count, ...own } of wanted) {
     const id = lookId ?? locationId;
-    if (!id || (lookId && locationId)) {
-      throw new ApiError(400, 'invalid_input', 'images 的每一项只填 lookId 或 locationId');
+    if ([lookId, locationId, sceneId].filter(Boolean).length !== 1) {
+      throw new ApiError(400, 'invalid_input', 'images 的每一项只填 lookId、locationId 或 sceneId');
     }
+    if (sceneId) pictures.push(await quotePictures(call, { ...own, sceneId, count }));
+    if (!id) continue;
     const kind = lookId ? 'look' : 'location';
     const state = await call<ImageGeneration>('GET', `${imageUrl(kind, id)}/image-generation`);
     const target = state.targets.find((one) => one.target === (lookId ? 'sheet' : 'wide'));
@@ -593,7 +616,7 @@ async function readQuotes(
   const shots = options.scope
     ? await call<BatchQuote>('POST', '/api/batches/quote', options)
     : null;
-  return { shots, images };
+  return { shots, images, pictures };
 }
 /** 三视图照哪张底图画，是谁选的。地点没有。 */
 const sheetOf = ({ draft }: ImageGeneration, { target }: ImageGeneration['targets'][number]) =>

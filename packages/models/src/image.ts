@@ -1,6 +1,8 @@
 import {
   type AspectRatio,
   type ImagePurpose,
+  type OpeningSnapshot,
+  type PlateSide,
   type Protocol,
   type ReferenceKind,
   type Scenario,
@@ -8,6 +10,8 @@ import {
   SHEET_LABELS,
   SHEET_SIZE,
   type SheetChoice,
+  type StagePerson,
+  type StageShot,
   type StyleType,
 } from '@green-fruit/shared';
 import type { ImagePromptBasis } from './image-prompt.ts';
@@ -196,6 +200,24 @@ export interface ImageInput {
   /** 地点才有。三视图和底图一样大，换颜色和原图一样大。 */
   aspectRatio: AspectRatio | null;
   scenario: Scenario;
+  /** 开场图才有：出的时候是什么样，以后变了哪样和它比。 */
+  opening?: OpeningSnapshot;
+  /** 要先把舞台上的小人贴到 base 上，贴好的才是图1。照着出好的一张改时没有。 */
+  still?: {
+    /** 舞台上全部的人，包括画面里看不到的：机位对着的是大家的中间，少一个就偏了。以前的任务只有看得到的。 */
+    people: StagePerson[];
+    shot: StageShot;
+    /** 画哪几个，就是画面里看得到的。以前的任务没有，全都画。 */
+    shows?: string[];
+  };
+  /** 空景才有：照着哪张图、什么时间画的。 */
+  plate?: PlateBasis;
+}
+/** 空景照着什么画的。反方向的照着正面的那张。 */
+export interface PlateBasis {
+  side: PlateSide;
+  from: string;
+  time: string;
 }
 
 /** 一张参考图是作品里的哪一张，给人看的说明。 */

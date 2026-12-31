@@ -13,6 +13,7 @@ import {
   agentName,
   type BreakdownContent,
   type ImageTarget,
+  type PictureTarget,
   type ReferenceKind,
   spentCents,
   type VideoMode,
@@ -21,6 +22,7 @@ import { type Kysely, sql, type Transaction } from 'kysely';
 import { readSpending } from './budget.ts';
 import { recordEvents } from './events.ts';
 import {
+  IMAGE_OWNER_COLUMNS,
   type PendingScope,
   readLastBreakdowns,
   readPendingVideosOf,
@@ -57,13 +59,15 @@ export interface NewBreakdownJob extends JobBase {
   textModelId: string | null;
   input: BreakdownInput;
 }
-/** 为哪个造型或地点出图。 */
-interface ForReference {
-  reference: { kind: ReferenceKind; id: string };
+/** 为谁出图：造型、地点，或者给一场出空景、给一个镜头出开场图。 */
+export interface ImageOwner {
+  kind: ReferenceKind | 'scene' | 'opening';
+  id: string;
 }
-export interface NewImageJob extends JobBase, ForReference {
+export interface NewImageJob extends JobBase {
   kind: 'image';
-  target: ImageTarget;
+  reference: ImageOwner;
+  target: ImageTarget | PictureTarget;
   /** 报价时看过哪些出图任务，见 readSeenImages。锁住作品之后再核对，免得旧页面又花一次。 */
   seen: readonly string[];
   input: ImageInput;
@@ -191,10 +195,12 @@ export async function submitJobs(
         throw new SubmissionError('quote_changed', message);
       }
     }
-    // 一次提交的图都是为同一个造型或地点出的，看过的也一样。
-    const image = jobs.find((job) => job.kind === 'image');
-    if (image && (await readSeenImages(trx, image)).join() !== image.seen.join()) {
-      throw new SubmissionError('quote_changed', '刚刚在别处又出过图，没有提交');
+    const images = jobs.filter((job) => job.kind === 'image');
+    // 一样出几张的，看过的都一样，核对一次就行。
+    for (const image of new Map(images.map((one) => [one.reference.id, one])).values()) {
+      if ((await readSeenImages(trx, image)).join() !== image.seen.join()) {
+        throw new SubmissionError('quote_changed', '刚刚在别处又出过图，没有提交');
+      }
     }
     // 拆剧本只花一毛钱左右，没有预算上限也能提交，否则刚导入就卡住。设了上限就照样检查。
     if (limit === null && jobs.some((job) => job.kind !== 'breakdown')) {
@@ -320,8 +326,7 @@ function columnsOf(job: NewJob) {
       };
   }
 }
-const ownerColumns = ({ kind, id }: ForReference['reference']) =>
-  kind === 'look' ? { look_id: id } : { location_id: id };
+const ownerColumns = ({ kind, id }: ImageOwner) => ({ [IMAGE_OWNER_COLUMNS[kind]]: id });
 
 /**
  * 主人看过之后，让余额不足停下的几个接着交，按现在的价格重新占用。交的仍是提交时的那份内容。

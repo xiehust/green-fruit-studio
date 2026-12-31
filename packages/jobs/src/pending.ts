@@ -1,5 +1,5 @@
 import type { Database } from '@green-fruit/db';
-import { ACTIVE_STATUSES, ATTENTION_STATUSES, type ReferenceKind } from '@green-fruit/shared';
+import { ACTIVE_STATUSES, ATTENTION_STATUSES, type JobStatus } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
 import { isOverdue } from './transitions.ts';
 
@@ -74,23 +74,40 @@ export async function readLastBreakdowns(
   return new Map(rows.map((row) => [row.script_episode_id, row.id]));
 }
 
+/** 图片任务是为谁出的，写在哪一列。 */
+export const IMAGE_OWNER_COLUMNS = {
+  look: 'look_id',
+  location: 'location_id',
+  scene: 'scene_id',
+  opening: 'opening_shot_id',
+} as const;
+
 /**
  * 报价时看过这个造型或地点的哪些出图任务，和视频的 seen 一样：还没有结果的、不知道结果的、付了钱没有保存
  * 下来的，以及最近的一个。之后又提交过，或者有了结果，旧报价都不能再用，要先看过。
  */
 export async function readSeenImages(
   db: Kysely<Database>,
-  { reference: { kind, id } }: { reference: { kind: ReferenceKind; id: string } },
+  {
+    reference: { kind, id },
+  }: { reference: { kind: keyof typeof IMAGE_OWNER_COLUMNS; id: string } },
 ): Promise<string[]> {
   const rows = await db
     .selectFrom('jobs')
     .select(['id', 'status'])
     .where('kind', '=', 'image')
-    .where(kind === 'look' ? 'look_id' : 'location_id', '=', id)
+    .where(IMAGE_OWNER_COLUMNS[kind], '=', id)
     .orderBy('created_at', 'desc')
     .orderBy('id', 'desc')
     .execute();
-  const isUnsettled = ({ status }: (typeof rows)[number]) =>
-    ACTIVE_STATUSES.includes(status) || ATTENTION_STATUSES.includes(status);
-  return rows.filter((row, index) => index === 0 || isUnsettled(row)).map(({ id }) => id);
+  return pickSeenImages(rows);
 }
+
+/** 已经读到了全部任务时用，新的在前。 */
+export const pickSeenImages = (rows: readonly { id: string; status: JobStatus }[]): string[] =>
+  rows
+    .filter(
+      ({ status }, index) =>
+        index === 0 || ACTIVE_STATUSES.includes(status) || ATTENTION_STATUSES.includes(status),
+    )
+    .map(({ id }) => id);

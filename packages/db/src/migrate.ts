@@ -38,6 +38,7 @@ import * as locationSound from './migrations/0035_location_sound.ts';
 import * as characterVoices from './migrations/0036_character_voices.ts';
 import * as speaking from './migrations/0037_speaking.ts';
 import * as stages from './migrations/0038_stages.ts';
+import * as openings from './migrations/0039_openings.ts';
 import type { Database } from './schema.ts';
 
 // 只能追加。已经合并的迁移不要改，要调整就写新的一条。几个分支同时在做时，编号先分好，合并的先后不一定
@@ -81,6 +82,7 @@ const migrations: Record<string, Migration> = {
   '0036_character_voices': characterVoices,
   '0037_speaking': speaking,
   '0038_stages': stages,
+  '0039_openings': openings,
 };
 
 /**

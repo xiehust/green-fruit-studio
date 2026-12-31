@@ -88,8 +88,16 @@ export async function persist<T>(
 /** 排队的时候，造型或地点删掉了，或者停用了：不再为它花钱。返回原因，照常时为 null。 */
 export async function findRemoved(
   { db }: Pick<Context, 'db'>,
-  { look_id: lookId, location_id: locationId }: Pick<JobRow, 'look_id' | 'location_id'>,
+  {
+    look_id: lookId,
+    location_id: locationId,
+    scene_id: sceneId,
+    opening_shot_id: shotId,
+    image_target: target,
+  }: Pick<JobRow, 'look_id' | 'location_id' | 'scene_id' | 'opening_shot_id' | 'image_target'>,
 ): Promise<string | null> {
+  if (target === 'plate') return sceneId ? null : '这一场已经删掉，没有提交';
+  if (target === 'opening') return shotId ? null : '镜头已经删掉，没有提交';
   if (!lookId && !locationId) return '造型或地点已经删掉，没有提交';
   const row = lookId
     ? await db

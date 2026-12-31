@@ -1,6 +1,7 @@
 import { reviewStage } from '@green-fruit/previz';
 import {
   type ContactSheet,
+  PLATE_SIDES,
   PREVIZ_FRAMES_MAX,
   type SavedStage,
   STAGE_COLORS,
@@ -50,6 +51,13 @@ export const stageInputSchema = z.strictObject({
             height: amount,
             lens: amount,
           })
+          .optional(),
+        plate: z
+          .strictObject({
+            side: z.enum(PLATE_SIDES).optional(),
+            crop: z.strictObject({ x: z.number(), y: z.number(), width: z.number() }).optional(),
+          })
+          .nullable()
           .optional(),
         actors: z
           .array(
@@ -114,6 +122,7 @@ async function describe(call: Call, stage: Stage, from: number) {
       // 拍的时候照白模，舞台管不到。
       ...(info?.hasPreviz ? { hasPreviz: true } : {}),
       camera: { aims: aims.map(nameOf), ...camera },
+      ...(shot.plate ? { plate: shot.plate } : {}),
       ...(shot.actors.length > 0
         ? {
             actors: shot.actors.map(({ characterId, ...one }) => ({
@@ -207,7 +216,7 @@ export async function saveStage(
       ...before.people.find(({ characterId }) => characterId === idOf(who)),
       ...own,
     })),
-    shots: shots.map(({ number: wanted, camera, actors }): StageShot => {
+    shots: shots.map(({ number: wanted, camera, plate, actors }): StageShot => {
       const info = before.infos.find((one) => one.number === wanted);
       const old = before.shots.find(({ shotId }) => shotId === info?.shotId);
       if (!old) {
@@ -215,8 +224,11 @@ export async function saveStage(
         throw new ApiError(400, 'invalid_input', `这一场没有镜头 ${wanted}，有：${known}`);
       }
       const { aims, ...rest } = camera ?? {};
+      // null 是不自己定了，照机位算。
+      const behind = plate === undefined ? old.plate : (plate ?? undefined);
       return {
         shotId: old.shotId,
+        ...(behind ? { plate: behind } : {}),
         // 没有写的项不在里面，不会把原来的盖掉。
         camera: {
           ...old.camera,

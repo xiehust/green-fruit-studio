@@ -201,6 +201,7 @@ async function readChangedAt(db: Kysely<Database>): Promise<Map<string, Date>> {
       union all select work_id, max(created_at) from musics group by work_id
       union all select work_id, max(updated_at) from previzes group by work_id
       union all select work_id, max(updated_at) from stages group by work_id
+      union all select work_id, max(created_at) from picture_choices group by work_id
     ) as changes group by work_id`.execute(db);
   return new Map(rows.map((row) => [row.work_id, row.at]));
 }
@@ -222,6 +223,14 @@ async function readEpisodes(db: Kysely<Database>): Promise<EpisodeRow[]> {
       union all
         select scenes.episode_id, stages.updated_at from stages
         join scenes on scenes.id = stages.scene_id
+      union all
+        select scenes.episode_id, picture.created_at from (
+          select scene_id, opening_shot_id as shot_id, created_at from jobs
+            where scene_id is not null or opening_shot_id is not null
+          union all select scene_id, shot_id, created_at from picture_choices
+        ) as picture
+        left join shots on shots.id = picture.shot_id
+        join scenes on scenes.id = coalesce(picture.scene_id, shots.scene_id)
       union all
         select inside.episode_id, previzes.updated_at from previzes
         join inside on inside.segment_id = previzes.segment_id
