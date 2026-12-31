@@ -129,6 +129,8 @@ test.each(['self-hosted-fasth3', 'self-hosted-h3'])(
       'which is only a stand-in for this person',
       'No mannequin, faceless dummy or plain orange or blue or green figure ever appears.',
       'every mannequin is replaced by the person it stands in for',
+      // 景别照白模的，写了英文也不丢。
+      '[Shot 1] A full shot shows',
       '[Shot 2] At 00:03.000, the shot cuts to',
       'This is a hard cut to a clearly different camera angle, about 90 degrees around the subjects, at the same moment <Video 1> cuts.',
       'The camera pushes in',

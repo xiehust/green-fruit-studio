@@ -26,6 +26,15 @@ const show = (field: EnglishSourceField, value: string) =>
       ? CAMERA_MOVE_LABELS[value as CameraMove]
       : value;
 
+/** 写了英文，选的景别和运镜就不再加进提示词。照着白模拍的，本来就只照白模。 */
+export function useCameraNote(): string {
+  const { editor, preview } = useShot();
+  const hasPreviz = preview?.request?.materials.some(({ kind }) => kind === 'video');
+  return preview?.readsEnglish && !hasPreviz && editor.form.english.text.trim()
+    ? '写了英文，拍的时候景别和运镜只照英文，看看那里写了没有。在这里改了，英文也要跟着改。'
+    : '';
+}
+
 /** 给模型看的英文：动作、光线、站位写成一段，再写要有什么声音。旁边放着中文原文，中文改了就标成对不上。 */
 export function EnglishFields() {
   const { shot, editor, blocking, preview } = useShot();

@@ -18,7 +18,7 @@ export {
   toContentChange,
   withoutSettled,
 } from './changes.ts';
-export { withoutEnglish } from './english.ts';
+export { findAbsent, withoutEnglish } from './english.ts';
 export { estimateEpisode, SEGMENT_LIMITS, segmentLimitsOf } from './estimate.ts';
 export { guessSheet } from './guess-sheet.ts';
 export {

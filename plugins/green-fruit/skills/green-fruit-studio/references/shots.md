@@ -16,7 +16,7 @@
 
 写成固定机位、站着说话的镜头，拍出来人就站着不动。`action` 和 `english` 都照下面写。例子是 `english`，前一句是呆的，后一句是改好的。
 
-- **第一次出场要有设计**：先露局部，从遮挡后面出来，或者镜头追上去，最后才给脸。
+- **第一次出场要有设计**：先露局部，从遮挡后面出来，或者镜头追上去，最后才给脸。一开始就要说话的镜头不这样写，脸要看得到。
   - `林晚 stands in the doorway.`
   - `Close on wet boots stepping over the threshold; the camera rises past a dripping coat hem and stops on 林晚's face as she pushes back her hood.`
 - **说话时手上有事**：做的事和情绪有关，开口前后都在动，嘴不要挡住。台词的字不写进来。
@@ -30,10 +30,12 @@
   - `Over 周野's shoulder, the camera pushes in on 林晚 as she backs away. / Low angle from the floor: 周野 strides past the lens and the camera whips round after him.`
 - **打斗写全四步，镜头跟着力走**：为什么动手，从哪里发力，碰到哪里，之后人和东西怎样了。
   - `林晚 and 周野 fight.`
-  - `周野 grabs for the bag; 林晚 plants her back foot, twists her hips and drives her elbow into his ribs. He folds, crashes backwards through a stack of crates and splinters fly. The camera lunges in with the elbow, shakes on impact and drops with him to the floor.`
+  - `周野 grabs the bag. At 1 second 林晚 twists her hips and drives her elbow into his ribs. At 2 seconds he crashes backwards through a stack of crates, splinters flying. The camera lunges in with the elbow and drops with him to the floor.`
 - **一段里有先后**：用 `then`、`as`、`At 2 seconds` 接起来，从特写拉开也写在里面。不写 `Static`、`locked off`、`stands still`；要安静，就写镜头慢慢推近，人还有小动作。
   - `Static shot. 林晚 sits by the window.`
   - `Extreme close-up of a trembling cup; the camera pulls back to 林晚 by the window. At 3 seconds a car horn sounds and she turns, tea spilling over her fingers.`
+
+`english` 里提到的每个人都要在这个镜头的 `cast` 里，先加进去再写；只露背影的、在旁边听的也算。`edit_shot` 会说谁还没有加。
 
 一个镜头只放一两件大的，5 秒里放不下就拆成两个镜头。写了 `english`，景别和镜头怎样动就只照它，`size` 和 `cameraMove` 不会再加进去，所以都要写进 `text`，两边写成一样。用别家的视频模型时，选了 `cameraMove` 会自动写成“缓慢”：要快的就把它设成 null，写在 `action` 里。
 

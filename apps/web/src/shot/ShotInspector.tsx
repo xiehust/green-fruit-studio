@@ -19,7 +19,7 @@ import { Notice } from '../ui/Notice.tsx';
 import { Panel } from '../ui/Panel.tsx';
 import { type TabItem, Tabs } from '../ui/Tabs.tsx';
 import { BlockingFields } from './BlockingFields.tsx';
-import { EnglishFields } from './EnglishFields.tsx';
+import { EnglishFields, useCameraNote } from './EnglishFields.tsx';
 import { Lines } from './Lines.tsx';
 import { referencePath } from './References.tsx';
 import { NotRead, ShotProvider, type ShotTab, useShot } from './ShotProvider.tsx';
@@ -138,6 +138,7 @@ function ContentTab() {
   const { shot, characters, editor, unsaved, jobs, preview, reload } = useShot();
   const fields = { form: editor.form, onChange: editor.edit };
   const count = jobs?.candidates.length ?? 0;
+  const cameraNote = useCameraNote();
   return (
     <>
       <Missing />
@@ -150,7 +151,7 @@ function ContentTab() {
           void editor.save();
         }}
       >
-        <MainFields {...fields} />
+        <MainFields {...fields} cameraNote={cameraNote} />
         <Lines />
         <CastFields {...fields} characters={characters} />
         <PlaceField references={preview?.references ?? []} />

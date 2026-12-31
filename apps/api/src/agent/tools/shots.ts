@@ -1,3 +1,4 @@
+import { findAbsent } from '@green-fruit/models';
 import {
   type ActivityChange,
   AUTO_LINE,
@@ -212,6 +213,9 @@ export const shotTools: Tool[] = [
           ...(shot.english && staleOf(shot).length > 0
             ? { englishStale: `写好之后改过${staleOf(shot).join('、')}，要重写 english` }
             : {}),
+          ...(preview.readsEnglish && hasUnknownCamera(shot)
+            ? { englishCheck: '以前写的：size 和 cameraMove 现在不会再加，看看 english 里写了没有' }
+            : {}),
           cast: shot.cast.map((member) => ({
             ...member,
             name: names.get(member.characterId),
@@ -296,7 +300,7 @@ export const shotTools: Tool[] = [
         .nullable()
         .optional()
         .describe(
-          '给自部署 H3 看的英文，先写好中文再写。text 写全动作（几秒做什么，从这个镜头开头算）、站位、光线、景别和镜头怎样动（写了就只照它，size 和 cameraMove 不再加），sound 写要有的声音。只有角色称呼能用中文，不要引号和对白。整段没有台词、每个镜头都有，才拍得出声音；中文改了要重写',
+          '给自部署 H3 看的英文，先写好中文再写。text 写全动作（几秒做什么，从这个镜头开头算）、站位、光线、景别和镜头怎样动（写了就只照它，size 和 cameraMove 不再加），sound 写要有的声音。提到的人都要在 cast 里；只有他们的称呼能用中文，不要引号和对白。整段没有台词、每个镜头都有，才拍得出声音；中文改了要重写',
         ),
       cast: fields.cast.describe('完整的一份'),
       lines: z
@@ -345,7 +349,8 @@ export const shotTools: Tool[] = [
       );
       const content = { ...rest, english: english && { ...english, source }, lines: newLines };
       const undo: UndoDraft[] = [];
-      const names = await readNames(call, before.work.id);
+      const settings = await readSettings(call, before.work.id);
+      const names = namesIn(settings);
       let changes: ReturnType<typeof describeChanges> = [];
       if (Object.values(content).some((value) => value !== undefined)) {
         const edited = await edit<Shot>(call, 'shots', shotId, version, content);
@@ -382,16 +387,31 @@ export const shotTools: Tool[] = [
       }
       if (undo.length === 0) throw new ApiError(400, 'invalid_input', '没有要修改的内容');
       const after = await call<Shot>('GET', `/api/shots/${shotId}`);
+      // 名字是作品里的，只放进 data。
+      const notInCast =
+        english || rest.cast
+          ? findAbsent(after.english?.text ?? '', {
+              cast: after.cast.map(({ characterId }) => characterId),
+              names: settings.characters.flatMap(({ id, name, aliases }) =>
+                [name, ...aliases].map((one) => ({ name: one, characterId: id, current: true })),
+              ),
+            })
+          : [];
       return {
         text: [
           '改好了。',
+          notInCast.length > 0 &&
+            'english 提到了没有在这个镜头出场的角色，见 notInCast：先把他们加进 cast，或者改写，再去拍。',
           staleOf(after).length > 0 &&
             '英文的拍摄说明和现在的中文对不上了，不会拿去拍，要重写 english。',
           '原来的候选可能过期了，用 read_shot 看；要重新生成先用 quote 报价。',
         ]
           .filter(Boolean)
           .join(''),
-        data: { shotId, version: after.version, segmentVersion: after.segment.version },
+        data: {
+          ...{ shotId, version: after.version, segmentVersion: after.segment.version },
+          ...(notInCast.length > 0 ? { notInCast } : {}),
+        },
         activity: {
           workId: after.work.id,
           episodeId: after.episode.id,
@@ -518,12 +538,14 @@ async function listLines(call: Call, episode: Episode, from: number) {
 const describeActionProblem = (error: z.ZodError, index: number) =>
   `actions[${index}]：${error.issues.map(({ path, message }) => [path.join('.'), message].filter(Boolean).join(' ')).join('；')}`;
 
+const readSettings = (call: Call, workId: string) =>
+  call<WorkSettings>('GET', `/api/works/${workId}/settings`);
+
 /** 角色和造型的编号对应的名字。 */
-export async function readNames(call: Call, workId: string): Promise<Map<string, string>> {
-  const { characters, locations } = await call<WorkSettings>(
-    'GET',
-    `/api/works/${workId}/settings`,
-  );
+export const readNames = async (call: Call, workId: string): Promise<Map<string, string>> =>
+  namesIn(await readSettings(call, workId));
+
+function namesIn({ characters, locations }: WorkSettings): Map<string, string> {
   return new Map([
     ...characters.flatMap((character) => [
       [character.id, character.name] as const,
@@ -571,6 +593,12 @@ const staleOf = (shot: Shot): string[] =>
         { isFirst: shot.segment.shots[0]?.id === shot.id },
       ).map((field) => ENGLISH_SOURCE_LABELS[field])
     : [];
+/** 早先写的英文没有记景别和运镜，这个镜头又选了：可能没有写进英文里。 */
+const hasUnknownCamera = ({ english, size, cameraMove }: Shot): boolean =>
+  english !== null &&
+  ((size !== null && english.source.size === undefined) ||
+    (cameraMove !== null && english.source.cameraMove === undefined));
+
 const defined = <T extends object>(given: T) =>
   Object.fromEntries(Object.entries(given).filter(([, value]) => value !== undefined)) as Partial<{
     [Key in keyof T]: Exclude<T[Key], undefined>;

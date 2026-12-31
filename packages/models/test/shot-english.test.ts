@@ -86,7 +86,9 @@ test('对不上的英文不会拿去拍，也不会拦住别的', () => {
 
 test('英文里提到没有出场的角色，换不成编号，要先加进来', () => {
   const { ownSound } = DRAFT.prepare(fight([{ ...strike, text: '林晚 runs.' }, strike]));
-  expect(ownSound?.missing.join()).toContain('“林晚”，要换成英文；角色的称呼要先加进出场角色');
+  expect(ownSound?.missing.join()).toContain(
+    '镜头 1 的英文拍摄说明提到了没有出场的角色“林晚”，先加进出场角色',
+  );
 });
 
 test('提交前再查一遍：不锁声音时剩下中文就不能交', () => {
@@ -164,4 +166,31 @@ test('没有写英文的，每种运镜都只说怎样动，不限定快慢和�
     expect(line, cameraMove).toMatch(/The camera [a-z]/);
     expect(line, cameraMove).not.toMatch(/slow|little|slight|locked|does not change/);
   }
+});
+
+test('英文提到同一段里有、这个镜头却没有出场的人：说清是谁，不拦；加进出场角色就不提', () => {
+  // 第二个镜头没有人出场。
+  const english = [
+    strike,
+    { text: 'Over 陆沉 and his shoulder, dust settles.', sound: 'low wind' },
+  ];
+  const content = fight(english);
+  const { notes, problems, ownSound } = DRAFT.prepare(content);
+  expect(problems).toEqual([]);
+  expect(ownSound?.isHeard).toBe(true);
+  const about = (list: string[]) => list.filter((note) => note.includes('没有在这个镜头出场'));
+  expect(about(notes)).toEqual([
+    '镜头 2 的英文拍摄说明提到了“陆沉”，但没有在这个镜头出场。先加进出场角色，或者改写这一处',
+  ]);
+  const [first, second] = content.shots as [ShotSnapshot, ShotSnapshot];
+  const added = { ...content, shots: [first, { ...second, cast: ['陆沉'] }] };
+  expect(about(DRAFT.prepare(added).notes)).toEqual([]);
+});
+
+test('英文里既有没出场的角色，又夹着中文：分开说，名字不当成别的文字', () => {
+  const mixed = { ...strike, text: '林晚 lifts the 铁棒.' };
+  expect(DRAFT.prepare(fight([mixed, strike])).ownSound?.missing).toEqual([
+    '镜头 1 的英文拍摄说明提到了没有出场的角色“林晚”，先加进出场角色，或者改写这一处',
+    '镜头 1 的英文拍摄说明里还有别的文字“铁棒”，要换成英文',
+  ]);
 });

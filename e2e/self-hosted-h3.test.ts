@@ -88,9 +88,12 @@ test('写齐了英文：提交之前写明会有声音；中文改了就标成�
   await choose(panel(page).getByLabel('视频模型'), DRAFT);
   await expect(panel(page)).toContainText('还没有英文的拍摄说明', SLOW);
   await openTab(page, '画面和台词');
+  const cameraNote = page.getByText('景别和运镜只照英文，看看那里写了没有');
+  await expect(cameraNote).toHaveCount(0);
   const english = page.locator('details').filter({ hasText: '给模型看的英文' });
   await english.locator('summary').click();
   await english.getByLabel('英文的拍摄说明').fill('阿栀 swings the umbrella down.');
+  await expect(cameraNote).toBeVisible();
   await english.getByLabel('要有的声音（英文）').fill('a sharp whoosh, a heavy thud');
   const save = page.getByRole('button', { name: '保存', exact: true }).first();
   await save.click();

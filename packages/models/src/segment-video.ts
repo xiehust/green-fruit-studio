@@ -10,7 +10,7 @@ import {
   toPrevizShots,
   type VideoRequest,
 } from '@green-fruit/shared';
-import { findForeign, pickEnglish, withoutEnglish } from './english.ts';
+import { findForeign, pickEnglish, remindOfAbsent, withoutEnglish } from './english.ts';
 import { findNames, hideNames, mapTexts } from './names.ts';
 import { type ScheduledShot, scheduleLines } from './schedule.ts';
 import type { ApprovedSnapshot, PrevizSnapshot, SegmentSnapshot } from './snapshot.ts';
@@ -166,6 +166,7 @@ export function prepareVideo(
       ...names.notes,
       // 没有台词的，缺什么由 ownSound 说。
       ...(hasLines ? (english?.rejected ?? []).map((one) => `${one}。这一次用中文的`) : []),
+      ...remindOfAbsent(segment),
       ...(isHeard ? remindOfQuotesInEnglish(segment) : []),
       ...remindOfForgottenCast(segment),
       ...remindOfSpeechInAction(segment),

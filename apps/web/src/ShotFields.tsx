@@ -139,8 +139,8 @@ interface Props {
 
 const UNSET = { value: '', label: '不指定' };
 
-/** 常用的几项。 */
-export function MainFields({ form, onChange }: Props) {
+/** 常用的几项。cameraNote 写明选的景别和运镜现在算不算数。 */
+export function MainFields({ form, onChange, cameraNote = '' }: Props & { cameraNote?: string }) {
   return (
     <>
       <TextArea
@@ -170,6 +170,7 @@ export function MainFields({ form, onChange }: Props) {
           required
         />
       </div>
+      {cameraNote && <p className="hint">{cameraNote}</p>}
     </>
   );
 }
