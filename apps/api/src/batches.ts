@@ -7,6 +7,7 @@ import {
   isPrevizWarning,
   previzOf,
   SIMULATED_SPEECH,
+  usageOf,
   VIDEO_MODELS,
   type VideoModel,
   videoModelId,
@@ -374,8 +375,7 @@ class Planner {
       if (!content.ready || !access || 'problem' in access) return null;
       const size = sizeOf(model, content.snapshot, contentKey);
       if (!size) return null;
-      const { seconds, images } = size;
-      return [seconds, model.modes.map((spec) => [spec.mode, spec.cents({ seconds, images })])];
+      return [size.seconds, model.modes.map((spec) => [spec.mode, spec.cents(size)])];
     });
     // 照标准音说的不用配音。和用哪个模型有没有关系，由上面的报价说。
     const { own, workDefault, missing } = content.speaking;
@@ -506,9 +506,10 @@ class Planner {
     if (!quote.job || !offer || !preview.request) return { ...nothing, reasons };
 
     const { durationSeconds: seconds, materials } = preview.request;
-    const images = materials.filter(({ kind }) => kind === 'image').length;
+    const { images, videoSeconds = 0 } = usageOf(seconds, materials);
     const spec = videoModel.modes.find(({ mode }) => mode === offer.mode) ?? videoModel.modes[0];
     const lengthCents = spec.cents({ seconds, images: 0 });
+    const previzCents = spec.cents({ seconds, images: 0, videoSeconds }) - lengthCents;
     return {
       ...nothing,
       quote,
@@ -537,7 +538,8 @@ class Planner {
         candidates: this.#options.candidates,
         cents: offer.cents,
         lengthCents,
-        imageCents: offer.cents - lengthCents,
+        previzCents,
+        imageCents: offer.cents - lengthCents - previzCents,
         priceNote: offer.priceNote,
         remake: stage === 'expired',
       },
@@ -601,8 +603,7 @@ function sizeOf(
   const known = sizes.get(key);
   if (known !== undefined) return known;
   const { problems, request } = prepare(snapshot);
-  const images = request.materials.filter(({ kind }) => kind === 'image').length;
-  const size = problems.length > 0 ? null : { seconds: request.durationSeconds, images };
+  const size = problems.length > 0 ? null : usageOf(request.durationSeconds, request.materials);
   if (sizes.size >= SIZES_MAX) sizes.clear();
   sizes.set(key, size);
   return size;
@@ -722,11 +723,13 @@ function toTotals(chosen: readonly Planned[], { limitCents, spending }: Budget) 
  * 以前传过的图不用再传，所以实际可能更快。
  */
 function minutesOf(chosen: readonly Planned[], candidates: number): number | null {
-  const byModel = Map.groupBy(
+  // 上限按账户算，同一家的几个模型合在一起。
+  const byVendor = Map.groupBy(
     chosen.flatMap(({ video }) => video ?? []),
-    ({ model }) => model,
+    ({ model }) => model.protocol,
   );
-  const minutes = [...byModel].flatMap(([{ submitsPerMinute }, own]) => {
+  const minutes = [...byVendor.values()].flatMap((own) => {
+    const submitsPerMinute = own[0]?.model.submitsPerMinute ?? null;
     if (submitsPerMinute === null) return [];
     const requests = own.flatMap(({ quote }) => quote.job?.input.request ?? []);
     const images = new Set(requests.flatMap(({ imageIds }) => imageIds)).size;

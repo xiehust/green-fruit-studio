@@ -75,6 +75,11 @@ const MIME: Record<string, string> = {
   wav: 'audio/wav',
   mp4: 'video/mp4',
 };
+/** 每个模型最多带几份素材。 */
+const MODELS: Record<string, { image: number; video: number; audio: number; all: number }> = {
+  'magi-2': { image: 10, video: 5, audio: 5, all: 20 },
+  'magi-2-5': { image: 50, video: 10, audio: 10, all: 70 },
+};
 const RATIOS = ['16:9', '9:16'];
 const SETTINGS = [
   'model',
@@ -126,6 +131,8 @@ export async function startSandAi({
     linkExpiresAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
     /** 结果里写的时长。undefined 表示和请求的一样，null 表示没有给。 */
     outputDuration: undefined as number | null | undefined,
+    /** 账户还没有开通的模型。 */
+    closedModels: [] as string[],
   };
 
   const makeVideo = (duration: number) => {
@@ -144,6 +151,22 @@ export async function startSandAi({
     return making;
   };
 
+  /** 计费用量。只有按参考视频收费的模型才写它的秒数。 */
+  const usageOf = ({ model, parts, duration }: CreateBody) => {
+    const count = (type: string) => parts.filter((part) => part.type === type).length;
+    const videos = count('reference_video');
+    const isCharged = videos === 0 || model === 'magi-2-5';
+    return {
+      details: {
+        inputImageCount: count('reference_image'),
+        inputVideoCount: videos,
+        // 我们只发白模，和视频等长。
+        inputVideoDuration: isCharged ? videos * duration : null,
+        outputVideoDuration: duration,
+      },
+    };
+  };
+
   function create(body: CreateBody): { status: number; body: unknown } {
     const invalid = (field: string) => ({
       status: 400,
@@ -151,7 +174,17 @@ export async function startSandAi({
     });
     const unknown = Object.keys(body).find((field) => !SETTINGS.includes(field));
     if (unknown) return invalid(unknown);
-    if (body.model !== 'magi-2') return { status: 400, body: sandAiError('model_not_supported') };
+    const limits = MODELS[body.model];
+    if (!limits) return { status: 400, body: sandAiError('model_not_supported') };
+    if (state.closedModels.includes(body.model)) {
+      return { status: 403, body: sandAiError('permission_denied') };
+    }
+    const countOf = (kind: string) =>
+      body.parts.filter(({ type }) => type === `reference_${kind}`).length;
+    const isTooMany = (['image', 'video', 'audio'] as const).some(
+      (kind) => countOf(kind) > limits[kind],
+    );
+    if (isTooMany || body.parts.length - 1 > limits.all) return invalid('parts');
     if (!Number.isInteger(body.duration) || body.duration < 4 || body.duration > 30) {
       return invalid('duration');
     }
@@ -205,6 +238,7 @@ export async function startSandAi({
                 height: 1080,
                 mediaDuration: duration + 0.04,
               },
+              usage: usageOf(generation.body),
             }
           : {}),
       },
@@ -320,6 +354,7 @@ export async function startSandAi({
             duration:
               state.outputDuration === undefined ? batch.body.duration : state.outputDuration,
           },
+      ...(code ? {} : { usage: usageOf(batch.body) }),
       error: code ? sandAiError(code) : null,
     };
     return { status: 200, body: `${JSON.stringify(row)}\n` };
@@ -458,6 +493,7 @@ export async function startSandAi({
         failure: 'generation_failed',
         batchProgress: ['pending', 'running', 'finished'],
         outputDuration: undefined,
+        closedModels: [],
         linkExpiresAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
       });
     },

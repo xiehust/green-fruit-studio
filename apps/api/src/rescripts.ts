@@ -6,7 +6,13 @@ import {
   readSpendingByShot,
   readSpendingOfShots,
 } from '@green-fruit/jobs';
-import { modeOf, type SpeechModel, snapshotHash, type VideoModel } from '@green-fruit/models';
+import {
+  modeOf,
+  type SpeechModel,
+  snapshotHash,
+  usageOf,
+  type VideoModel,
+} from '@green-fruit/models';
 import {
   ACTIVE_STATUSES,
   applyRescript,
@@ -231,13 +237,11 @@ function videoCents({ videoModel, videoMode, snapshot, ready }: SegmentContent):
   const { minSeconds, maxSeconds } = videoModel.capabilities;
   const total = snapshot.shots.reduce((sum, shot) => sum + shot.durationMs, 0) / 1000;
   const seconds = Math.min(maxSeconds, Math.max(minSeconds, Math.ceil(total)));
-  // 还缺定稿时拼不出请求，先不算参考图。
+  // 还缺定稿时拼不出请求，先不算参考素材。
   const request = ready ? videoModel.prepare(snapshot).request : null;
-  const images = request?.materials.filter((one) => one.kind === 'image').length ?? 0;
-  return modeOf(videoModel, videoMode).cents({
-    seconds: request?.durationSeconds ?? seconds,
-    images,
-  });
+  return modeOf(videoModel, videoMode).cents(
+    usageOf(request?.durationSeconds ?? seconds, request?.materials ?? []),
+  );
 }
 const speechCents = (model: SpeechModel, text: string) => model.cents(model.characters(text));
 

@@ -328,6 +328,22 @@ test('两个人同场时 H3 的参考图超过免费的张数，写明其中图�
   expect(simulated).toMatchObject({ imageCents: 120, videoCents: 870 });
 });
 
+test('MAGI-2.5 带着白模时，一批里也写明白模另加多少钱', async () => {
+  await addKey();
+  const { shots, scope } = await newScene([[], []]);
+  await me.post(`/api/segments/${shots[0]?.segment.id}/previz`, {
+    requestId: crypto.randomUUID(),
+    code: "camera(1, { look: [0, 1, 0] })\nbeat([0, 2], '起风')",
+    replaces: null,
+  });
+  const { items, real } = await readQuote(scope, { videoModel: 'magi-2-5', candidates: 2 });
+  expect(items.map(({ video }) => video)).toMatchObject([
+    { mode: 'batch', lengthCents: 150, previzCents: 90, imageCents: 0, cents: 240 },
+    { mode: 'batch', lengthCents: 150, previzCents: 0, imageCents: 0, cents: 150 },
+  ]);
+  expect(real).toMatchObject({ cents: 780, imageCents: 0 });
+});
+
 test('已经有候选的不再做；可能过期的只提醒，选了才再做一个', async () => {
   const { shots, scope } = await newScene([[], ['好。']]);
   const [first, second] = shots as [Shot, Shot];
@@ -498,7 +514,13 @@ test('怎么换选项，各段的指纹都不变；别处的改动会影响能�
   for (const speech of flags) {
     for (const video of flags) {
       for (const remakeExpired of flags) {
-        for (const videoModel of [null, 'magi-2', 'simulated:magi-2', 'simulated:MiniMax-H3']) {
+        for (const videoModel of [
+          null,
+          'magi-2',
+          'magi-2-5',
+          'simulated:magi-2',
+          'simulated:MiniMax-H3',
+        ]) {
           for (const mode of [null, 'batch', 'realtime'] as const) {
             const exclude = speech ? [] : [spoken.segment.id];
             const candidates = video ? 1 : 3;

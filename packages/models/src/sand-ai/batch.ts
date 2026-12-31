@@ -16,10 +16,15 @@ export const REPEAT_MS = HOUR_MS;
  */
 export function createBatchCalls(
   ask: Ask,
-  { hours, submitMs, queryMs }: { hours: number; submitMs: number; queryMs: number },
+  {
+    model,
+    hours,
+    submitMs,
+    queryMs,
+  }: { model: string; hours: number; submitMs: number; queryMs: number },
 ): Pick<VideoVendor, 'submit' | 'query'> {
   async function submit(submission: VideoSubmission) {
-    const line = JSON.stringify({ custom_id: submission.jobId, body: toBody(submission) });
+    const line = JSON.stringify({ custom_id: submission.jobId, body: toBody(model, submission) });
     const form = new FormData();
     form.append('file', new Blob([`${line}\n`], { type: 'application/x-ndjson' }), 'input.jsonl');
     form.append('completionWindow', `${hours}h`);

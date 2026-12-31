@@ -60,9 +60,11 @@ function vendor({
   env = {},
   key = KEY,
   mode = 'realtime' as VideoMode,
+  model = 'magi-2',
 } = {}) {
   return createSandAiVendor({
     runtime: modelRuntimeFromEnv({ ...fake.env, ...env }),
+    model,
     key,
     account: 'account-1',
     mode,
@@ -271,7 +273,7 @@ test('查询：排队、生成中、成功；编号超过 2^53 也不变', async
   expect(await query()).toEqual({
     status: 'succeeded',
     resultUrl: expect.stringContaining(`/files/${providerJobId}-3.mp4`),
-    usage: { seconds: 5, images: 0 },
+    usage: { seconds: 5, images: 0, videoSeconds: 0 },
   });
 });
 
@@ -381,6 +383,7 @@ test('下载地址不在允许的域名里，或者指向内网时，不下载�
   // 域名是对的，但解析到内网。
   const runtime = modelRuntimeFromEnv({});
   const tricked = createSandAiVendor({
+    model: 'magi-2',
     runtime: {
       ...runtime,
       resolve: (_host, _options, done) => done(null, [{ address: '169.254.169.254', family: 4 }]),
@@ -438,6 +441,48 @@ test('查余额：换算成分；密钥不对时说明原因', async () => {
   expect(await readSandAiBalance(runtime, KEY)).toEqual({ ok: true, cents: null });
   const wrong = await readSandAiBalance(runtime, 'sk-sand-wrong');
   expect(wrong).toEqual({ ok: false, message: expect.stringContaining('密钥无效') });
+});
+
+// ---- MAGI-2.5 ----
+
+const MODES = ['realtime', 'batch'] as const;
+test.each(MODES)(
+  'MAGI-2.5，%s：只有模型的编号不同；带着参考视频时，写明用了多少秒',
+  async (mode) => {
+    const options = { model: 'magi-2-5', mode };
+    const real = vendor(options);
+    expect(real.model).toBe('magi-2-5');
+    const clip = { mediaId: crypto.randomUUID(), contentType: 'video/mp4', seconds: 5 };
+    await media.write(clip.mediaId, Buffer.from('mp4'));
+    const all: MaterialFile[] = [...files, { role: 'reference_video', ...clip }];
+    const uploads = (await real.upload?.(all, signal)) ?? [];
+    const { providerJobId } = await real.submit({ ...SUBMISSION, files: all, uploads });
+    await vi.waitFor(async () => {
+      expect(await real.query(providerJobId, signal, CONTEXT)).toMatchObject({
+        status: 'succeeded',
+        usage: { seconds: 5, images: 0, videoSeconds: 5 },
+      });
+    });
+    const [made] = [...fake.generations.values()];
+    expect(made?.body).toMatchObject({ model: 'magi-2-5', resolution: '1080p', duration: 5 });
+  },
+);
+
+test('没有开通 MAGI-2.5：写明去哪里开通，不会再交；批量要等轮到它时才知道，算失败', async () => {
+  fake.state.closedModels = ['magi-2-5'];
+  const error = await failureOf(submit({ model: 'magi-2-5' }));
+  expect(error).toBeInstanceOf(RejectedError);
+  expect(error.message).toContain('还没有开通这个视频模型，请到 Sand.ai 开放平台的控制台开通');
+  expect(fake.generations.size).toBe(0);
+
+  const options = { model: 'magi-2-5', mode: 'batch' } as const;
+  const { providerJobId } = await submit(options);
+  await vi.waitFor(async () => {
+    expect(await vendor(options).query(providerJobId, signal, CONTEXT)).toMatchObject({
+      status: 'failed',
+      reason: expect.stringContaining('还没有开通这个视频模型'),
+    });
+  });
 });
 
 // ---- 批量 ----
