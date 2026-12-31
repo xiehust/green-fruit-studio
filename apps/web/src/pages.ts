@@ -56,6 +56,7 @@ export const CanvasPage = page(async () => (await import('./canvas/CanvasPage.ts
 export const EpisodeShotsPage = page(
   async () => (await import('./pages/EpisodeShotsPage.tsx')).EpisodeShotsPage,
 );
+export const StagePage = page(async () => (await import('./stage/StagePage.tsx')).StagePage);
 export const FinalPage = page(async () => (await import('./final/FinalPage.tsx')).FinalPage);
 export const ShotPage = page(async () => (await import('./pages/ShotPage.tsx')).ShotPage);
 export const NewSettingPage = page(

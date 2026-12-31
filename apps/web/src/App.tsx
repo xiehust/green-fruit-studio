@@ -31,6 +31,7 @@ import {
   ScriptPage,
   SettingsPage,
   ShotPage,
+  StagePage,
   WorkJobsPage,
 } from './pages.ts';
 import { FullPreviewProvider } from './preview/FullPreview.tsx';
@@ -174,6 +175,7 @@ function Frame({ onSignOut }: { onSignOut: () => void }) {
                 >
                   <Route path="/episodes/:id/shots" element={<EpisodeShotsPage />} />
                   <Route path="/shots/:id" element={<ShotPage />} />
+                  <Route path="/scenes/:id/stage" element={<StagePage />} />
                 </Route>
                 <Route
                   path="/works/:id/characters/new"

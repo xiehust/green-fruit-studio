@@ -5,7 +5,7 @@
 主人说的“镜头 3”是编号，用 `read_episode` 找到它的 `shotId`，再 `read_shot`。
 
 - `read_shot` 会给出真正发出去的提示词，和不能生成的原因。改完再读一次，看原因没有了、提示词里说的就是主人要的。
-- 站位写清开场时每个人在画面的哪一边、面向哪里。两个人对话，前后镜头里左右不要换。
+- 站位写清开场时每个人在画面的哪一边、面向哪里。两个人对话，前后镜头里左右不要换。几个镜头来回切的一场，用舞台一次排好，读 [stage.md](stage.md)。
 - 主人说“太暗了”“再近一点”这种，先想是哪一项：景别、运镜、动作、站位，还是地点的光。会影响整个地点或角色的，先问是只改这个镜头，还是都改。
 - 动作按秒写，比笼统一句好很多，不做白模的镜头也这样写。写在 `action` 里：“0 到 1.5 秒，林晚推开门，雨水溅进来；1.5 到 3 秒，她看见空椅子，停住；3 到 5 秒，慢慢走过去坐下”。首尾相接，铺满时长；几个镜头合成一段的，从整段的开头算。一秒里只放一件事，台词几秒开口照 `pause` 留出来。
 - 台词之间的节奏用每一句的 `pause` 调：说之前停几秒，平常 0.3。笑点之前等一拍的写 1 左右，抢话的写 0。改了会影响视频里开口的时间，所以在生成视频之前定好。
@@ -31,7 +31,7 @@
 - **打斗写全四步，镜头跟着力走**：为什么动手，从哪里发力，碰到哪里，之后人和东西怎样了。
   - `林晚 and 周野 fight.`
   - `周野 grabs the bag. At 1 second 林晚 twists her hips and drives her elbow into his ribs. At 2 seconds he crashes backwards through a stack of crates, splinters flying. The camera lunges in with the elbow and drops with him to the floor.`
-- **一段里有先后**：用 `then`、`as`、`At 2 seconds` 接起来，从特写拉开也写在里面。不写 `Static`、`locked off`、`stands still`；要安静，就写镜头慢慢推近，人还有小动作。
+- **一段里有先后**：用 `then`、`as`、`At 2 seconds` 接起来，从特写拉开也写在里面。不写 `Static`、`locked off`、`stands still`；要安静，就写镜头慢慢推近，人还有小动作。只有特写例外：再推近容易推过头，只剩下巴，所以写镜头不动，或者写明整张脸一直在画面里，例如 `Her whole face stays in frame.`
   - `Static shot. 林晚 sits by the window.`
   - `Extreme close-up of a trembling cup; the camera pulls back to 林晚 by the window. At 3 seconds a car horn sounds and she turns, tea spilling over her fingers.`
 

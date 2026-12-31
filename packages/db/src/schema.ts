@@ -39,6 +39,7 @@ import type {
   ShotSize,
   SourceLine,
   SpeechCheck,
+  StageContent,
   Stall,
   StyleType,
   VideoMode,
@@ -285,6 +286,17 @@ export interface PrevizesTable {
   problem: Generated<string>;
   created_at: CreatedAt;
   updated_at: UpdatedAt;
+}
+
+/** 一场戏的舞台。没有摆过的没有这一行。 */
+export interface StagesTable {
+  scene_id: Fixed<string>;
+  work_id: Fixed<string>;
+  content: JSONColumnType<StageContent>;
+  version: number;
+  /** 和 scene_id 一样时，算没有摆过。 */
+  save_id: string;
+  updated_at: Generated<Date>;
 }
 
 export interface ShotsTable {
@@ -892,6 +904,7 @@ export interface Database {
   scenes: ScenesTable;
   segments: SegmentsTable;
   previzes: PrevizesTable;
+  stages: StagesTable;
   shots: ShotsTable;
   shot_cast: ShotCastTable;
   lines: LinesTable;

@@ -1,0 +1,204 @@
+import type { Stage } from '@green-fruit/shared';
+import { expect, type Locator, type Page, test } from '@playwright/test';
+import { checkAccessibility, THEMES } from './accessibility.ts';
+import { choose, openReadyShot, save, shotList, stayBehind } from './support.ts';
+
+/** 一场三个镜头，两个人：都在的，只写了阿栀的，只写了陆沉的。 */
+async function openStage(page: Page, name: string) {
+  const story = await openReadyShot(page, { name });
+  const { create, change, workId, sceneId, shotId, characterId, lookId } = story;
+  const other = await create(`/api/works/${workId}/characters`, {
+    name: '陆沉',
+    appearance: '黑色短发',
+  });
+  const otherLook = await create(`/api/characters/${other.id}/looks`, {
+    name: '大衣',
+    description: '深蓝色长大衣',
+  });
+  const a = { characterId, lookId };
+  const b = { characterId: other.id, lookId: otherLook.id };
+  const { version } = await (await page.request.get(`/api/shots/${shotId}`)).json();
+  await change(`/api/shots/${shotId}`, version, { cast: [a, b], size: 'wide' });
+  for (const [cast, size] of [
+    [[a], 'medium_close'],
+    [[b], 'close'],
+  ] as const) {
+    const shot = await create(`/api/scenes/${sceneId}/shots`, {});
+    await change(`/api/shots/${shot.id}`, 1, { cast, size, action: '看着对方' });
+  }
+  await page.reload();
+  await shotList(page).getByRole('link', { name: '第 1 场的舞台' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('第 1 场 · 旧站台 · 雨夜的舞台');
+  const read = async () =>
+    (await (await page.request.get(`/api/scenes/${sceneId}/stage`)).json()) as Stage;
+  return { ...story, otherId: other.id as string, read };
+}
+
+const still = (page: Page, number: number) =>
+  page.getByRole('img', { name: `镜头 ${number} 开场的站位图` });
+/** 图上每种颜色的小人横着在哪里，0 到 1；没有时是 null。阿栀是卡其色，陆沉是藏青色。 */
+const whereIs = (canvas: Locator) =>
+  canvas.evaluate((element) => {
+    const { width, height } = element as HTMLCanvasElement;
+    const context = (element as HTMLCanvasElement).getContext('2d');
+    const data = context?.getImageData(0, 0, width, height).data ?? [];
+    const found = { tan: [0, 0], navy: [0, 0] };
+    for (let at = 0; at < data.length; at += 4) {
+      const [r = 0, b = 0] = [data[at], data[at + 2]];
+      const kind = r > b + 40 ? found.tan : b > r + 25 ? found.navy : null;
+      if (!kind) continue;
+      kind[0] = (kind[0] ?? 0) + 1;
+      kind[1] = (kind[1] ?? 0) + ((at / 4) % width) / width;
+    }
+    const middle = ([count = 0, sum = 0]: number[]) => (count > 100 ? sum / count : null);
+    return { tan: middle(found.tan), navy: middle(found.navy) };
+  });
+/** 整场一排里的一个镜头。 */
+const tile = (page: Page, number: number) =>
+  page
+    .getByRole('list', { name: '整场的站位图' })
+    .getByRole('button', { name: new RegExp(`^镜头 ${number} `) });
+const drawn = (canvas: Locator) => canvas.evaluate((one) => Number(one.dataset.drawn ?? 0));
+
+async function drag(page: Page, target: Locator, x: number, y: number) {
+  const box = await target.boundingBox();
+  if (!box) throw new Error('看不到要拖的');
+  const [left, top] = [box.x + box.width / 2, box.y + box.height / 2];
+  await page.mouse.move(left, top);
+  await page.mouse.down();
+  await page.mouse.move(left + x / 2, top + y / 2, { steps: 4 });
+  await page.mouse.move(left + x, top + y, { steps: 4 });
+  await page.mouse.up();
+}
+
+test('拖人，站位图马上跟着变；保存之后重新打开还在，开场站位也写好了', async ({ page }) => {
+  const { read, shotId } = await openStage(page, '舞台');
+  await expect(page.getByText('现在是程序先排的')).toBeVisible();
+  await expect.poll(async () => (await whereIs(still(page, 1))).tan).toBeLessThan(0.5);
+  await expect.poll(async () => (await whereIs(still(page, 1))).navy).toBeGreaterThan(0.5);
+  await expect(page.getByRole('list', { name: '画面里从左到右' })).toHaveText(/阿栀.*陆沉/);
+
+  // 把阿栀拖到陆沉右边。还没有保存，图已经变了。
+  const person = page.getByRole('slider', { name: '阿栀的位置' });
+  const [at, other] = await Promise.all([
+    person.boundingBox(),
+    page.getByRole('slider', { name: '陆沉的位置' }).boundingBox(),
+  ]);
+  await drag(page, person, 2 * ((other?.x ?? 0) - (at?.x ?? 0)), 0);
+  await expect.poll(async () => (await whereIs(still(page, 1))).navy).toBeLessThan(0.5);
+  await expect(page.getByRole('list', { name: '画面里从左到右' })).toHaveText(/陆沉.*阿栀/);
+  expect((await read()).arranged).toBe(false);
+
+  await save(page);
+  await expect(page.getByText('镜头 1、2、3 的“开场站位”也跟着写好了')).toBeVisible();
+  const stored = await read();
+  expect(stored.arranged).toBe(true);
+  await page.reload();
+  await expect.poll(async () => (await whereIs(still(page, 1))).navy).toBeLessThan(0.5);
+  const shot = await (await page.request.get(`/api/shots/${shotId}`)).json();
+  expect(shot.segment.blocking).toMatch(/^陆沉在/);
+});
+
+test('只用键盘：走一步、转身、换姿势、挪机位；放弃的时候会先问', async ({ page }) => {
+  const { read } = await openStage(page, '舞台键盘');
+  const before = await read();
+  await page.getByRole('slider', { name: '陆沉的位置' }).focus();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Shift+ArrowDown');
+  await page.getByRole('slider', { name: '陆沉的朝向' }).focus();
+  await page.keyboard.press('ArrowRight');
+  await page.getByRole('slider', { name: '从哪边拍' }).focus();
+  await page.keyboard.press('ArrowRight');
+  const actor = page.getByRole('group', { name: '陆沉' });
+  await choose(actor.getByRole('combobox', { name: '姿势' }), '坐着');
+  await choose(actor.getByRole('combobox', { name: '手里拿着' }), '长棍');
+  await save(page);
+  await expect(page.getByText('已保存')).toBeVisible();
+  const after = await read();
+  const [old, now] = [before.people[1], after.people[1]];
+  expect(now?.x).toBeCloseTo((old?.x ?? 0) + 0.1);
+  expect(now?.z).toBeCloseTo((old?.z ?? 0) + 0.5);
+  expect(now?.facing).toBe(175);
+  expect(after.shots[0]?.camera.angle).toBe((before.shots[0]?.camera.angle ?? 0) + 1);
+  expect(after.shots[0]?.actors).toEqual([
+    { characterId: now?.characterId, pose: 'sit', item: 'staff' },
+  ]);
+  // 没有动过的人和镜头不变。
+  expect([after.people[0], after.shots[1]]).toEqual([before.people[0], before.shots[1]]);
+
+  // 换着看别的镜头不用先保存，离开这一页才问。
+  await page.getByRole('textbox', { name: '想怎么站' }).fill('陆沉坐着');
+  await tile(page, 2).click();
+  await expect(still(page, 2)).toBeVisible();
+  await shotList(page)
+    .getByRole('link', { name: /^镜头 1 / })
+    .click();
+  await expect(page.getByRole('alertdialog')).toContainText('有未保存的修改');
+  await page.getByRole('button', { name: '留在这里' }).click();
+  await expect(page.getByRole('textbox', { name: '想怎么站' })).toHaveValue('陆沉坐着');
+});
+
+test('越了轴、拍到没写出场的人，都说明；点一下就能写成不在', async ({ page }) => {
+  const { read } = await openStage(page, '舞台提醒');
+  await tile(page, 3).click();
+  const actor = page.getByRole('group', { name: '阿栀' });
+  await actor.getByLabel('镜头对着他').check();
+  // 绕到背后去。
+  const angle = page.getByRole('slider', { name: '从哪边拍' });
+  await angle.focus();
+  await page.keyboard.press('Home');
+  await page.getByRole('slider', { name: '远近' }).focus();
+  for (let step = 0; step < 5; step += 1) await page.keyboard.press('PageUp');
+  await expect(page.getByText('机位过了轴线：镜头 1 里阿栀在陆沉左边')).toBeVisible();
+  await expect(page.getByText('会拍到阿栀，可是这个镜头的出场里没有')).toBeVisible();
+  await expect(tile(page, 3).and(page.getByRole('button', { name: /有要留意的$/ }))).toBeVisible();
+  await page.getByRole('button', { name: '这个镜头里他不在' }).click();
+  await expect(page.getByText('会拍到阿栀')).toHaveCount(0);
+  await expect(page.getByText('机位过了轴线')).toHaveCount(0);
+  await expect.poll(async () => (await whereIs(still(page, 3))).tan).toBeNull();
+  await save(page);
+  await expect(page.getByText('已保存')).toBeVisible();
+  expect((await read()).shots[2]?.actors).toMatchObject([{ away: true }]);
+});
+
+test('别处摆过：没有写到一半的直接换上；写到一半的保存时说明，留着自己的再存', async ({ page }) => {
+  const { read, change, sceneId, characterId, otherId } = await openStage(page, '舞台两处');
+  const [a, b] = (await read()).people;
+  const url = `/api/scenes/${sceneId}/stage`;
+  const before = await drawn(still(page, 1));
+  await change(url, 1, { people: [{ ...a, x: 2 }] });
+  await expect.poll(async () => (await whereIs(still(page, 1))).tan).toBeGreaterThan(0.5);
+  expect(await drawn(still(page, 1))).toBeGreaterThan(before);
+
+  await page.getByRole('slider', { name: '陆沉的位置' }).focus();
+  await page.keyboard.press('ArrowUp');
+  await change(url, 2, { people: [{ ...a, x: -2 }] });
+  await save(page);
+  await expect(page.getByText('别人刚改过，你的修改还没有保存')).toBeInViewport();
+  await page.getByRole('button', { name: '保留我的修改，继续编辑' }).click();
+  await save(page);
+  await expect(page.getByText('已保存')).toBeVisible();
+  const { people } = await read();
+  expect(people.find((one) => one.characterId === characterId)?.x).toBe(-2);
+  expect(people.find((one) => one.characterId === otherId)?.z).toBeCloseTo((b?.z ?? 0) - 0.1);
+});
+
+test('没有人、没有镜头时说明先做什么；两种颜色都看得清', async ({ page }) => {
+  await stayBehind(page);
+  const { create, episodeId, locationId } = await openStage(page, '舞台样子');
+  await expect.poll(() => drawn(still(page, 1))).toBeGreaterThan(0);
+  for (const color of THEMES) {
+    // 先减少动画再换颜色，不然检查会等着换到一半的颜色。
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.evaluate((next) => {
+      document.documentElement.dataset.theme = next;
+    }, color);
+    await checkAccessibility(color)(page, '舞台');
+  }
+  const empty = await create(`/api/episodes/${episodeId}/scenes`, { locationId, time: '清晨' });
+  await page.goto(`/scenes/${empty.id}/stage`);
+  await expect(page.getByText('这一场还没有镜头')).toBeVisible();
+  await create(`/api/scenes/${empty.id}/shots`, {});
+  await page.reload();
+  await expect(page.getByText('还没有写谁出场')).toBeVisible();
+});

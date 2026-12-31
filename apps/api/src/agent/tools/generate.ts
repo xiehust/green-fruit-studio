@@ -62,7 +62,6 @@ const SHOWN_SCOPE = {
     ids: { type: 'array', items: { type: 'string' } },
   },
   required: ['kind'],
-  additionalProperties: false,
 };
 const SCOPE_TEXT =
   '给镜头做时填：episode 一集、scene 一场，填 id；segments 选中的几段，填 ids（segmentId）';

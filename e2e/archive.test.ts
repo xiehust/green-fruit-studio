@@ -127,7 +127,7 @@ const READS =
 
 test('归档的作品：每一页上能点的都点一遍，没有一次要改东西；画面照样能播', async ({ page }) => {
   test.setTimeout(240_000);
-  const { addShot, addCandidates } = await openReadyShot(page, { name: '只能看' });
+  const { addShot, addCandidates, sceneId } = await openReadyShot(page, { name: '只能看' });
   await addShot({ action: '转身', text: '嗯。' });
   await addCandidates(2);
   const read = async <T>(url: string) => (await (await page.request.get(url)).json()) as T;
@@ -154,6 +154,7 @@ test('归档的作品：每一页上能点的都点一遍，没有一次要改�
     `/episodes/${episode.id}`,
     `/episodes/${episode.id}?shot=${shotUrl.split('/').at(-1)}`,
     `/episodes/${episode.id}/final`,
+    `/scenes/${sceneId}/stage`,
     `/works/${work.id}`,
     `/works/${work.id}/settings`,
     `/works/${work.id}/episodes`,

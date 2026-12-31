@@ -10,6 +10,8 @@ import {
 } from '@green-fruit/shared';
 import { ArrowLeft, ArrowRight, Camera, Check, RotateCcw, UserRound } from 'lucide-react';
 import { type KeyboardEvent, type PointerEvent, useRef, useState } from 'react';
+import { Link } from 'react-router';
+import { stagePath } from '../links.ts';
 import { ImageThumb } from '../MediaPlayer.tsx';
 import { SaveSection } from '../SaveSection.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -21,7 +23,7 @@ import { useShot } from './ShotProvider.tsx';
 
 /** 开场站位：在图上拖，或者自己写。存下来的只有文字，图是照文字画的。 */
 export function BlockingFields() {
-  const { blocking: editor, editor: shotEditor, replacedBlocking } = useShot();
+  const { shot, blocking: editor, editor: shotEditor, replacedBlocking } = useShot();
   // 两人以上同场。不写站位的话，谁在哪边由模型决定，所以自动展开。
   const crowded = shotEditor.form.cast.length >= 2;
   /** 换成原来的那份之前，自己写的是什么。 */
@@ -40,6 +42,10 @@ export function BlockingFields() {
         }}
       >
         {shotEditor.form.cast.length > 0 && <Stage />}
+        <p className="hint">
+          要全场统一，就去<Link to={stagePath(shot.scene.id, shot.id)}>这一场的舞台</Link>
+          摆，这里会跟着写好；你自己写的不会换掉。
+        </p>
         {replacedBlocking && editor.changed && (
           <Notice tone="warning">
             <p>下面是你写的，还没有保存。新的分法里原来写的是：“{replacedBlocking}”</p>

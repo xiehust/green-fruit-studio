@@ -42,6 +42,7 @@ const LABELS: Record<Editable, string> = {
  * - place：图位里换回原来的图，before 为 null 就是拿掉。
  * - final：成片的几项设置换回原来的，现在必须还是 agent 写完的那一次保存。和 edit 一样，保存编号也用原来的。
  * - previz：白模换回之前的一版，before 为 null 就是去掉。现在必须还是 agent 存的那一版。
+ * - stage：一场的舞台换回原来的，现在必须还是 agent 写完的那一次保存。它顺带写的开场站位，另外用 edit 改回去。
  * - withdraw：撤回定稿，用它生成过的不行。
  * - archive：归档换回原来的样子，archived 是原来归档了没有。之后已经是那样了，就不用再做。
  */
@@ -95,6 +96,13 @@ export type UndoStep =
       beforeSaveId: string;
     }
   | { kind: 'previz'; segmentId: string; previzId: string | null; before: string | null }
+  | {
+      kind: 'stage';
+      sceneId: string;
+      saveId: string;
+      before: Record<string, unknown>;
+      beforeSaveId: string;
+    }
   | { kind: 'withdraw'; what: 'look' | 'location'; id: string; approvedId: string }
   | { kind: 'archive'; workId: string; archived: boolean };
 
@@ -191,6 +199,9 @@ export async function applyUndo(
       case 'final':
         await undoFinal(db, call, step);
         break;
+      case 'stage':
+        await undoStage(db, call, step);
+        break;
       case 'withdraw':
         await withdraw(db, step, userId);
         break;
@@ -224,6 +235,9 @@ export async function applyUndo(
 
 /** 还没有配过的，保存编号用集自己的（readFinalCut）。agent 改了又全部改回去的，也回到它，不算配过。 */
 const IS_CUT = sql<boolean>`save_id <> episode_id`;
+
+/** 同样，没有摆过的舞台，编号是场自己的（scene-stages.ts）。 */
+const IS_STAGED = sql<boolean>`stages.save_id <> stages.scene_id`;
 
 /** 新建的为什么不能删。成片页离得远，主人不一定想得到是那里，所以写明。 */
 async function whyKept(db: Kysely<Database>, what: Creatable, id: string): Promise<string> {
@@ -313,6 +327,29 @@ async function undoFinal(
     ...before,
   }).catch((error) => {
     // 例如原来用的音乐已经删掉了。
+    if (!(error instanceof ApiError)) throw error;
+    throw new ApiError(409, 'version_conflict', `没有改回去：${error.message}`);
+  });
+}
+
+async function undoStage(
+  db: Kysely<Database>,
+  call: Call,
+  { sceneId, saveId, before, beforeSaveId }: Step<'stage'>,
+): Promise<void> {
+  const now = await db
+    .selectFrom('stages')
+    .select(['version', 'save_id'])
+    .where('scene_id', '=', sceneId)
+    .executeTakeFirst();
+  if (now?.save_id !== saveId) {
+    throw new ApiError(409, 'version_conflict', '这一场的舞台之后又摆过了，没有改回去');
+  }
+  await call('PATCH', `/api/scenes/${sceneId}/stage`, {
+    ...{ version: now.version, saveId: beforeSaveId, keepsBlocking: true },
+    ...before,
+  }).catch((error) => {
+    // 例如原来站着的人已经不出场了。
     if (!(error instanceof ApiError)) throw error;
     throw new ApiError(409, 'version_conflict', `没有改回去：${error.message}`);
   });
@@ -657,7 +694,14 @@ async function readState(db: Kysely<Database>, what: Creatable, id: string) {
         row.segment_id,
         ...earlier.map((one) => one.id),
       ]);
-      return { ...row, segments, jobs: jobs.length };
+      // 主人在舞台上给它摆过机位。没有的不写，以前存下的才对得上。
+      const staged = await db
+        .selectFrom('stages')
+        .select('save_id')
+        .where(IS_STAGED)
+        .where(sql<boolean>`content -> 'shots' @> ${JSON.stringify([{ shotId: id }])}::jsonb`)
+        .executeTakeFirst();
+      return { ...row, segments, jobs: jobs.length, ...(staged && { staged }) };
     }
     case 'scenes': {
       const row = await db
@@ -674,7 +718,13 @@ async function readState(db: Kysely<Database>, what: Creatable, id: string) {
         .execute();
       const states: unknown[] = [];
       for (const shot of shots) states.push([shot.id, await readState(db, 'shots', shot.id)]);
-      return { ...row, shots: states };
+      const stage = await db
+        .selectFrom('stages')
+        .select('save_id')
+        .where('scene_id', '=', id)
+        .where(IS_STAGED)
+        .executeTakeFirst();
+      return { ...row, shots: states, ...(stage && { stage }) };
     }
     case 'episodes': {
       const row = await db
@@ -736,9 +786,18 @@ async function readState(db: Kysely<Database>, what: Creatable, id: string) {
         .select('previzes.id')
         .where('scenes.episode_id', '=', id)
         .execute();
+      const stages = await db
+        .selectFrom('stages')
+        .innerJoin('scenes', 'scenes.id', 'stages.scene_id')
+        .select('stages.save_id')
+        .where('scenes.episode_id', '=', id)
+        .where(IS_STAGED)
+        .orderBy('stages.scene_id')
+        .execute();
       return {
         ...{ ...row, scenes, segments, shots, jobs: jobs.length },
         ...(previzes.length > 0 ? { previzes: previzes.length } : {}),
+        ...(stages.length > 0 ? { stages } : {}),
         ...(cut ? { cut } : {}),
         ...(exports.length > 0 ? { exports: exports.length } : {}),
       };

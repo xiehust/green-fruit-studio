@@ -65,7 +65,7 @@ const PROGRESS = ['shots', 'jobs', 'choices', 'models'] as const;
 
 /** 属于某部作品的页面。 */
 const IN_WORK =
-  /^\/(works\/(?!(new|archived)(\/|$))[^/]+|episodes|shots|characters|looks|locations)(\/|$)/;
+  /^\/(works\/(?!(new|archived)(\/|$))[^/]+|episodes|scenes|shots|characters|looks|locations)(\/|$)/;
 
 export function PlaceProvider({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
