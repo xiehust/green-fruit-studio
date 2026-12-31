@@ -35,7 +35,7 @@
   - `Static shot. 林晚 sits by the window.`
   - `Extreme close-up of a trembling cup; the camera pulls back to 林晚 by the window. At 3 seconds a car horn sounds and she turns, tea spilling over her fingers.`
 
-`english` 里提到的每个人都要在这个镜头的 `cast` 里，先加进去再写；只露背影的、在旁边听的也算。`edit_shot` 会说谁还没有加。
+`english` 里提到的、画面里看得到的每个人，都要在这个镜头的 `cast` 里，先加进去再写；只露背影的、在旁边听的也算。不在画面里的不要加，加了就会被画出来：改写成不提名字，例如 `turns toward the door`；在这个镜头里有画外音的可以提。`edit_shot` 会说谁还没有加。
 
 一个镜头只放一两件大的，5 秒里放不下就拆成两个镜头。写了 `english`，景别和镜头怎样动就只照它，`size` 和 `cameraMove` 不会再加进去，所以都要写进 `text`，两边写成一样。用别家的视频模型时，选了 `cameraMove` 会自动写成“缓慢”：要快的就把它设成 null，写在 `action` 里。
 

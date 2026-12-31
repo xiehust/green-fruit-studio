@@ -274,6 +274,10 @@ test('agent 写的英文提到没有出场的角色：存的时候就说，是�
   const added = await edit({ cast });
   expect(added.data).not.toHaveProperty('notInCast');
   expect((await edit({ cast: cast.slice(0, 1) })).data.notInCast).toEqual(['老周', '周野']);
+  // 在这个镜头里有画外音的，提他是对的。
+  const said = { characterId: other.id, text: '是我。', offscreen: true };
+  const heard = await edit({ lines: [said], owner_words: '让周野在画外说：是我' });
+  expect(heard.data).not.toHaveProperty('notInCast');
 });
 
 test('agent 写了英文之后只改运镜：说英文对不上了；一起重写就对得上', async () => {
@@ -722,6 +726,17 @@ test('以前写的英文没有记景别和运镜：读镜头时提醒看看写�
   const old = await read();
   expect(old.englishCheck).toContain('看看 english 里写了没有');
   expect(old).not.toHaveProperty('englishStale');
-  await agent.use('edit_shot', { shotId: shot.id, version: old.version, english });
+  // 只选了运镜的也要看；换成不看英文的模型就不用。
+  const { version } = await me.saveShot(await shotOf(shot.id), {
+    size: null,
+    cameraMove: 'push_in',
+  });
+  expect((await read()).englishCheck).toContain('看看 english 里写了没有');
+  const pick = (videoModel: string | null, replaces: string | null) =>
+    me.post(`/api/segments/${shot.segment.id}/video-model`, { videoModel, replaces });
+  await pick(null, 'self-hosted-fasth3');
+  expect(await read()).not.toHaveProperty('englishCheck');
+  await pick('self-hosted-fasth3', null);
+  await agent.use('edit_shot', { shotId: shot.id, version, english });
   expect(await read()).not.toHaveProperty('englishCheck');
 });

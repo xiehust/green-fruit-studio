@@ -11,17 +11,34 @@ const FOREIGN = /[^\P{L}\p{Script=Latin}]+/gu;
 /** 文字里连着的几截别的文字，不重复。 */
 export const findForeign = (text: string): string[] => [...new Set(text.match(FOREIGN))];
 
-/** 文字里提到了、却不在 cast 里的角色，写的是文字里的称呼，不重复。分不清是谁的不算。 */
-export const findAbsent = (
+/**
+ * 文字里提到了、却没有在这个镜头出场的角色，写的是文字里的称呼，不重复。分不清是谁的不算；在这个镜头里有画外音的也不算，
+ * 提他的声音是对的，照着提醒加进出场角色，反而会被画进画面。
+ */
+export function findAbsent(
   text: string,
-  { cast, names }: { cast: readonly string[]; names: readonly NameEntry[] },
-): string[] => [
-  ...new Set(
-    findNames(text, names).flatMap(({ name, characterId }) =>
-      characterId && !cast.includes(characterId) ? name : [],
+  {
+    cast,
+    lines,
+    names,
+  }: {
+    cast: readonly string[];
+    lines: readonly { characterId: string; offscreen: boolean }[];
+    names: readonly NameEntry[];
+  },
+): string[] {
+  const present = new Set([
+    ...cast,
+    ...lines.flatMap(({ characterId, offscreen }) => (offscreen ? characterId : [])),
+  ]);
+  return [
+    ...new Set(
+      findNames(text, names).flatMap(({ name, characterId }) =>
+        characterId && !present.has(characterId) ? name : [],
+      ),
     ),
-  ),
-];
+  ];
+}
 
 const withEnglish = (
   segment: SegmentSnapshot,
@@ -54,7 +71,7 @@ export function pickEnglish(segment: SegmentSnapshot): UsableEnglish {
   const leftIn = new Map(
     hidden.shots.map(({ id, english }) => {
       const text = `${english?.text ?? ''}\n${english?.sound ?? ''}`.replace(/人物\d+/g, ' ');
-      const absent = findAbsent(text, { cast: [], names: segment.names }).filter(
+      const absent = findAbsent(text, { cast: [], lines: [], names: segment.names }).filter(
         (name) => findForeign(name).length > 0,
       );
       const rest = absent.reduce((all, name) => all.replaceAll(name, ' '), text);
@@ -97,12 +114,12 @@ export function pickEnglish(segment: SegmentSnapshot): UsableEnglish {
 }
 
 const quoted = (words: readonly string[]) => `“${words.slice(0, 3).join('”“')}”`;
-const ADD_FIRST = '先加进出场角色，或者改写这一处';
+const ADD_FIRST = '人在画面里的，先加进出场角色；不在画面里的，改写成不提名字';
 
 /** 同一段别的镜头里有、这个镜头却没有出场的人：名字换得掉，可是提示词前面写着画面里没有他。 */
 export const remindOfAbsent = ({ shots, names }: SegmentSnapshot): string[] =>
-  shots.flatMap(({ number, english, cast }) => {
-    const absent = findAbsent(english?.text ?? '', { cast, names });
+  shots.flatMap(({ number, english, cast, lines }) => {
+    const absent = findAbsent(english?.text ?? '', { cast, lines, names });
     return absent.length > 0
       ? [`镜头 ${number} 的英文拍摄说明提到了${quoted(absent)}，但没有在这个镜头出场。${ADD_FIRST}`]
       : [];

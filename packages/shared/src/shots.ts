@@ -420,6 +420,8 @@ export interface SegmentPreview {
   silentWithoutVoice: boolean;
   /** 会用的模型看英文的拍摄说明，见 english.ts。 */
   readsEnglish: boolean;
+  /** 现在的提示词里，哪几个镜头用的是英文。写了但是对不上、不能用的不在里面。 */
+  inEnglish: string[];
   /** 用着的录音里，有几乎听不到声音的，可能没有录上。 */
   quietSpeech: boolean;
   /** 没有问题时，每种生成方式的报价，默认的在前。quote 是其中默认的那个。 */

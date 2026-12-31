@@ -171,6 +171,8 @@ export type PreparedVideo = Pick<SegmentPreview, 'problems' | 'notes' | 'replace
    * 情况为 null。
    */
   ownSound: { isHeard: boolean; missing: string[] } | null;
+  /** 哪几个镜头真的用了英文的拍摄说明。写了但是对不上、不能用的不在里面。 */
+  inEnglish: string[];
 };
 
 /** 已经处理好、要发给供应商的一份文件。 */
