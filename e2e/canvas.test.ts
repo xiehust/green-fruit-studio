@@ -952,6 +952,8 @@ test('有白模的镜头上有标记，agent 写好、去掉时跟着变；点�
   await card(page, 1).focus();
   await page.keyboard.press('ArrowRight');
   await expect(card(page, 2)).toBeFocused();
+  // 焦点先到，选中的晚一点才换过来，标记这时才能用 Tab 走到。
+  await expect(card(page, 2)).toHaveAttribute('tabindex', '0');
   await page.keyboard.press('Tab');
   await expect(previzMark(page, '2')).toBeFocused();
   await page.keyboard.press('Enter');
