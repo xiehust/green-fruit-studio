@@ -378,6 +378,10 @@ test('后来没有读到最新的任务时，提示一直看得到，不挡住�
   await save(page);
   await expect(status(page).filter({ hasText: '已保存' })).toBeInViewport({ ratio: 1 });
   await restore();
-  await problem.getByRole('button', { name: '重新读取' }).click();
-  await expect(problem).toBeHidden();
+  // 网好了之后页面也会自己再读，读到了就不用点。
+  const retry = problem.getByRole('button', { name: '重新读取' });
+  await expect(async () => {
+    if (await retry.isVisible()) await retry.click({ timeout: 1000 });
+    await expect(problem).toBeHidden({ timeout: 1000 });
+  }).toPass();
 });
