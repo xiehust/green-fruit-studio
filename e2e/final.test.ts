@@ -6,7 +6,7 @@ import { buildEpisode, type PlannedShot } from './episode.ts';
 import { watchPlayback } from './playback.ts';
 import { changeAnswer } from './support.ts';
 
-// 每一条都要先等后台做好配音和视频，别的测试也在用它，平常就要二十几秒，机器忙时会超过 30 秒。
+// 每一条都要先等后台做好配音和视频，别的测试也在用它：平常十几到二十几秒，机器忙时光等视频就要十几秒，会超过 30 秒。
 test.describe.configure({ timeout: 90_000 });
 
 const PLAN: PlannedShot[] = [
