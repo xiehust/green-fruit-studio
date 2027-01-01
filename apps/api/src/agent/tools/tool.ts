@@ -36,6 +36,9 @@ export interface ToolAnswer {
   image?: Pick<ContactSheet, 'contentType' | 'base64'>;
 }
 
+/** 跟在候选拼图的说明后面：数行数、数格子会数错，看写着的才不会把两张说反。 */
+export const TAGGED = '是哪一张，以每一格上面写着的为准，不要自己数。';
+
 /** 插件从主人电脑上读来的一个文件，和这一步一起交上来，见 door.ts。 */
 export interface GivenFile {
   name: string;

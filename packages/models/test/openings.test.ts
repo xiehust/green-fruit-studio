@@ -60,6 +60,33 @@ test('没有人的镜头只求清楚；空景写明没有人，反方向的写�
   expect(platePrompt({ ...wish, side: 'back' })).toContain('from the opposite side');
 });
 
+test('用这一场自己的空景时，光线和天色只照它：定稿图的光、画风里写的天气都不算；没有用的一个字都不多', () => {
+  const wish = {
+    ...{ people: [figure('阿栀'), figure('陆沉')], action: '阿栀回头' },
+    ...{ style: { ...STYLE, description: '阴天柔光的赛璐璐' }, note: '' },
+  };
+  const usual = openingPrompt(wish);
+  expect(openingPrompt({ ...wish, hasOwnPlate: false })).toBe(usual);
+  expect(usual).not.toContain('图1 alone');
+  expect(usual).not.toContain('ignore that');
+  const own = openingPrompt({ ...wish, hasOwnPlate: true });
+  expect(own).toContain('图1 alone decides the light: keep its sky, weather, time of day');
+  expect(own).toContain('take nothing of its background, its light or its colour cast');
+  expect(own).toContain('The light on the people is the light of 图1');
+  expect(own).toContain('keep the colours they have in the pictures of that person');
+  expect(usual).not.toContain('keep the colours they have');
+  // 写在画风后面，说的才是它。
+  expect(own.indexOf('ignore that and follow 图1')).toBeGreaterThan(own.indexOf('阴天柔光'));
+  expect(openingPrompt({ ...wish, people: [], hasOwnPlate: true })).toContain('follow 图1');
+
+  // 反方向的照着自己的正面画：天色照图，场里写的光线不再写。
+  const back = { side: 'back' as const, time: '阴天', style: STYLE, note: '' };
+  expect(platePrompt({ ...back, isFrontOwn: false })).toBe(platePrompt(back));
+  expect(platePrompt(back)).toContain('Time and light: 阴天');
+  expect(platePrompt({ ...back, isFrontOwn: true })).not.toContain('阴天');
+  expect(platePrompt({ ...back, isFrontOwn: true })).toContain('exactly those of 图1');
+});
+
 const SNAPSHOT: OpeningSnapshot = {
   aspectRatio: '16:9',
   camera: { at: [0, 1.4, 5], aim: [0, 1, 0], lens: 35 },

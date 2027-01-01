@@ -196,6 +196,7 @@ export async function planPictures(
     const front = plates[0]?.current ?? null;
     const from = side === 'front' ? (place ?? null) : front;
     const fromId = from && ('mediaId' in from ? from.mediaId : from.id);
+    const isFrontOwn = side === 'back' && front?.isLocation === false;
     const basis: PlateBasis | null = fromId ? { side, from: fromId, time: scene.time } : null;
     const recipe: Recipe | { problem: string } =
       !basis || !fromId
@@ -213,7 +214,7 @@ export async function planPictures(
               target: 'plate',
               // 两面一起看：都记在这一场上。
               seen: pickSeenImages(rows.filter(({ scene_id }) => scene_id === sceneId)),
-              write: (note) => platePrompt({ side, time: scene.time, style, note }),
+              write: (note) => platePrompt({ side, time: scene.time, isFrontOwn, style, note }),
               input: {
                 base: { mediaId: fromId },
                 basis: side === 'front' ? '照着地点的定稿图' : '照着正面的空景',
@@ -311,7 +312,11 @@ export async function planPictures(
         owner: { kind: 'opening', id: shotId },
         target: 'opening',
         seen: pickSeenImages(rows.filter((row) => row.opening_shot_id === shotId)),
-        write: (note) => openingPrompt({ people: figures, action: info.action, style, note }),
+        write: (note) =>
+          openingPrompt({
+            ...{ people: figures, action: info.action, style, note },
+            hasOwnPlate: plate?.isLocation === false,
+          }),
         input: {
           base: { mediaId: placed.mediaId },
           basis: `照着站位图，背景是${PLATE_SIDE_LABELS[placed.side]}的空景`,

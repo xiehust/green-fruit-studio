@@ -75,6 +75,16 @@ test('只带开场图和空景，定稿的角色图和地点图都不带；台�
   expect(prompt).not.toContain('The whole face');
 });
 
+test('开场图用的是这一场自己的空景时，写明光线和天气照第一帧；用地点定稿图的不多写', () => {
+  const { prompt } = H3.prepare(silent()).request;
+  const own = H3.prepare(silent({ opening: opening({ hasOwnPlate: true }) }));
+  expect([own.problems, isEnglish(own.request.prompt)]).toEqual([[], true]);
+  const added = own.request.prompt.split('\n').filter((line) => !prompt.includes(line));
+  expect(added).toHaveLength(1);
+  expect(added[0]).toContain('the weather and the colours are those of <Picture 1>');
+  expect(added[0]).toContain('unless the action itself changes it');
+});
+
 test('不带空景的，提示词里也不提；近的写明整张脸一直在画面里', () => {
   const close = spoken({ opening: opening({ plate: null }) });
   const { prompt } = H3.prepare(close).request;

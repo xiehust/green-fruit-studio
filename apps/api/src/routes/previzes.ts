@@ -1,5 +1,5 @@
 import type { Database } from '@green-fruit/db';
-import { composeSheet, type MediaStore, type RawImage } from '@green-fruit/media';
+import { composeSheet, type MediaStore, type SheetTile } from '@green-fruit/media';
 import { FPS } from '@green-fruit/previz';
 import { drawSheet } from '@green-fruit/previz/node';
 import {
@@ -84,9 +84,12 @@ export function previzRoutes(
     const size = { width: Math.round(width * scale), height: Math.round(height * scale) };
     const frames = framesFor(times, previz.shots.at(-1)?.endMs ?? 0, side);
     const drawn = await orBusy(drawSheet(track, size, frames, request.stopSignal));
-    const images = drawn.map((data): RawImage => ({ data, ...size }));
-    const rows = Array.from({ length: Math.ceil(images.length / COLUMNS) }, (_, index) => ({
-      images: images.slice(index * COLUMNS, (index + 1) * COLUMNS),
+    const tiles = drawn.map((data, index): SheetTile => {
+      const at = (frames[index]?.frame ?? 0) / FPS;
+      return { image: { data, ...size }, label: `${at.toFixed(1)} 秒` };
+    });
+    const rows = Array.from({ length: Math.ceil(tiles.length / COLUMNS) }, (_, index) => ({
+      tiles: tiles.slice(index * COLUMNS, (index + 1) * COLUMNS),
       height: size.height,
     }));
     const image = await composeSheet(rows);

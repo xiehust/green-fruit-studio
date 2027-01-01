@@ -248,6 +248,7 @@ export const shotTools: Tool[] = [
                     : (own?.problem ?? '还没有配音'),
               takes: numbered(own?.takes ?? [])
                 .slice(0, 4)
+                .toReversed()
                 .map(([number, take]) => ({
                   number,
                   jobId: take.jobId,
@@ -265,6 +266,7 @@ export const shotTools: Tool[] = [
           },
           candidates: numbered(jobs.candidates)
             .slice(0, 8)
+            .toReversed()
             .map(([number, candidate]) => ({
               number,
               jobId: candidate.jobId,

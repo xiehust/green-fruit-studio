@@ -149,7 +149,8 @@ export interface OpeningPreview {
   isUsed: boolean;
   /** 想从它开始，却不能的原因。主人自己选了老办法的为空。 */
   why: string;
-  plate: { mediaId: string; isSent: boolean };
+  /** isOwn：是这一场自己的空景，不是地点的定稿图。 */
+  plate: { mediaId: string; isSent: boolean; isOwn: boolean };
   /** 选了之后变了什么，见 compareOpenings。没有用它的不看。 */
   changes: string[];
 }

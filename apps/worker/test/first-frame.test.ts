@@ -114,6 +114,33 @@ test('静止视频和遮罩锁住第一帧；短的照 107 帧拍；只带开场
   await expectRecordsHaveFiles(context.studio);
 });
 
+test('开场图背后是这一场自己的空景时，拍的时候写明光线照第一帧；以前选好的也认得出来', async () => {
+  const { studio, shot } = context;
+  const promptNow = async () => (await preview()).request?.prompt ?? '';
+  expect(await promptNow()).not.toContain('are those of <Picture 1>');
+  const { rows } = await studio.pool.query(
+    `select provider_id, created_by, input #>> '{opening,plate,mediaId}' as plate from jobs
+      where id = $1`,
+    [chosen.jobId],
+  );
+  // 把它背后的那张记成空景任务出的，和真的出过一样。
+  const jobId = crypto.randomUUID();
+  await studio.pool.query(
+    `insert into jobs (id, request_id, request_item, work_id, kind, model, model_label, simulated,
+        image_target, scene_id, input, estimated_cents, cost_cents, cost_state, status,
+        created_by, provider_id)
+      values ($1, $1, '空景', $2, 'image', 'self-hosted-h3-image', '', false,
+        'plate', $3, '{}', 0, 0, 'settled', 'succeeded', $4, $5)`,
+    [jobId, shot.work.id, shot.scene.id, rows[0].created_by, rows[0].provider_id],
+  );
+  await studio.pool.query(
+    `insert into job_files (job_id, work_id, role, position, media_id)
+      values ($1, $2, 'result', 1, $3)`,
+    [jobId, shot.work.id, rows[0].plate],
+  );
+  expect(await promptNow()).toContain('are those of <Picture 1>');
+});
+
 test('再拍一条用同一份静止视频；近的不带空景，主人能改', async () => {
   await start();
   await film();

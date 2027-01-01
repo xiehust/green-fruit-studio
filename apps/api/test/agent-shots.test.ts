@@ -559,9 +559,14 @@ test('候选的编号和网页一样，按生成的先后；编号和候选对�
   expect(
     data.candidates.map((one: { number: number; jobId: string }) => [one.number, one.jobId]),
   ).toEqual([
-    [2, newer?.jobId],
     [1, older?.jobId],
+    [2, newer?.jobId],
   ]);
+  // 图里的先后和数据里的一样，倒着写也一样。
+  const both = await agent.use('view_candidates', { shotId: shot.id, numbers: [2, 1] });
+  expect(both.text).toMatch(
+    new RegExp(`候选 1（jobId ${older?.jobId}）.*候选 2（jobId ${newer?.jobId}）`),
+  );
   const one = await agent.use('view_candidates', { shotId: shot.id, numbers: [1] });
   expect(one.text).toContain(`候选 1（jobId ${older?.jobId}）`);
   expect(one.text).toContain('还有 1 个没有放进来：候选 2');
@@ -584,7 +589,7 @@ test('候选的编号和网页一样，按生成的先后；编号和候选对�
   expect(heard.text).toContain('候选 1 的声音有要留意的');
   expect(heard.text).not.toContain(line?.text);
   const again = await agent.use('read_shot', { shotId: shot.id });
-  expect(again.data.candidates[1].sound).toEqual([`视频里这句话没有说完：“${line?.text}”`]);
+  expect(again.data.candidates[0].sound).toEqual([`视频里这句话没有说完：“${line?.text}”`]);
 
   const choose = (jobId: string | null | undefined, number: number) =>
     agent.tryUse('choose_candidate', { videos: [{ shotId: shot.id, jobId, number }], ...WORDS });
