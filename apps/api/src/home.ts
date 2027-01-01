@@ -53,6 +53,8 @@ export async function readHome(
   db: Kysely<Database>,
   runtime: ModelRuntime,
   monthStart: Date,
+  /** 给 agent 看的不算开场图，见 readMissingVoices。 */
+  options: { withoutOpenings?: boolean } = {},
 ): Promise<Home> {
   const rows = await db
     .selectFrom('works')
@@ -70,6 +72,7 @@ export async function readHome(
   const scripts = await readScripts(db);
   const unfinished = await readUnfinished(db);
   const todos = await readTodos(db, {
+    options,
     works,
     episodes,
     shots,
@@ -138,8 +141,8 @@ export async function readHome(
         ...toLink(shot),
         durationMs: shot.duration_ms,
       })),
-      summary: await readWorkSummary(db, work.id),
-      progress: await readEpisodeProgressIn(db, runtime, row.id),
+      summary: await readWorkSummary(db, work.id, options),
+      progress: await readEpisodeProgressIn(db, runtime, row.id, undefined, options),
     };
   }
 }
@@ -671,7 +674,9 @@ async function readTodos(
     failures,
     scripts,
     unfinished,
+    options,
   }: {
+    options: { withoutOpenings?: boolean };
     works: { id: string; name: string }[];
     episodes: EpisodeRow[];
     shots: ShotRow[];
@@ -682,7 +687,7 @@ async function readTodos(
   },
 ): Promise<HomeTodo[]> {
   const unapproved = await readUnapproved(db);
-  const voices = await readMissingVoices(db);
+  const voices = await readMissingVoices(db, null, options);
   const jobsOf = Map.groupBy(unfinished, (job) => job.work_id);
   const episodesOf = Map.groupBy(episodes, (episode) => episode.work_id);
   const shotsOf = Map.groupBy(shots, (shot) => shot.episode_id);

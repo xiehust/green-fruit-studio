@@ -236,7 +236,9 @@ export function shotRoutes(
 
   app.get('/api/segments/:id/preview', async (request): Promise<SegmentPreview> => {
     const { id } = idParamsSchema.parse(request.params);
-    return (await quoteVideo(db, runtime, await readSegment(db, id))).preview;
+    // agent 平常不用开场图，还差什么照老办法说。
+    const options = { withoutOpenings: request.agent !== null };
+    return (await quoteVideo(db, runtime, await readSegment(db, id, options))).preview;
   });
 }
 

@@ -15,7 +15,7 @@ import { connectAgent } from '../../../test/support/agent.ts';
 import { giveOpening } from '../../../test/support/openings.ts';
 import { makeRecording } from '../../../test/support/recordings.ts';
 import { FASTH3, FULL_H3 } from '../../../test/support/vllm-omni.ts';
-import { expectRecordsHaveFiles } from '../../api/test/support.ts';
+import { change, expectRecordsHaveFiles } from '../../api/test/support.ts';
 import { selfHostedForEachTest } from './self-hosted-support.ts';
 
 /** 从选好的开场图开始拍（锁第一帧），见 ADR 0035。出图和选图在 openings.test.ts 里。 */
@@ -432,17 +432,101 @@ test('合成一段的写明要先拆开，不自动拆；拆开之后选过的�
   expect((await preview()).opening?.use).toEqual({ fromOpening: true, withPlate: false });
 });
 
+test('选过开场图的，agent 没有写明就照老办法拍：不说还差英文和标准音，不动主人选的；网页上照旧从它开始', async () => {
+  const { me, studio } = context;
+  const latest = await readShot();
+  const line = { id: crypto.randomUUID(), text: '你来了。', tone: '', offscreen: false };
+  context.shot = await me.saveShot(latest, {
+    lines: [{ ...line, characterId: latest.cast[0]?.characterId }],
+  });
+  // 有录音，没有英文，也没有标准音：老办法拍得了，从开场图开始就还差两样。
+  for (const { lineId, fingerprint } of (await me.shotJobs(context.shot.id)).lines) {
+    const query = new URLSearchParams({ requestId: crypto.randomUUID(), fingerprint });
+    const response = await me.send('POST', `/api/lines/${lineId}/recordings?${query}`, {
+      body: await makeRecording({ seconds: 1.5 }),
+      headers: { 'content-type': 'application/octet-stream' },
+    });
+    expect(response.statusCode, response.body).toBe(204);
+  }
+  const workUrl = `/api/works/${context.shot.work.id}`;
+  const { version } = (await me.send('GET', workUrl)).json();
+  const speaking = await me.send('PATCH', workUrl, { body: change(version, { speaking: 'own' }) });
+  expect(speaking.statusCode, speaking.body).toBe(200);
+  context.shot = await me.saveShot(await readShot(), { durationMs: 4000, english: null });
+  expect((await preview()).problems.join()).toContain('标准音');
+  const before = (await me.send('GET', `${workUrl}/summary`)).json();
+  expect(before.voices.missing).toBe(1);
+
+  const agent = await connectAgent(studio);
+  const shown = (await agent.use('read_shot', { shotId: context.shot.id })).data;
+  expect(shown).toMatchObject({ problems: [], chosenOpening: 1 });
+  expect(shown.notes[0]).toContain('镜头 1 选过开场图，这一次不用它');
+  const { items } = (await agent.use('read_episode', { episodeId: context.shot.episode.id })).data;
+  expect(items.find(({ number }: { number?: number }) => number === 1).why).toBeUndefined();
+  const { data: work } = await agent.use('read_work', { workId: context.shot.work.id });
+  expect(work.lackStandardVoice).toBeUndefined();
+
+  const wish = {
+    scope: { kind: 'scene', id: context.shot.scene.id },
+    ...{ fromOpenings: false, videoModel: 'self-hosted-h3' },
+  };
+  const quoted = await agent.use('quote', wish);
+  expect(quoted.text).toContain('镜头 1 选过开场图，这一次不用它');
+  expect(quoted.data).toMatchObject({ canDo: [{ shots: '1' }], blocked: [] });
+  expect(quoted.data.canDo[0].start).toBeUndefined();
+  const asked = await agent.use('generate', { ...wish, owner_words: '都拍了' });
+  expect(asked.text).toContain('镜头 1 选过开场图，这一次不用它');
+  const approval: Approval = (
+    await me.send('GET', `/api/approvals/${asked.data.approvalId}`)
+  ).json();
+  expect(approval.items[0]?.how).not.toContain('开场图');
+  const approved = await me.send('POST', `/api/approvals/${approval.id}/approve`, {
+    body: { fingerprint: approval.fingerprint },
+  });
+  expect([approved.statusCode, approved.body]).toEqual([200, expect.anything()]);
+  await start();
+  await expect.poll(async () => (await candidates()).length, { timeout: 40_000 }).toBe(1);
+  // 没有锁第一帧，带的是人物和地点的定稿图。
+  expect(lastRequest()?.start).toBeUndefined();
+  expect(lastRequest()?.references.length).toBeGreaterThan(2);
+  expect((await candidates())[0]?.changes).toEqual([]);
+
+  // 主人选的那张没有动，他自己在网页上拍，还是从它开始。
+  expect((await preview()).opening).toMatchObject({ isUsed: true, use: { fromOpening: true } });
+  await agent.leave();
+});
+
+test('已经从开场图拍过、主人同意取消选用的：候选算可能过期，agent 能照老办法重拍', async () => {
+  context.shot = await writeEnglish({ durationMs: 4000 });
+  await start();
+  await film();
+  expect(lastRequest()?.start).toBeDefined();
+  const agent = await connectAgent(context.studio);
+  const wish = {
+    ...{ scope: { kind: 'scene', id: context.shot.scene.id }, videoModel: 'self-hosted-h3' },
+    remakeExpired: true,
+  };
+  expect((await agent.use('quote', wish)).data).toMatchObject({ canDo: [], alreadyDone: 1 });
+  await agent.use('choose_candidate', {
+    pictures: [{ sceneId: context.shot.scene.id, shot: 1, jobId: null, number: null }],
+    owner_words: '不用那张了，重拍',
+  });
+  const again = await agent.use('quote', wish);
+  expect(again.data.canDo).toHaveLength(1);
+  expect(JSON.stringify(again)).not.toContain('开场图');
+  await agent.leave();
+});
+
 test('agent：报价写着从哪张开始，批准页列出那张图；提了之后换过图的说得出来', async () => {
   const { me, studio } = context;
   await me.setBudget(context.shot.work.id, 1000);
   const agent = await connectAgent(studio);
-  const { opening: seen } = (await agent.use('read_shot', { shotId: context.shot.id })).data;
-  expect(seen).toMatchObject({ number: 1, isUsed: true });
   const wish = {
     scope: { kind: 'scene', id: context.shot.scene.id },
     ...{ fromOpenings: true, videoModel: 'self-hosted-h3' },
   };
   const quoted = await agent.use('quote', wish);
+  expect(quoted.text).toContain('平常禁止画开场图，也禁止从它开始拍');
   expect(quoted.data.canDo[0]).toMatchObject({
     start: '从开场图第 1 张开始',
     warnings: [expect.stringContaining('竖屏的还没有在真的机器上试过')],

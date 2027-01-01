@@ -45,7 +45,9 @@ export function settingRoutes(
       work,
       characters: await readCharacters(db, { workId: work.id }),
       locations: locations.map(toSummary),
-      voices: await readWorkVoices(db, runtime, work.id),
+      voices: await readWorkVoices(db, runtime, work.id, {
+        withoutOpenings: request.agent !== null,
+      }),
     };
   });
 

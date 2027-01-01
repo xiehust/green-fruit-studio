@@ -132,7 +132,9 @@ export function candidateRoutes(
   });
 
   app.get('/api/episodes/:id/progress', async (request): Promise<EpisodeProgress> => {
-    return readEpisodeProgress(db, runtime, idParamsSchema.parse(request.params).id);
+    const { id } = idParamsSchema.parse(request.params);
+    // agent 平常不用开场图，还差什么照老办法说。
+    return readEpisodeProgress(db, runtime, id, { withoutOpenings: request.agent !== null });
   });
 }
 

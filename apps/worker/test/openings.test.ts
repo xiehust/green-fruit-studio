@@ -477,6 +477,7 @@ test('agent：报价、提一份、主人批准才出；对照着看；主人说
   const images = [{ sceneId: story.scene.id, note: '衣服不要反光' }];
   const quoted = await agent.use('quote', { images });
   expect(quoted.text).toContain('镜头 1、2、3 的开场图，每样 1 张，用主人自己的机器画');
+  expect(quoted.text).toContain('平常禁止画开场图');
   expect(quoted.data.pictures[0].openings[0]).toMatchObject({
     ...{ number: 1, people: ['阿栀', '陆沉'], existing: 0, plate: 'front' },
   });
@@ -523,7 +524,10 @@ test('agent：报价、提一份、主人批准才出；对照着看；主人说
     ...{ pictures: [{ ...wish, number: 2 }], owner_words: '就用第一张' },
   });
   expect([wrong.isError, wrong.text]).toEqual([true, expect.stringContaining('对不上')]);
-  await agent.use('choose_candidate', { pictures: [wish], owner_words: '就用第一张' });
+  const picked = await agent.use('choose_candidate', {
+    ...{ pictures: [wish], owner_words: '就用第一张' },
+  });
+  expect(picked.text).toContain('你提交时照旧不用它');
   expect((await read(story)).openings[0]?.chosen).toBe(jobId);
   const [activity] = (await overview(story.work.id)).activities;
   expect(activity).toMatchObject({

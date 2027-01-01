@@ -30,6 +30,10 @@ const batchFields = {
    * 只拍选好开场图的，从它开始（ADR 0035），没有选的不管。照别的图、照老办法拍过的也再拍一个，照现在这张拍过的不拍。
    */
   fromOpenings: z.boolean().default(false),
+  /**
+   * 这一次不用开场图：主人选过的镜头也照老办法拍，他选的那张和镜头上的“从开场图开始”都不动。网页上没有这一项，agent 平常都填。
+   */
+  withoutOpenings: z.boolean().default(false),
   /** 可能过期的也再做一个。不勾的话只列出来，不做。 */
   remakeExpired: z.boolean().default(false),
   /** 每段出几个候选。 */
@@ -45,7 +49,10 @@ const batchFields = {
 export const batchQuoteSchema = z.strictObject(batchFields);
 export type BatchOptions = z.input<typeof batchQuoteSchema>;
 /** 在报价框里选的做法，每一项都有值。 */
-export type BatchChoice = Omit<z.output<typeof batchQuoteSchema>, 'scope' | 'exclude'>;
+export type BatchChoice = Omit<
+  z.output<typeof batchQuoteSchema>,
+  'scope' | 'exclude' | 'withoutOpenings'
+>;
 /** 提交一批。选项要和报价时的一样，再带上报价的指纹；内容、价格或已有的任务变了，就一个都不提交。 */
 export const batchSubmissionSchema = z.strictObject({
   ...batchFields,
@@ -188,6 +195,8 @@ export interface BatchQuote {
   /** 能做的，按先后，包括勾掉的。 */
   items: BatchItem[];
   blocked: BatchBlocked[];
+  /** 选过开场图、本来会从它开始拍，因为 withoutOpenings 没有用的镜头。包括这一次做不了的。 */
+  skippedOpenings: ShotLink[];
   /** 范围里的每一段，不管这一次做不做。 */
   basis: BatchBasis[];
   /** 已经有了、不用做的有几段。 */

@@ -91,7 +91,8 @@ export async function planBatch(
     throw new ApiError(400, 'invalid_input', message);
   }
   const ids = segments.map(({ segmentId }) => segmentId);
-  const contents = await readSegments(db, ids, { videoModel: options.videoModel });
+  const { videoModel, withoutOpenings } = options;
+  const contents = await readSegments(db, ids, { videoModel, withoutOpenings });
   const lines = await quoteLines(
     db,
     runtime,
@@ -140,6 +141,10 @@ export async function planBatch(
       workId,
       items: planned.flatMap(({ item }) => item ?? []),
       blocked: planned.flatMap(({ blocked }) => blocked ?? []),
+      skippedOpenings: planned.flatMap(({ item, blocked }) => {
+        const own = item ?? blocked;
+        return own && contents.get(own.segmentId)?.opening?.isSkipped ? own.shots : [];
+      }),
       basis: segments.flatMap(({ segmentId, shots }) => {
         const content = contents.get(segmentId);
         const model = ownModels.get(segmentId);
