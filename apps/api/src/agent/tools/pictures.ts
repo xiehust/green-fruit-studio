@@ -21,9 +21,9 @@ import { TAGGED, type ToolAnswer } from './tool.ts';
 /** 主人定的：平常不画、不用。网页上的留给他自己用。见 ADR 0034 的“后来”。 */
 export const NO_OPENINGS =
   '平常禁止画开场图，也禁止从它开始拍：小人贴在背景最前面，没有前后遮挡，画出来的人会坐到车头上、悬在椅子外面，视频锁住这一帧跟着错。主人没有在对话里点名要这几个镜头这样做，就不要做，用人物和地点的定稿图拍；他点名了，先把这个毛病告诉他';
-/** 主人以前选过开场图的镜头，平常也会从它开始拍，要先说清。 */
-export const startsFromOpening = (numbers: string) =>
-  `镜头 ${numbers} 选过开场图，会从那张图开始拍。主人点名要这样拍的，填 fromOpenings: true；没有点名的，把毛病告诉他，他同意之后用 choose_candidate 的 pictures 取消选用（jobId 和 number 填 null），再照人物和地点的定稿图拍`;
+/** 主人以前选过开场图的镜头，agent 照老办法拍，不动他选的。 */
+export const skippedOpening = (numbers: string) =>
+  `镜头 ${numbers} 选过开场图，这一次不用它，照人物和地点的定稿图拍，不用为它补别的。选的那张留着，主人自己在网页上拍时还会用`;
 
 const urlOf = (sceneId: string) => `/api/scenes/${sceneId}/pictures`;
 export type PictureWish = {

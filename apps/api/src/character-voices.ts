@@ -38,11 +38,12 @@ async function canSpeak(db: Kysely<Database>): Promise<boolean> {
  * 全部有台词的人，按角色新建的先后。不写 workId 是没有归档的全部作品。
  *
  * 要等标准音的：选的是照标准音说；用的模型能这样说，或者选好了开场图，那只能换成能这样说的模型来拍。配音都配好了的，照配音
- * 也拍得了，不用等，除非正要从开场图开始。
+ * 也拍得了，不用等，除非正要从开场图开始。withoutOpenings 是给 agent 看的：它平常不用开场图。
  */
 async function readSpeakers(
   db: Kysely<Database>,
   workId: string | null,
+  withoutOpenings: boolean,
 ): Promise<Map<string, Speaker[]>> {
   const { rows } = await sql<{
     work_id: string;
@@ -80,7 +81,7 @@ async function readSpeakers(
       const [first] = own;
       if (first?.speaking !== 'own') return [];
       const isDubbed = own.every((row) => row.is_dubbed);
-      const opens = own.some((row) => row.opens);
+      const opens = !withoutOpenings && own.some((row) => row.opens);
       const speaks = findVideoModel(first.video_model)?.speaks === true;
       return (speaks ? opens || !isDubbed : opens && !isDubbed) ? [id] : [];
     }),
@@ -110,9 +111,10 @@ export interface MissingVoices {
 export async function readMissingVoices(
   db: Kysely<Database>,
   workId: string | null = null,
+  { withoutOpenings = false }: { withoutOpenings?: boolean } = {},
 ): Promise<Map<string, MissingVoices>> {
   if (!(await canSpeak(db))) return new Map();
-  const byWork = await readSpeakers(db, workId);
+  const byWork = await readSpeakers(db, workId, withoutOpenings);
   const waiting = [...byWork.values()].flat().filter(({ shots }) => shots.size > 0);
   const approved = await readApprovedVoices(
     db,
@@ -135,9 +137,10 @@ export async function readWorkVoices(
   db: Kysely<Database>,
   runtime: ModelRuntime,
   workId: string,
+  { withoutOpenings = false }: { withoutOpenings?: boolean } = {},
 ): Promise<WorkVoices | null> {
   if (!(await canSpeak(db))) return null;
-  const speakers = (await readSpeakers(db, workId)).get(workId) ?? [];
+  const speakers = (await readSpeakers(db, workId, withoutOpenings)).get(workId) ?? [];
   if (speakers.length === 0) return null;
   const states = await readVoiceStates(
     db,

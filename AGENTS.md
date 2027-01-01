@@ -109,7 +109,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 从数据库读出来的 JSON，字段的先后会变：要比较、要算指纹的先用 `toStable`。
   - 背景取哪一块用 `framePlate`，用到空景的地方都带着 `view`。提示词在 `packages/models/src/opening-prompt.ts`，骨架的英文是试出来的，改了要拿真的机器重新看。
   - 背景是这一场自己的空景时（`isLocation` 为 `false`），光线和天色只照它，提示词另外写明；地点的描述、场里写的光线都不进开场图和从它开始拍的提示词，加了会写光线的内容也要这样分。
-  - agent 平常不能画开场图，也不能从它开始拍，主人点名才行（ADR 0034 的“后来”）。给 agent 的说明、报价和提示里都不劝它做，也不写成“还差开场图”：说法在 `agent/tools/pictures.ts` 的 `NO_OPENINGS`，接口给的提示先过 `quotes.ts` 的 `withoutOpeningAdvice`；主人选过开场图的镜头，没有写明 `fromOpenings` 的 `generate` 不交。网页上照旧。
+  - agent 平常不能画开场图，也不能从它开始拍，主人点名才行（ADR 0034 的“后来”）。给 agent 的说明、报价和提示里都不劝它做，也不写成“还差开场图”：说法在 `agent/tools/pictures.ts`。主人选过开场图的镜头，agent 照老办法拍，不动他选的：读镜头、进展、还差谁的标准音时，接口看到是 agent 就给 `readSegments`、`readMissingVoices` 传 `withoutOpenings`，报价和提交由工具填同名的一项，批准时照着它做。加了会因为开场图变得不一样的读取，也要这样传。网页上照旧。
 - 从选好的开场图开始拍（[ADR 0035](docs/adr/0035-videos-start-from-the-opening.md)）：
   - 能不能、为什么不能、带不带空景，只由 `segments.ts` 的 `planOpening` 算（`content.opening`）。真的要这样拍看 `isUsed`，这时台词只能照标准音说：看缺不缺配音之前先看它，不能催人配音。主人选的记在 `shots` 的 `from_opening` 和 `opening_plate`，不改 `version`。
   - 要发出去的照旧用 `snapshotToFilm`；和存着的哈希比，用 `isSameContent`，不要只比 `snapshot`。快照里有 `opening` 的，比较过没过期时照 `openedOf` 拼现在的那一份。

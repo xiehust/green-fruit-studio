@@ -23,7 +23,11 @@ export const readEpisodeProgress = (
   db: Kysely<Database>,
   runtime: ModelRuntime,
   episodeId: string,
-) => readConsistently(db, (snapshot) => readEpisodeProgressIn(snapshot, runtime, episodeId));
+  options: { withoutOpenings?: boolean } = {},
+) =>
+  readConsistently(db, (snapshot) =>
+    readEpisodeProgressIn(snapshot, runtime, episodeId, undefined, options),
+  );
 
 /**
  * 一集里每个镜头做到了哪一步，以及一共花了多少。要在 readConsistently 里调用。
@@ -34,6 +38,7 @@ export async function readEpisodeProgressIn(
   runtime: ModelRuntime,
   episodeId: string,
   read?: ReadonlyMap<string, SegmentContent>,
+  options: { withoutOpenings?: boolean } = {},
 ): Promise<EpisodeProgress> {
   const shots = await db
     .selectFrom('shots')
@@ -59,7 +64,7 @@ export async function readEpisodeProgressIn(
 
   // 同一段里的镜头一起生成，进展也相同，每段只算一次。
   const segments = [...new Set(shots.map((shot) => shot.segment_id))];
-  const contents = read ?? (await readSegments(db, segments));
+  const contents = read ?? (await readSegments(db, segments, options));
   const stages = await readStages(db, runtime, contents);
   const starts = await readVideoStarts(
     db,

@@ -13,7 +13,11 @@ import { readReferences } from './references.ts';
 import { findWork } from './routes/settings.ts';
 
 /** 顶栏在每个页面都要显示，所以单独读一份，不用读完整的任务和设定。 */
-export async function readWorkSummary(db: Kysely<Database>, id: string): Promise<WorkSummary> {
+export async function readWorkSummary(
+  db: Kysely<Database>,
+  id: string,
+  options: { withoutOpenings?: boolean } = {},
+): Promise<WorkSummary> {
   const work = await findWork(db, id);
   const episodes = await db
     .selectFrom('episodes')
@@ -29,7 +33,7 @@ export async function readWorkSummary(db: Kysely<Database>, id: string): Promise
     .where('status', 'in', [...ACTIVE_STATUSES])
     .where(isNotShelved)
     .execute();
-  const voices = (await readMissingVoices(db, id)).get(id);
+  const voices = (await readMissingVoices(db, id, options)).get(id);
   return {
     work,
     archived: (await readArchivedStates(db, [id])).get(id) ?? null,

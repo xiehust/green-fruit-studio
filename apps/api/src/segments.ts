@@ -182,15 +182,17 @@ export const isSameContent = (
     .flatMap((one) => (opening ? [one, openedOf(one, opening)] : [one]))
     .some((one) => snapshotHash(one) === hash);
 
-export const readSegment = (db: Kysely<Database>, segmentId: string) =>
-  readConsistently(db, (snapshot) => readSegmentIn(snapshot, segmentId));
+type ReadOptions = Parameters<typeof readSegments>[2];
+export const readSegment = (db: Kysely<Database>, segmentId: string, options?: ReadOptions) =>
+  readConsistently(db, (snapshot) => readSegmentIn(snapshot, segmentId, options));
 
 /** 要在 readConsistently 里调用，平常用 readSegment。 */
 export async function readSegmentIn(
   db: Kysely<Database>,
   segmentId: string,
+  options?: ReadOptions,
 ): Promise<SegmentContent> {
-  const content = (await readSegments(db, [segmentId])).get(segmentId);
+  const content = (await readSegments(db, [segmentId], options)).get(segmentId);
   if (!content) throw new ApiError(404, 'not_found', '没有这个生成段');
   return content;
 }
@@ -206,9 +208,12 @@ export async function readSegments(
   segmentIds: readonly string[],
   {
     videoModel,
+    withoutOpenings = false,
   }: {
     /** 这一次统一用的模型，不管各段选的是什么。只影响算出来的结果，不会改掉各段的选择。 */
     videoModel?: string | null | undefined;
+    /** 这一次不用开场图，选过的也照老办法拍。一样不改掉主人选的。 */
+    withoutOpenings?: boolean | undefined;
   } = {},
 ): Promise<Map<string, SegmentContent>> {
   const loaded = await loadSegments(db, segmentIds);
@@ -218,7 +223,7 @@ export async function readSegments(
     sources.map((source) => {
       const model = videoModel ? { own_video_model: videoModel } : {};
       const isOwn = (shot: { segment_id: string }) => shot.segment_id === source.id;
-      return [source.id, assemble({ ...source, ...model }, isOwn)];
+      return [source.id, assemble({ ...source, ...model, withoutOpenings }, isOwn)];
     }),
   );
 }
@@ -380,7 +385,7 @@ async function loadSegments(
   };
   /** isOwn 决定哪些镜头属于这一段。joining 是假如再多一个人出场。 */
   const assemble = (
-    source: (typeof sources)[number],
+    source: (typeof sources)[number] & Pick<SegmentSource, 'withoutOpenings'>,
     isOwn: (shot: { id: string; segment_id: string }) => boolean,
     joining?: Joining,
   ) => {
@@ -437,6 +442,8 @@ interface SegmentSource {
   shots: SegmentShot[];
   /** 段里的镜头中间隔着别的镜头。 */
   isBroken: boolean;
+  /** 见 readSegments。 */
+  withoutOpenings?: boolean;
 }
 
 /** 外键保证引用的东西都在，正常不会用到。 */
@@ -723,7 +730,11 @@ async function readChosenOpenings(
 
 /** 选好的开场图能不能用、怎么用。能不能还看用哪个模型。 */
 function planOpening(
-  { shots, scene_id: sceneId }: Pick<SegmentSource, 'shots' | 'scene_id'>,
+  {
+    shots,
+    scene_id: sceneId,
+    withoutOpenings,
+  }: Pick<SegmentSource, 'shots' | 'scene_id' | 'withoutOpenings'>,
   openings: SegmentRows['openings'],
   videoModel: VideoModel,
 ): OpeningPlan | null {
@@ -738,9 +749,13 @@ function planOpening(
       : videoModel.opensFrom
         ? ''
         : `选好了开场图，可是${videoModel.label} 不能从它开始拍${videoModel.whyNoOpenings ? `：${videoModel.whyNoOpenings}` : ''}。要从它开始，请把视频模型换成“${OPENS_FROM}”`;
+  const isUsed = use.fromOpening && why === '';
   return {
     ...rest,
-    ...{ sceneId, shotId: own.id, use, why, isUsed: use.fromOpening && why === '' },
+    ...{ sceneId, shotId: own.id, use },
+    ...(withoutOpenings
+      ? { isUsed: false, why: '', ...(isUsed ? { isSkipped: true as const } : {}) }
+      : { isUsed, why }),
     plate: {
       mediaId: drawn.plate.mediaId,
       isSent: use.withPlate ?? bringsPlate(own.size, drawn),

@@ -86,8 +86,10 @@ test('主人定的禁止项写在最显眼的地方：不给镜头画开场图�
   expect(examples).toHaveLength(2);
   for (const text of examples) {
     expect(text.length).toBeLessThan(ENGLISH_TEXT_MAX_LENGTH);
+    // 不先写景别，近景会拍成全景。
+    expect(text).toMatch(/^Medium (wide )?shot\. /);
     // 除了称呼没有中文，也没有引号。
-    const rest = text.replaceAll(/林晚|周野|沈青|老何/g, '');
+    const rest = text.replaceAll(/林晚|周野|沈青/g, '');
     expect(rest).toMatch(/^[ -~\n]+$/);
     expect(rest).not.toContain('"');
   }

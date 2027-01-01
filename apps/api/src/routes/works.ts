@@ -116,7 +116,8 @@ export function workRoutes(
   });
 
   app.get('/api/works/:id/summary', async (request): Promise<WorkSummary> => {
-    return readWorkSummary(db, paramsSchema.parse(request.params).id);
+    const { id } = paramsSchema.parse(request.params);
+    return readWorkSummary(db, id, { withoutOpenings: request.agent !== null });
   });
 
   app.patch('/api/works/:id', async (request): Promise<Work> => {

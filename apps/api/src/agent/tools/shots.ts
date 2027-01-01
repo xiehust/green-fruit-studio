@@ -11,7 +11,6 @@ import {
   type EpisodeProgress,
   englishSourceOf,
   moveSounds,
-  type OpeningPreview,
   type Regrouped,
   type RegroupPreview,
   type Scene,
@@ -32,12 +31,11 @@ import {
 import { z } from 'zod';
 import { numbered } from '../../candidate-numbers.ts';
 import { ApiError } from '../../errors.ts';
-import { withoutOpeningAdvice } from '../../quotes.ts';
 import type { Call } from '../call.ts';
 import { readSpokenLines, type UndoDraft } from '../undo.ts';
 import { lineDeliveryInputSchema, toLineDelivery } from './delivery.ts';
 import { edit } from './edit.ts';
-import { startsFromOpening } from './pictures.ts';
+import { skippedOpening } from './pictures.ts';
 import {
   cut,
   describeChanges,
@@ -101,13 +99,6 @@ type Action = z.infer<typeof actionSchema>;
 
 /** 记录里最多列这么多句。 */
 const CHANGES_SHOWN = 40;
-
-/** 选好的开场图：第几张，这一次是不是从它开始，舞台后来变了什么。 */
-const describeOpening = ({ number, isUsed, changes, plate }: OpeningPreview) => ({
-  ...{ number, isUsed },
-  ...(isUsed ? { withPlate: plate.isSent } : {}),
-  ...(changes.length > 0 ? { changedSince: changes } : {}),
-});
 
 export const shotTools: Tool[] = [
   readTool({
@@ -197,8 +188,8 @@ export const shotTools: Tool[] = [
       const names = await readNames(call, shot.work.id);
       const speech = new Map(jobs.lines.map((line) => [line.lineId, line]));
       const notes = [
-        ...(preview.opening?.isUsed ? [startsFromOpening(String(shot.number))] : []),
-        ...withoutOpeningAdvice(preview.notes).map((note) => cut(note, 200)),
+        ...(preview.opening?.isSkipped ? [skippedOpening(String(shot.number))] : []),
+        ...preview.notes.map((note) => cut(note, 200)),
       ];
       return {
         text:
@@ -285,7 +276,7 @@ export const shotTools: Tool[] = [
                 : {}),
             })),
           moreCandidates: Math.max(0, jobs.candidates.length - 8),
-          ...(preview.opening ? { opening: describeOpening(preview.opening) } : {}),
+          ...(preview.opening ? { chosenOpening: preview.opening.number } : {}),
           problems: preview.problems.map((problem) => cut(problem, 200)),
           ...(notes.length > 0 ? { notes: notes.slice(0, 6) } : {}),
           videoModel: preview.modelLabel,

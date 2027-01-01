@@ -293,7 +293,7 @@ export const candidateTools: Tool[] = [
           shot || !own
             ? '用 read_episode 看还有哪些镜头等着选。'
             : pictures.some(({ jobId, shot: number }) => jobId && number !== undefined)
-              ? '选了开场图的镜头，以后会从那张图开始拍。主人只是看看、没有点名要这样拍的，问他要不要取消选用。'
+              ? '主人自己在网页上拍这几个镜头时，会从那张图开始。你提交时照旧不用它，他点名要这样拍，才填 fromOpenings: true。'
               : ''
         }`,
         activity: {

@@ -527,7 +527,7 @@ test('agent：报价、提一份、主人批准才出；对照着看；主人说
   const picked = await agent.use('choose_candidate', {
     ...{ pictures: [wish], owner_words: '就用第一张' },
   });
-  expect(picked.text).toContain('问他要不要取消选用');
+  expect(picked.text).toContain('你提交时照旧不用它');
   expect((await read(story)).openings[0]?.chosen).toBe(jobId);
   const [activity] = (await overview(story.work.id)).activities;
   expect(activity).toMatchObject({

@@ -14,7 +14,10 @@ export function homeRoutes(
 ) {
   app.get('/api/home', async (request): Promise<Home> => {
     const { monthStart } = homeQuerySchema.parse(request.query);
-    return readConsistently(db, (snapshot) => readHome(snapshot, runtime, new Date(monthStart)));
+    const options = { withoutOpenings: request.agent !== null };
+    return readConsistently(db, (snapshot) =>
+      readHome(snapshot, runtime, new Date(monthStart), options),
+    );
   });
 
   app.post('/api/home/dismissals', async (request, reply) => {
