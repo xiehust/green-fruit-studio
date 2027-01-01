@@ -69,6 +69,8 @@ export interface BatchPlace {
     | 'look'
     | 'location'
     | 'character'
+    /** 角色的标准音，id 是作品的编号。 */
+    | 'voice'
     | 'models';
   id: string | null;
 }

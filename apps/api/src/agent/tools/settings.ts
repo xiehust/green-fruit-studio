@@ -4,6 +4,7 @@ import {
   characterChangesSchema,
   describeDelivery,
   IMAGE_PURPOSE_LABELS,
+  lacksVoice,
   locationChangesSchema,
   type Reference,
   type ReferenceSummary,
@@ -12,6 +13,9 @@ import {
   VOICE_GROUP_LABELS,
   type Voice,
   type VoiceDelivery,
+  type VoiceState,
+  type VoiceStep,
+  voiceStepOf,
   type WorkSettings,
 } from '@green-fruit/shared';
 import { z } from 'zod';
@@ -62,6 +66,21 @@ const describeReference = ({ id, name, status, missing, disabledAt }: ReferenceS
   ...(disabledAt ? { disabled: true } : {}),
 });
 
+const VOICE_STEPS: Record<VoiceStep, string> = {
+  pick: '还没有选音色',
+  audition: '选了音色，标准音还没有做，由主人来',
+  make: '标准音还没有做，由主人来',
+  listen: '标准音做好了，等主人听过定稿',
+  ready: '标准音定稿了',
+  remake: '标准音定稿之后换过音色，要主人重做，以前的还用着',
+};
+const describeVoiceStep = (state: VoiceState) => {
+  const step = voiceStepOf(state);
+  return step === 'pick' && state.voiceId
+    ? '选的是模拟的提示音，要换成真的音色'
+    : VOICE_STEPS[step];
+};
+
 export const settingTools: Tool[] = [
   readTool({
     name: 'read_settings',
@@ -83,7 +102,7 @@ export const settingTools: Tool[] = [
       if (characterId) {
         const url = `/api/characters/${characterId}`;
         const character = await call<Character>('GET', url);
-        const { approved, draft } = await call<ReferenceVoices>('GET', `${url}/reference-voice`);
+        const state = await call<ReferenceVoices>('GET', `${url}/reference-voice`);
         return {
           text: '要改的用 save_character，带上 version。',
           data: {
@@ -94,9 +113,7 @@ export const settingTools: Tool[] = [
             aliases: character.aliases,
             appearance: character.appearance,
             voiceId: character.voiceId,
-            standardVoice: approved
-              ? '标准音定稿了'
-              : `标准音${draft ? '做好了，等主人听过定稿' : '还没有，由主人在角色页上做'}`,
+            standardVoice: describeVoiceStep(state),
             delivery: describeDelivery({ ...AUTO_LINE, ...character.delivery }) || '自动',
             looks: character.looks.slice(0, 20).map(describeReference),
             ...voices,
@@ -122,10 +139,19 @@ export const settingTools: Tool[] = [
         };
       }
       if (!workId) throw new ApiError(400, 'invalid_input', '请填 workId，或者其中一个的编号');
-      const { characters, locations } = await call<WorkSettings>(
-        'GET',
-        `/api/works/${workId}/settings`,
-      );
+      const {
+        characters,
+        locations,
+        voices: speakers,
+      } = await call<WorkSettings>('GET', `/api/works/${workId}/settings`);
+      const people = speakers?.people ?? [];
+      const voiceOf = (id: string) => {
+        const found = people.find(({ characterId }) => characterId === id);
+        return found && found.shots + Number(found.approved !== null) > 0
+          ? { standardVoice: describeVoiceStep(found) }
+          : {};
+      };
+      const silent = people.filter(lacksVoice).length;
       const all = [
         ...characters.map(({ id, name, aliases, appearance, looks, disabledAt }) => ({
           characterId: id,
@@ -133,6 +159,7 @@ export const settingTools: Tool[] = [
           aliases,
           appearance: cut(appearance, 60),
           looks: looks.map(describeReference),
+          ...voiceOf(id),
           ...(disabledAt ? { disabled: true } : {}),
         })),
         ...locations.map((location) => {
@@ -149,7 +176,7 @@ export const settingTools: Tool[] = [
         text:
           all.length === 0
             ? '还没有角色和地点。确认剧本时会自动建好，也可以用 save_character 和 save_location 新建。'
-            : '没有写外貌或者描述的，用 save_character、save_location 补上，写完请主人看。',
+            : `没有写外貌或者描述的，用 save_character、save_location 补上，写完请主人看。${silent > 0 ? `还差 ${silent} 个人定稿的标准音，见 standardVoice，有台词的镜头拍不了：只有主人能做，用 show_owner 的 voices 带他去。` : ''}`,
         data: {
           characters: characters.length,
           locations: locations.length,

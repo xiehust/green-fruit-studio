@@ -49,9 +49,11 @@ export const SPEECH_PROVIDER_PORT = port + 101;
 export const SPEECH_KEY = 'sk-minimax-e2e-only-7f3a';
 /** 网页不用登录的一套。 */
 export const OPEN = studioAt('no_sign_in', 110);
+/** 接上了真的音色和自部署的 H3，给角色定音色，见 character-voices.test.ts。只用到 H3 的连接，不连机器。 */
+export const VOICES = studioAt('voices', 120);
 export const STUDIOS = [
   ...[MAIN, MODELS, SPLITTING, HOME, IMAGES],
-  ...[PICKING, SELF_HOSTED, AGENT, SPEECH, OPEN],
+  ...[PICKING, SELF_HOSTED, AGENT, SPEECH, OPEN, VOICES],
 ];
 
 /** 测试文件用 test.use(inStudio(MODELS)) 换到另一套。 */

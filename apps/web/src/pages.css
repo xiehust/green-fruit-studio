@@ -75,6 +75,12 @@
   color: var(--accent-text);
 }
 
+/* 一句提醒，整句能点。 */
+.warn-link {
+  color: var(--warn);
+  text-underline-offset: 3px;
+}
+
 h1:has(.badge) {
   display: flex;
   flex-wrap: wrap;

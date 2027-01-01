@@ -598,7 +598,7 @@ function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentConte
     ...(previz ? { previz } : {}),
   };
   const spoken = lines.length > 0 ? toSpoken(snapshot, shots, rows.voices) : null;
-  const missing = spoken ? findMissing(spoken, rows.voices) : [];
+  const missing = spoken ? findMissing(spoken, rows.voices, source.work_id) : [];
   const opening = planOpening(source, rows.openings, videoModel);
   const wantsOwn =
     lines.length > 0 &&
@@ -788,7 +788,11 @@ function toSpoken(
 const SHOUT_MIN_MS = 1000;
 
 /** 照标准音说还差什么：每个说话的人都要有标准音，每个镜头都要有能用的英文，语气也只能是英文。 */
-function findMissing(spoken: SegmentSnapshot, voices: SegmentRows['voices']): ProblemLink[] {
+function findMissing(
+  spoken: SegmentSnapshot,
+  voices: SegmentRows['voices'],
+  workId: string,
+): ProblemLink[] {
   const { shots } = spoken;
   const [first] = shots;
   const speechless = new Map<string, string>();
@@ -802,7 +806,7 @@ function findMissing(spoken: SegmentSnapshot, voices: SegmentRows['voices']): Pr
   const foreign = shots.filter(({ lines }) => lines.some(({ tone }) => !isEnglish(tone)));
   const { missing } = pickEnglish(spoken);
   return [
-    ...[...speechless].map(([id, text]) => ({ text, kind: 'character' as const, id })),
+    ...[...speechless.values()].map((text) => ({ text, kind: 'voice' as const, id: workId })),
     // 没有写要有什么声音的也能拍，由模型自己来。
     ...missing
       .filter((text) => !text.endsWith(NO_SOUND))

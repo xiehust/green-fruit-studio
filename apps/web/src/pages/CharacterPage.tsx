@@ -1,5 +1,4 @@
 import {
-  ACTIVE_STATUSES,
   ALIAS_SEPARATORS,
   AUTO_LINE,
   type Character,
@@ -23,13 +22,13 @@ import { ButtonLink } from '../ui/Button.tsx';
 import { EmptyState } from '../ui/EmptyState.tsx';
 import { Checkbox, TextField } from '../ui/Field.tsx';
 import { PanelHeader } from '../ui/Panel.tsx';
-import { changesInWork, changesOf, useKeepFresh } from '../useKeepFresh.ts';
+import { changesInWork, useKeepFresh } from '../useKeepFresh.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
-import { usePolling } from '../usePolling.ts';
 import { sameContent, useVersionedForm } from '../useVersionedForm.ts';
 import { UsualDelivery } from '../voices/DeliveryFields.tsx';
 import { ReferenceVoiceSection } from '../voices/ReferenceVoiceSection.tsx';
+import { useVoices } from '../voices/useVoices.ts';
 import { VoiceField, voiceName } from '../voices/VoiceField.tsx';
 import { SettingTile } from './SettingsPage.tsx';
 
@@ -93,20 +92,6 @@ function toChanges(form: CharacterForm, saved: Character) {
     ([field, value]) => !sameContent(value, saved[field as keyof Character]),
   );
   return { changes: Object.fromEntries(changed) };
-}
-
-/** 能选的音色和试听。供应商改了、正在做的试听好了，都会变。 */
-function useVoices(loaded: Voice[]) {
-  const voices = useLatest(loaded, '/api/voices');
-  // 等人处理的不会自己变，在“生成记录”里处理完回来时会再读。
-  const isMaking = voices.latest.some(
-    ({ sample }) => sample?.pending && ACTIVE_STATUSES.includes(sample.pending.status),
-  );
-  usePolling(isMaking ? 'busy' : null, voices.refresh);
-  // 试听可能是在别的作品里点的，所以不看是哪一部。
-  const affects = changesOf('models', ...(isMaking ? (['jobs'] as const) : []));
-  useKeepFresh(voices.read, affects, { loaded });
-  return voices;
 }
 
 function CharacterEditor({ loaded, voices: list }: { loaded: Character; voices: Voice[] }) {

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { TimeSpan } from './timeline.ts';
+import type { VoiceSample } from './voices.ts';
 
 /*
  * 照角色的声音重说，见 ADR 0031。一个角色有一段定稿的标准音，拍好的台词视频照它把话重新说一遍，画面不变，现场声一起
@@ -45,8 +46,12 @@ export interface ReferenceVoiceTake {
   text: string;
   shotNumber: number | null;
 }
-export interface ReferenceVoices {
+/** 一个角色的标准音现在怎么样，不带能挑的配音。角色页和设定页用同一份。 */
+export interface VoiceState {
   characterId: string;
+  voiceId: string | null;
+  /** 选的是真的音色。模拟的提示音做不了标准音，要换一个。 */
+  isRealVoice: boolean;
   /** 现在用着的。 */
   approved: ReferenceVoice | null;
   /** 刚做好、还没有定稿的。 */
@@ -54,10 +59,59 @@ export interface ReferenceVoices {
   /** 选好的音色有没有试听能用，没有时写明为什么。 */
   sample: { mediaId: string; durationMs: number } | null;
   sampleProblem: string;
-  /** 主人后来换过音色，标准音还是以前那个的。 */
+  /** 主人后来换过音色，定稿的标准音还是以前那个的。照样能用。 */
   isVoiceChanged: boolean;
+  /** 刚做好的那一段也是照以前的音色做的，不用听了。 */
+  isDraftOld: boolean;
+}
+export interface ReferenceVoices extends VoiceState {
   takes: ReferenceVoiceTake[];
 }
+/** 设定页“角色的声音”里的一个人。 */
+export interface SpeakerVoice extends VoiceState {
+  name: string;
+  /** 音色的名称。没有选为 null。 */
+  voiceName: string | null;
+  /** 几个镜头等着他的声音才能拍。照配音拍的、已经配好音的不算。 */
+  shots: number;
+  lines: number;
+  /** 选好的真的音色还没有试听。没有选、选的是模拟的，或者已经有试听了，是 null。 */
+  audition: Audition | null;
+}
+/** 给一个音色做试听：多少钱，现在能不能做。同一个音色几个人用的，做一次就都有了。 */
+export interface Audition extends Omit<VoiceSample, 'result'> {
+  /** 现在为什么做不了，例如没有密钥。能做时是空的。 */
+  blocked: string;
+}
+export interface WorkVoices {
+  /** 有镜头要照标准音说。没有时，标准音只在成片页重说台词时用得上，不做也能拍。 */
+  isNeeded: boolean;
+  /** 有台词的角色，按新建的先后。 */
+  people: SpeakerVoice[];
+}
+
+/**
+ * 一个人的标准音到哪一步了。pick：还没有选真的音色；audition：选了，还没有做过试听，要先花几分钱做一次；make：有试听，能做，还没有
+ * 做；listen：做好了，等主人听；ready：正在用；remake：换过音色，要重做，以前那一段照样用着，新的音色不一定有试听。
+ */
+export type VoiceStep = 'pick' | 'audition' | 'make' | 'listen' | 'ready' | 'remake';
+export function voiceStepOf({
+  isRealVoice,
+  approved,
+  draft,
+  sample,
+  isVoiceChanged,
+  isDraftOld,
+}: VoiceState): VoiceStep {
+  if (draft && !isDraftOld) return 'listen';
+  if (approved && !isVoiceChanged) return 'ready';
+  if (!isRealVoice) return 'pick';
+  if (approved) return 'remake';
+  return sample ? 'make' : 'audition';
+}
+/** 还挡着镜头的人：要他的声音，又没有定稿的标准音。 */
+export const lacksVoice = ({ shots, approved }: Pick<SpeakerVoice, 'shots' | 'approved'>) =>
+  shots > 0 && approved === null;
 
 // ---- 自动核对 ----
 

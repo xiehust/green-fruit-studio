@@ -14,6 +14,7 @@ import {
   type WorkPosition,
 } from '@green-fruit/shared';
 import { formatPrice, formatYuan } from '../money.ts';
+import { listNames } from '../voices/words.ts';
 
 /** 首页各处的文字。都由数据拼出，写在一起才好核对口径。 */
 
@@ -157,6 +158,12 @@ export function describeTodo(todo: HomeTodo): TodoWords {
         action: '去定稿',
       };
     }
+    case 'voices':
+      return {
+        title: `${listNames(todo.names, 2)}的音色还没定`,
+        reason: `${todo.shots} 个有台词的镜头等着`,
+        action: '去定音色',
+      };
   }
 }
 

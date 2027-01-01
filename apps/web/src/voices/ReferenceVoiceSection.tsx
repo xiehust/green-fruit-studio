@@ -4,21 +4,25 @@ import {
   type ReferenceVoice,
   type ReferenceVoiceSource,
   type ReferenceVoices,
+  voiceStepOf,
 } from '@green-fruit/shared';
 import { AudioLines, Check } from 'lucide-react';
 import { useId, useRef, useState } from 'react';
 import { api } from '../api.ts';
 import { LoadedView } from '../LoadedView.tsx';
+import { voicesPath } from '../links.ts';
 import { Problem } from '../Problems.tsx';
 import { RefreshProblem } from '../RefreshProblem.tsx';
 import { WavePlayer } from '../shot/WavePlayer.tsx';
-import { Button } from '../ui/Button.tsx';
+import { Badge } from '../ui/Badge.tsx';
+import { Button, ButtonLink } from '../ui/Button.tsx';
 import { Checkbox } from '../ui/Field.tsx';
 import { PanelHeader } from '../ui/Panel.tsx';
 import { useAction } from '../useAction.ts';
 import { changesInWork, useKeepFresh } from '../useKeepFresh.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
+import { STEP_WORDS } from './words.ts';
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} 秒`;
 
@@ -34,9 +38,16 @@ export function ReferenceVoiceSection({
   const { state, reload } = useLoad<ReferenceVoices>(url);
   return (
     <section className="group" aria-labelledby={`voice-${characterId}`}>
-      <PanelHeader title={<span id={`voice-${characterId}`}>标准音</span>} />
+      <PanelHeader
+        title={<span id={`voice-${characterId}`}>定下声音</span>}
+        actions={
+          <ButtonLink to={voicesPath(workId, characterId)} size="small">
+            看全部角色的声音
+          </ButtonLink>
+        }
+      />
       <p className="hint">
-        几秒钟的一段声音，只用来定这个角色的音色。拍好的视频照它把台词重说一遍，前后就像同一个人，在成片页的“声音”里做。换了标准音，照旧的说过的会标出来，不会删。
+        右边选好音色、保存之后，照它做出几秒样本，听过觉得对就定稿。拍的时候这个角色就照这段样本说话，前后像同一个人。别处把它叫“标准音”。换了以后，照以前那段说过的会标出来，不会删。
       </p>
       <LoadedView state={state} reload={reload}>
         {(loaded) => <Editor loaded={loaded} url={url} workId={workId} />}
@@ -48,7 +59,8 @@ export function ReferenceVoiceSection({
 function Editor({ loaded, url, workId }: { loaded: ReferenceVoices; url: string; workId: string }) {
   const { latest, read, refresh, problem } = useLatest(loaded, url);
   useKeepFresh(read, changesInWork(workId, 'settings', 'jobs', 'shots'), { loaded });
-  const { approved, draft, sample, sampleProblem, isVoiceChanged, takes } = latest;
+  const { approved, draft, sample, sampleProblem, isVoiceChanged, isDraftOld, takes } = latest;
+  const step = voiceStepOf(latest);
   const make = useAction();
   const approve = useAction();
   const [chosen, setChosen] = useState<string[]>([]);
@@ -72,12 +84,15 @@ function Editor({ loaded, url, workId }: { loaded: ReferenceVoices; url: string;
   return (
     <>
       <RefreshProblem problem={problem} refresh={refresh} />
+      <p>
+        <Badge tone={step === 'ready' ? 'ok' : 'warn'}>{STEP_WORDS[step]}</Badge>
+      </p>
       {approved ? (
         <div ref={current} tabIndex={-1} className="group">
           <Voice voice={approved} label="正在用的标准音" />
         </div>
       ) : (
-        <p className="muted">还没有定稿的标准音，这个角色的台词还不能重说。</p>
+        <p className="muted">还没有定稿的样本。照标准音说的镜头，要有它才拍得了。</p>
       )}
       {isVoiceChanged && (
         <p className="warning-text">做标准音之后换过音色。要照新的音色说，再做一段、定稿。</p>
@@ -85,6 +100,9 @@ function Editor({ loaded, url, workId }: { loaded: ReferenceVoices; url: string;
       {draft && (
         <div className="group">
           <Voice voice={draft} label="刚做好、还没有定稿的标准音" />
+          {isDraftOld && (
+            <p className="warning-text">这一段是照以前的音色做的。要照现在的，在下面再做一段。</p>
+          )}
           <Problem text={approve.problem} />
           <div className="actions">
             <Button

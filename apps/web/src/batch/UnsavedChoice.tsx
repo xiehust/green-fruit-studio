@@ -14,7 +14,7 @@ const contentOf = (shots: readonly UnsavedShot[]) =>
 
 /** 改了镜头的内容就可能解决的原因。用不了模型之类的，保存了也没有用。 */
 const FIXABLE: readonly BatchPlace['kind'][] = [
-  ...(['shot', 'english', 'speech', 'look', 'character'] as const),
+  ...(['shot', 'english', 'speech', 'look', 'character', 'voice'] as const),
 ];
 /** 现在不能做，但保存之后可能就能做了。已经有任务在做、或者停着的，这一次怎么都不会做。 */
 const mayBeFixed = ({ reasons }: BatchBlocked) =>

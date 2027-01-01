@@ -8,6 +8,7 @@ import {
 } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
 import { isNotShelved, readArchivedStates } from './archive.ts';
+import { readMissingVoices } from './character-voices.ts';
 import { readReferences } from './references.ts';
 import { findWork } from './routes/settings.ts';
 
@@ -28,11 +29,13 @@ export async function readWorkSummary(db: Kysely<Database>, id: string): Promise
     .where('status', 'in', [...ACTIVE_STATUSES])
     .where(isNotShelved)
     .execute();
+  const voices = (await readMissingVoices(db, id)).get(id);
   return {
     work,
     archived: (await readArchivedStates(db, [id])).get(id) ?? null,
     episodes,
     references: await countReferences(db, id),
+    voices: { missing: voices?.names.length ?? 0, shots: voices?.shots ?? 0 },
     scripts: await readScriptSteps(db, id),
     budget: await readBudget(db, id),
     active: activityOf(active),

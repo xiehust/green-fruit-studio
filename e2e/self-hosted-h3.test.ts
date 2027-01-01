@@ -257,8 +257,12 @@ test('照角色的声音重说：先做标准音、听过定稿，再一次重�
   await openSounds();
   const list = page.getByRole('list', { name: '照角色的声音重说' });
   await expect(list).toContainText('还没有定稿的标准音');
-  await list.getByRole('link', { name: '去做标准音' }).click();
-  await expect(page.getByText('还没有定稿的标准音，这个角色的台词还不能重说')).toBeVisible();
+  await list.getByRole('link', { name: '去给角色定音色' }).click();
+  // 直接到设定页那一块。用的是模拟的提示音，做不了样本，能用自己的录音。
+  const speaker = page.getByRole('region', { name: '角色的声音' }).getByRole('listitem');
+  await expect(speaker).toContainText('（模拟的提示音，要换成真的）');
+  await speaker.getByRole('link', { name: '或者用几句配音接成一段' }).click();
+  await expect(page.getByText('还没有定稿的样本')).toBeVisible();
   await page.getByText('或者用几句配音接成一段').click();
   await page.getByRole('checkbox', { name: /末班车，还有七分钟/ }).check();
   await page.getByRole('button', { name: '用这 1 句做一段' }).click();

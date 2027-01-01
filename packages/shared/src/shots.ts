@@ -358,11 +358,12 @@ export interface NameReplacement {
 }
 
 /**
- * 一条问题或提醒要去哪里处理。speech 是镜头页的配音，previz 是白模，english 是给模型看的英文，这几种 id 是镜头的编号。
+ * 一条问题或提醒要去哪里处理。speech 是镜头页的配音，previz 是白模，english 是给模型看的英文，这几种 id 是镜头的编号。voice
+ * 是角色的标准音，在设定页一起做，id 是作品的编号。
  */
 export interface ProblemLink {
   text: string;
-  kind: 'look' | 'location' | 'speech' | 'previz' | 'character' | 'english';
+  kind: 'look' | 'location' | 'speech' | 'previz' | 'voice' | 'english';
   id: string;
 }
 

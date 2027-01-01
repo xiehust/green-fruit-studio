@@ -13,6 +13,7 @@ import {
 import { type MinimaxAccess, readMinimaxAccess } from '@green-fruit/models/minimax';
 import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
+  type Audition,
   type JobStatus,
   MINIMAX_SITE_LABELS,
   MINIMAX_SITES,
@@ -183,6 +184,27 @@ function describeSample(
       ? fingerprintOf(['voice_sample', voiceId, model.model, site, SAMPLE_TEXT, cents])
       : null,
   };
+}
+
+/** 这几个真的音色各做一次试听多少钱，现在能不能做，按音色的编号。 */
+export async function readAuditions(
+  db: Kysely<Database>,
+  runtime: ModelRuntime,
+  voiceIds: readonly string[],
+): Promise<Map<string, Audition>> {
+  if (voiceIds.length === 0) return new Map();
+  const access = await readMinimaxAccess(db, runtime);
+  const samples = await readSamples(db);
+  return new Map(
+    voiceIds.flatMap((id): [string, Audition][] => {
+      const voice = findVoice(id);
+      if (!voice) return [];
+      const blocked = voiceProblem(voice, access);
+      const { result: _, ...sample } = describeSample(id, access, samples.get(id));
+      const fingerprint = blocked ? null : sample.fingerprint;
+      return [[id, { ...sample, fingerprint, blocked: blocked ?? '' }]];
+    }),
+  );
 }
 
 const noSample = (problem: string) => ({ problem, fingerprint: null, job: null });

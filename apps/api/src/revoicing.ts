@@ -624,8 +624,8 @@ function whyNotVoice({
   for (const { number, lines: own } of shots) {
     for (const [at, { characterId }] of own.entries()) {
       if (approved.has(characterId)) continue;
-      const problem = `镜头 ${number} 第 ${at + 1} 句说话的人还没有定稿的标准音，在角色那里做一段、听过定稿`;
-      return { problem, place: { kind: 'character', id: characterId } };
+      const problem = `镜头 ${number} 第 ${at + 1} 句说话的人还没有定稿的标准音，在设定页“角色的声音”里做一段、听过定稿`;
+      return { problem, place: { kind: 'voice', id: content.workId } };
     }
   }
   const mixed = shots.filter(

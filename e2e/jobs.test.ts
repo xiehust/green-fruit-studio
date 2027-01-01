@@ -96,7 +96,7 @@ test('从建镜头到播放视频：定稿、写台词、配音、看报价、�
   await expect(page.getByText('还没有设置预算上限')).toHaveCount(0);
   await expect(page).toHaveURL(shotPage);
   await openStep(page, '设定');
-  await page.getByRole('link', { name: '阿栀' }).click();
+  await page.getByRole('link', { name: '阿栀', exact: true }).click();
   await choose(page.getByLabel('音色'), 1);
   await save(page);
   await expect(page.getByRole('status')).toHaveText('已保存');

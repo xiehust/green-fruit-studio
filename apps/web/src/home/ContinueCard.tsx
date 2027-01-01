@@ -9,7 +9,7 @@ import {
 import { ArrowRight, CircleAlert, CircleCheck } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { Link } from 'react-router';
-import { attentionPath, canvasPath } from '../links.ts';
+import { attentionPath, canvasPath, voicesPath } from '../links.ts';
 import { VideoThumb } from '../MediaPlayer.tsx';
 import { formatYuan, SIMULATED_NOTE } from '../money.ts';
 import { STEPS } from '../shell/steps.ts';
@@ -22,6 +22,7 @@ import { findStop } from './words.ts';
 export function ContinueCard({ latest }: { latest: LatestEpisode }) {
   const { episode, summary, progress, shots, coverId } = latest;
   const { shotId, jobId, waiting, text } = findStop(latest);
+  const { voices } = summary;
   const here = canvasPath(episode.id);
   const target =
     (waiting && attentionPath(summary.work.id, waiting)) ??
@@ -57,6 +58,13 @@ export function ContinueCard({ latest }: { latest: LatestEpisode }) {
               </Link>
             </h2>
             <p>{text}</p>
+            {voices.missing > 0 && !summary.archived && (
+              <p>
+                <Link to={voicesPath(summary.work.id)} className="warn-link">
+                  还差 {voices.missing} 个人的音色没定，{voices.shots} 个有台词的镜头等着
+                </Link>
+              </p>
+            )}
           </div>
           <ButtonLink to={target} variant="primary" icon={ArrowRight} className="icon-end">
             继续

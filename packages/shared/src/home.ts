@@ -191,6 +191,12 @@ export type HomeTodo = { work: { id: string; name: string } } & (
       references: { kind: ReferenceKind; id: string; name: string }[];
       shots: number;
     }
+  | {
+      /** 说话的人还没有定稿的标准音，照标准音说的镜头拍不了。 */
+      kind: 'voices';
+      names: string[];
+      shots: number;
+    }
 );
 
 export type ActiveJob = Pick<

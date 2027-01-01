@@ -9,6 +9,7 @@ import {
   type ReferenceVoiceSource,
   type ReferenceVoices,
   type ReferenceVoiceTake,
+  type VoiceState,
 } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
 import { anyOf } from './any-of.ts';
@@ -47,37 +48,63 @@ export async function readReferenceVoices(
   characterId: string,
 ): Promise<ReferenceVoices> {
   const character = await findSpeaker(db, characterId);
+  const state = (await readVoiceStates(db, [character])).get(characterId);
+  if (!state) throw new Error('没有读到这个角色的标准音');
+  return { ...state, takes: await readTakes(db, characterId) };
+}
+
+/** 几个角色的标准音各到哪一步了，一次读完。 */
+export async function readVoiceStates(
+  db: Kysely<Database>,
+  characters: readonly { id: string; voice_id: string | null }[],
+): Promise<Map<string, VoiceState>> {
   const rows = await db
     .selectFrom('reference_voices as voice')
     .innerJoin('media_files as media', 'media.id', 'voice.media_id')
     .select(['voice.id', 'voice.media_id', 'voice.source', 'voice.created_at', 'voice.approved_at'])
-    .select('media.duration_ms')
-    .where('voice.character_id', '=', characterId)
+    .select(['media.duration_ms', 'voice.character_id'])
+    .where('voice.character_id', '=', anyOf(characters.map(({ id }) => id)))
     .orderBy('voice.id', 'desc')
     .execute();
-  const [latest] = rows;
-  const approved = rows
-    .filter(({ approved_at }) => approved_at)
-    .toSorted((a, b) => Number(b.approved_at) - Number(a.approved_at))[0];
+  const made = Map.groupBy(rows, (row) => row.character_id);
+  const samples = await readUsableSamples(
+    db,
+    characters.flatMap(({ voice_id }) => voice_id ?? []),
+  );
   const toVoice = (row: (typeof rows)[number]): ReferenceVoice => ({
     ...{ id: row.id, mediaId: row.media_id, durationMs: row.duration_ms ?? 0 },
     source: row.source.kind,
     createdAt: row.created_at.toISOString(),
     approvedAt: row.approved_at?.toISOString() ?? null,
   });
-  const sample = await findSample(db, character.voice_id);
-  return {
-    characterId,
-    approved: approved ? toVoice(approved) : null,
-    // 定稿之后，以前做的都不用再看。
-    draft: latest && !latest.approved_at ? toVoice(latest) : null,
-    ...('problem' in sample
-      ? { sample: null, sampleProblem: sample.problem }
-      : { sample: { mediaId: sample.mediaId, durationMs: sample.durationMs }, sampleProblem: '' }),
-    isVoiceChanged:
-      approved?.source.kind === 'sample' && approved.source.voiceId !== character.voice_id,
-    takes: await readTakes(db, characterId),
-  };
+  return new Map(
+    characters.map(({ id, voice_id }): [string, VoiceState] => {
+      const own = made.get(id) ?? [];
+      const [latest] = own;
+      const approved = own
+        .filter(({ approved_at }) => approved_at)
+        .toSorted((a, b) => Number(b.approved_at) - Number(a.approved_at))[0];
+      // 定稿之后，以前做的都不用再看。
+      const draft = latest && !latest.approved_at ? latest : null;
+      /** 照试听做的，后来又换了音色。挑配音接成的和音色没有关系。 */
+      const isOld = (row: (typeof rows)[number] | null | undefined) =>
+        row?.source.kind === 'sample' && row.source.voiceId !== voice_id;
+      const sample = sampleOf(voice_id, samples);
+      return [
+        id,
+        {
+          ...{ characterId: id, voiceId: voice_id },
+          isRealVoice: voice_id !== null && findVoice(voice_id)?.simulated === false,
+          approved: approved ? toVoice(approved) : null,
+          draft: draft ? toVoice(draft) : null,
+          ...('problem' in sample
+            ? { sample: null, sampleProblem: sample.problem }
+            : { sample, sampleProblem: '' }),
+          ...{ isVoiceChanged: isOld(approved), isDraftOld: isOld(draft) },
+        },
+      ];
+    }),
+  );
 }
 
 async function findSpeaker(db: Kysely<Database>, id: string) {
@@ -90,30 +117,40 @@ async function findSpeaker(db: Kysely<Database>, id: string) {
   return row;
 }
 
-/** 选好的音色念的那一句试听，全部作品共用。 */
-async function findSample(
+type Sample = { mediaId: string; durationMs: number };
+/** 这几个音色做好的试听，按音色的编号。试听全部作品共用。 */
+async function readUsableSamples(
   db: Kysely<Database>,
-  voiceId: string | null,
-): Promise<{ mediaId: string; durationMs: number } | { problem: string }> {
-  const voice = voiceId === null ? undefined : findVoice(voiceId);
-  if (!voice) return { problem: '还没有选音色' };
-  if (voice.simulated) return { problem: '选的是模拟的提示音，不是说话声，不能做标准音' };
-  const row = await db
+  voiceIds: readonly string[],
+): Promise<Map<string, Sample>> {
+  const rows = await db
     .selectFrom('jobs')
     .innerJoin('job_files as file', (join) =>
       join.onRef('file.job_id', '=', 'jobs.id').on('file.role', '=', 'result'),
     )
     .innerJoin('media_files as media', 'media.id', 'file.media_id')
     .select(['media.id', 'media.duration_ms'])
+    .select(sql<string>`jobs.input ->> 'voiceId'`.as('voice_id'))
     .where('jobs.kind', '=', 'voice_sample')
     .where('jobs.status', '=', 'succeeded')
-    .where(sql<string>`jobs.input ->> 'voiceId'`, '=', voice.id)
-    .orderBy('jobs.created_at', 'desc')
-    .limit(1)
-    .executeTakeFirst();
-  return row
-    ? { mediaId: row.id, durationMs: row.duration_ms ?? 0 }
-    : { problem: '这个音色还没有做过试听，先在“音色”那里做一次' };
+    .where(sql<boolean>`jobs.input ->> 'voiceId' = any(${[...voiceIds]}::text[])`)
+    // 后做的盖掉先做的。
+    .orderBy('jobs.created_at')
+    .execute();
+  return new Map(
+    rows.map((row) => [row.voice_id, { mediaId: row.id, durationMs: row.duration_ms ?? 0 }]),
+  );
+}
+
+/** 能不能用选好的音色的试听来做，不能时写明为什么。 */
+function sampleOf(
+  voiceId: string | null,
+  samples: ReadonlyMap<string, Sample>,
+): Sample | { problem: string } {
+  const voice = voiceId === null ? undefined : findVoice(voiceId);
+  if (!voice) return { problem: '还没有选音色' };
+  if (voice.simulated) return { problem: '选的是模拟的提示音，不是说话声，不能做标准音' };
+  return samples.get(voice.id) ?? { problem: '这个音色还没有做过试听，先在“音色”那里做一次' };
 }
 
 /** 这个角色真的配音和上传的录音，每句台词最新的几条都算。 */
@@ -204,7 +241,7 @@ async function sourceFiles(
   source: ReferenceVoiceSource,
 ): Promise<string[]> {
   if (source.kind === 'sample') {
-    const sample = await findSample(db, voiceId);
+    const sample = sampleOf(voiceId, await readUsableSamples(db, voiceId ? [voiceId] : []));
     if ('problem' in sample) throw new ApiError(409, 'not_ready', sample.problem);
     return [sample.mediaId];
   }

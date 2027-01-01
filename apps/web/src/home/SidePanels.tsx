@@ -22,6 +22,7 @@ import {
   History,
   Lock,
   type LucideIcon,
+  Mic,
   Wallet,
 } from 'lucide-react';
 import { Link } from 'react-router';
@@ -63,6 +64,8 @@ function lookOf(todo: HomeTodo): { icon: LucideIcon; tone: 'bad' | 'warn' } {
       return { icon: History, tone: 'warn' };
     case 'unapproved':
       return { icon: Lock, tone: 'warn' };
+    case 'voices':
+      return { icon: Mic, tone: 'warn' };
   }
 }
 

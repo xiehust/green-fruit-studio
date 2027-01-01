@@ -13,7 +13,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { AgentCanWriteSounds } from '../agent/AgentSetup.tsx';
 import { ApiFailure, api } from '../api.ts';
-import { recordPath, shotPagePath, writeSoundPath } from '../links.ts';
+import { recordPath, shotPagePath, voicesPath, writeSoundPath } from '../links.ts';
 import { Problem } from '../Problems.tsx';
 import { Badge, type Tone } from '../ui/Badge.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -331,8 +331,8 @@ function Place({ workId, item }: { workId: string; item: SoundItem }) {
   if (place?.kind === 'location' && place.id) {
     return <Link to={`/locations/${place.id}`}>去写</Link>;
   }
-  if (place?.kind === 'character' && place.id) {
-    return <Link to={`/characters/${place.id}`}>去做标准音</Link>;
+  if (place?.kind === 'voice' && place.id) {
+    return <Link to={voicesPath(place.id)}>去给角色定音色</Link>;
   }
   const [first] = shots;
   if (kind === 'voice' && place && first) {

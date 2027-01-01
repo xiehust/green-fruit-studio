@@ -163,7 +163,7 @@ test('写齐了就不用配音：画面和声音一次拍出来，照标准音�
   ]);
   expect(before.links).toEqual(
     expect.arrayContaining([
-      expect.objectContaining({ kind: 'character', id: characterId }),
+      expect.objectContaining({ kind: 'voice', id: context.shot.work.id }),
       expect.objectContaining({ kind: 'english', id: context.shot.id }),
     ]),
   );

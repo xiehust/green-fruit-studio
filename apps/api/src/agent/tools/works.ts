@@ -42,6 +42,7 @@ const TODO_TEXT: Record<Exclude<HomeTodo['kind'], 'job'>, string> = {
   to_select: '有镜头等着选用候选',
   expired: '有镜头的画面可能过期了',
   unapproved: '镜头用到的造型或地点还没有定稿',
+  voices: '有说话的人还没有定稿的标准音，镜头拍不了，由主人在设定页上听过定稿',
 };
 
 const describeTodo = (todo: HomeTodo): string => {
@@ -64,7 +65,7 @@ const WORK_LABELS = {
 const fields = newWorkInputSchema.shape;
 
 const TARGETS =
-  '打开哪里和要填的编号。work（workId）：作品设置，填预算；script（workId、scriptEpisodeId）：剧本页；settings（workId）：角色和地点；character、look、location（id）：其中一个；episode（episodeId，可加 shotId）：画布；shot（shotId）：分镜页；previz（shotId）：它的白模；stage（id）：一场的舞台，顶栏上也有；final（episodeId）：成片页；jobs（workId）：生成记录；approval（id）：等他批准的一份';
+  '打开哪里和要填的编号。work（workId）：作品设置，填预算；script（workId、scriptEpisodeId）：剧本页；settings（workId）：角色和地点；voices（workId）：定标准音；character、look、location（id）；episode（episodeId，可加 shotId）：画布；shot（shotId）：分镜页；previz（shotId）：它的白模；stage（id）：一场的舞台；final（episodeId）：成片页；jobs（workId）：生成记录；approval（id）：等他批准的一份';
 
 /** 剧本页看的是哪一集剧本，只写在地址里。 */
 function describeViewing(viewing: Viewing | null) {
@@ -204,6 +205,7 @@ export const workTools: Tool[] = [
             until: allowance.expiresAt,
           },
           approvedReferences: summary.references,
+          ...(summary.voices.missing > 0 ? { lackStandardVoice: summary.voices } : {}),
           scriptEpisodes: pageOf(steps, 1, 2500).items,
           moreScriptEpisodes: steps.length - pageOf(steps, 1, 2500).items.length,
           episodes: pageOf(
@@ -224,7 +226,7 @@ export const workTools: Tool[] = [
     name: 'save_work',
     title: '新建或修改作品',
     description:
-      '不填 workId 是新建，先问清名称、横屏还是竖屏（建好后不能改）、二维、三维还是真人。填了是修改，version 用 read_work 读，只填要改的。预算上限和真实的视频模型只能由主人在网页上设。归档只填 archived。删除只能由主人自己在网页的“已归档”里做。',
+      '不填 workId 是新建，先问清名称、横屏还是竖屏（建好后不能改）、二维、三维还是真人。填了是修改，version 用 read_work 读，只填要改的。预算上限和真实的视频模型只能由主人在网页上设。归档只填 archived。删除只能由主人在网页的“已归档”里做。',
     input: z.strictObject({
       workId: z.uuid().optional(),
       version: z.int().positive().optional().describe('修改时必填'),
@@ -233,7 +235,7 @@ export const workTools: Tool[] = [
       styleType: z.enum(STYLE_TYPES).optional().describe('新建时必填，anime 二维，anime_3d 三维'),
       styleDescription: fields.styleDescription
         .optional()
-        .describe('整部作品统一的画风，例如“赛璐璐，低饱和的夜景”'),
+        .describe('整部作品统一的画风，例如“赛璐璐，夜景多”'),
       archived: z
         .boolean()
         .optional()
