@@ -3,22 +3,21 @@ import { BaseSequencer, type TestSpecification } from 'vitest/node';
 
 /**
  * 特别慢的测试文件在 CI 上要多少秒。只影响怎么分份，不准也不会漏掉测试。
- * 有一份明显比别的慢时，照 CI 日志更新。一个文件不能拆到两份里，所以它自己就不能太慢：超过三分钟的拆成两个文件。
+ * 有一份明显比别的慢时，照 CI 日志更新。一个文件不能拆到两份里，所以它自己就不能太慢：超过四分钟的拆成两个文件。
  */
 const SLOW_FILES: Record<string, number> = {
   'apps/worker/test/magi-2-batch.test.ts': 226,
+  'apps/cli/test/update-rollback.test.ts': 215,
+  'apps/cli/test/update-interrupted.test.ts': 205,
   'apps/cli/test/update.test.ts': 183,
   'apps/cli/test/releases.test.ts': 161,
   'apps/cli/test/package.test.ts': 157,
-  'apps/cli/test/update-interrupted.test.ts': 156,
-  'apps/cli/test/update-rollback.test.ts': 156,
   'apps/worker/test/revoicing.test.ts': 153,
   'apps/worker/test/location-sound.test.ts': 147,
-  'apps/worker/test/magi-2.test.ts': 131,
+  'apps/worker/test/magi-2.test.ts': 135,
   'apps/worker/test/exports.test.ts': 124,
   'apps/cli/test/backup.test.ts': 123,
   'apps/worker/test/results.test.ts': 122,
-  'apps/worker/test/magi-2-fetch.test.ts': 120,
   'apps/worker/test/results-received.test.ts': 117,
   'apps/worker/test/native-lines.test.ts': 110,
   'apps/cli/test/import.test.ts': 107,
@@ -28,6 +27,7 @@ const SLOW_FILES: Record<string, number> = {
   'apps/worker/test/openings.test.ts': 90,
   'apps/api/test/candidates.test.ts': 89,
   'apps/worker/test/minimax-speech.test.ts': 87,
+  'apps/worker/test/magi-2-fetch.test.ts': 80,
   'apps/api/test/rescripts.test.ts': 74,
   'apps/cli/test/run.test.ts': 71,
   'apps/worker/test/self-hosted-offline.test.ts': 71,

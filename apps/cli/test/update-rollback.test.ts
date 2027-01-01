@@ -1,12 +1,15 @@
 import { join } from 'node:path';
 import { vi } from 'vitest';
 import { browserOf, pidsOf } from '../../../test/support/gfs.ts';
+import { KEY, readyToSubmit } from '../../../test/support/magi-home.ts';
+import { startSandAi } from '../../../test/support/sand-ai.ts';
 import {
   addWork,
   leftIn,
   lookOf,
   makeNew,
   OLD,
+  own,
   put,
   replaceIn,
   replacePage,
@@ -66,3 +69,43 @@ test.concurrent.for(BROKEN)(
     expect(leftIn(home).filter((one) => !one.startsWith('data-failed-update'))).toEqual(['data']);
   },
 );
+
+test.concurrent('排队的真实任务：后台没有启动过就换回来的，照旧排队；启动过的，改成状态不明', async ({
+  oldHome,
+  expect,
+}) => {
+  const home = await oldHome();
+  const fake = await startSandAi({ key: KEY });
+  try {
+    await own(home, 'stop');
+    const { me, shot } = await readyToSubmit(home, fake, () => own(home, 'start'));
+    fake.next('create', ({ reply }) =>
+      reply(400, { code: 'insufficient_credits', message: '', details: {} }),
+    );
+    const job = await me.submitVideo(shot);
+    await vi.waitUntil(async () => (await me.readJob(job.id)).problem.includes('余额'), {
+      timeout: 40_000,
+    });
+    const created = fake.count('create');
+
+    const badWeb = await makeNew('queued-web', (root) => replacePage(root, ''));
+    const first = await tryOwn(home, 'update', badWeb, '--yes');
+    expect([first.code, first.output]).toEqual([1, expect.not.stringContaining('状态不明')]);
+    expect((await me.readJob(job.id)).status).toBe('queued');
+
+    const badWorker = await makeNew('queued-worker', (root) =>
+      put(join(root, 'apps/worker/src/main.ts'), "throw new Error('后台坏了');"),
+    );
+    const second = await tryOwn(home, 'update', badWorker, '--yes');
+    expect([second.code, second.output]).toEqual([
+      1,
+      expect.stringContaining('有 1 个真实任务还没有交给供应商'),
+    ]);
+    expect((await me.readJob(job.id)).status).toBe('unknown');
+    const [aside] = leftIn(home).filter((name) => name.startsWith('data-failed-update'));
+    expect(second.output).toContain(join(home.root, aside ?? '没有'));
+    expect(fake.count('create')).toBe(created);
+  } finally {
+    await fake.stop();
+  }
+});
