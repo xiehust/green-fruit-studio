@@ -260,7 +260,7 @@ test('照角色的声音重说：先做标准音、听过定稿，再一次重�
   await list.getByRole('link', { name: '去给角色定音色' }).click();
   // 直接到设定页那一块。用的是模拟的提示音，做不了样本，能用自己的录音。
   const speaker = page.getByRole('region', { name: '角色的声音' }).getByRole('listitem');
-  await expect(speaker).toContainText('选的是模拟的提示音');
+  await expect(speaker).toContainText('（模拟的提示音，要换成真的）');
   await speaker.getByRole('link', { name: '或者用几句配音接成一段' }).click();
   await expect(page.getByText('还没有定稿的样本')).toBeVisible();
   await page.getByText('或者用几句配音接成一段').click();

@@ -466,7 +466,7 @@ function Speaker({
               听过了，定稿
             </Button>
           )}
-          {step === 'audition' && !isBusy && (
+          {(step === 'audition' || (needsPick && voiceName)) && !isBusy && (
             <Link to={`/characters/${characterId}`} className="muted">
               或者用几句配音接成一段
             </Link>
