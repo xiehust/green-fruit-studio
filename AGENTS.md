@@ -106,6 +106,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 过期靠 `OpeningSnapshot` 和 `compareOpenings`。开场图用到了新的东西，要加进这两处，说得出是哪样变了。选用（`picture_choices`）只增不改，记着选的时候是什么样。
   - 从数据库读出来的 JSON，字段的先后会变：要比较、要算指纹的先用 `toStable`。
   - 背景取哪一块用 `framePlate`，用到空景的地方都带着 `view`。提示词在 `packages/models/src/opening-prompt.ts`，骨架的英文是试出来的，改了要拿真的机器重新看。
+  - 背景是这一场自己的空景时（`isLocation` 为 `false`），光线和天色只照它，提示词另外写明；地点的描述、场里写的光线都不进开场图和从它开始拍的提示词，加了会写光线的内容也要这样分。
 - 从选好的开场图开始拍（[ADR 0035](docs/adr/0035-videos-start-from-the-opening.md)）：
   - 能不能、为什么不能、带不带空景，只由 `segments.ts` 的 `planOpening` 算（`content.opening`）。真的要这样拍看 `isUsed`，这时台词只能照标准音说：看缺不缺配音之前先看它，不能催人配音。主人选的记在 `shots` 的 `from_opening` 和 `opening_plate`，不改 `version`。
   - 要发出去的照旧用 `snapshotToFilm`；和存着的哈希比，用 `isSameContent`，不要只比 `snapshot`。快照里有 `opening` 的，比较过没过期时照 `openedOf` 拼现在的那一份。
@@ -237,7 +238,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
     - 额度（`agent/allowances.ts`，[ADR 0023](docs/adr/0023-allowance-approves-on-the-spot.md)）是当场替主人批准那一份，不另走一条花钱的路。用掉多少只从任务加总，不存。给、改、收回和花之前都先 `lockWork`，锁住之后再读还剩多少。只管新的提交。
     - 批准、不批准、给额度、改和收回的接口只登记在网页那一份（`approvalRoutes` 和 `allowanceRoutes`），不要挪进 `addRoutes`。
   - 成片的三个工具在 `tools/final.ts`：还差什么和改了什么的说法都在 `packages/shared/src/final-words.ts`，和网页同一份，只有编号和个数的才写进 `text`。关掉“AI 生成”由 `gate.ts` 拦，工具里没有这一项。它开始的导出用那一步的编号做 `requestId`，让它停下时靠这个找出来（`agent/exports.ts`）。
-  - 看候选用 `contact-sheets.ts` 拼成一张图，图里不写字，哪一行是什么由文字说明。和候选有关的回答和参数都带网页上的编号，用 `numbered` 算（按生成的先后），选用时用 `requireNumber` 和 `jobId` 核对，不然主人说“用候选 2”会选错。
+  - 看候选用 `contact-sheets.ts` 拼成一张图（空景和开场图的在 `routes/scene-pictures.ts`）。每一格是哪一张，由 `composeSheet` 写在画面上面的一条里，不挡住画面，编号旁边的文字里带 `jobId`：只用文字说“第几行是第几张”，agent 真的认反过。图里、文字里和 `data` 里都照编号从小到大排；图里看得到的，`data` 或文字里都要有它的 `jobId`。和候选有关的回答和参数都带网页上的编号，用 `numbered` 算（按生成的先后），选用时用 `requireNumber` 和 `jobId` 核对，不然主人说“用候选 2”会选错。
   - 改回去走 `undo.ts`：核对保存编号还是不是 agent 写完的那一次，不是就说明，不硬改。凡是会删掉东西的，先在 `lockUndone` 里把会动到的锁住，再看主人有没有在上面加过任何东西，加过就不删：能在上面加的新内容，都要算进 `readState`。自己建了哪些、改了什么，由写的那个接口返回，不比较前后两次读到的，中间可能有别人写的。那里的几种办法存在数据库里，只能加，不能改意思。
   - 新加的表照别的表一样，在迁移里调用 `watch_changes`，类别用 `agent`；右边一栏和“去看”靠它马上更新，不定时读取。主人在看哪里由 `viewing.ts` 记在内存里，只在 `studio_status` 里给，而且只给主人自己的。
   - 插件在 `plugins/green-fruit`，Claude Code 和 Codex 用同一份。里面有两个 skill：`green-fruit-novel` 把小说改成剧本，到存进 studio 为止；`green-fruit-studio` 从剧本往后做。两份的 `description` 要分得清谁先谁后，改了其中一份就把另一份也看一遍。`SKILL.md` 只写怎样做、什么时候停下来等主人，细节放 `references`，怎样调用写在工具自己的说明里，不写两遍；每次改了插件，`plugin.json` 的 `version` 要加，不然更新不会生效。`.mcp.json` 里不写 `${…}`，Codex 不展开它；接不上时由那段 `sh` 自己回答为什么，靠 `apps/cli/src/mcp.ts` 在不在认出旧版，所以这个文件不能改名。Codex 只等 MCP 服务一秒，慢的电脑光启动 Node 就不止，所以 `gfs mcp` 先由 `mcp.sh` 应答 Codex 的头两问，再换成 Node：回答是打包时真的问一遍存下的，`mcp.sh` 里不拼别的内容，只认 Codex 的写法和一个协议版本。`test/agents` 里的 Codex 换了版本，写法或协议变了，那里的测试会不过，因为给它的 Node 故意慢 3 秒，要照新的改。Node 那边，`gfs mcp` 在 `main.ts` 里单独走，不加载别的命令；用旧协议的，`mcp.ts` 先自己应答“你好”和工具清单（读 `agent-tools.jsonl`），答完才加载 MCP 的程序库，由 `mcp-server.ts` 接手，所以 `mcp.ts` 里不能导入任何程序库；改了工具之后，用 `npx vitest run apps/cli/test/mcp.test.ts -u` 重新生成 `agent-tools.jsonl`。改了工具、插件或 `gfs mcp`，先 `npm ci --prefix test/agents`，再跑 `npm run test:agents`：它用真的两家接假的模型，从剧本做到导出。新的命令和设置也写进 `docs/install.md`，网页上的在 `AgentSetup.tsx`。

@@ -196,6 +196,8 @@ test('放着时别处改了时长：停下来，换上新的，写明为什么�
 test('上传音乐：马上用上，从选的地方开始放，和配音一起响；用着的不能删，换下来再删', async ({
   page,
 }) => {
+  // 要真的放 5 秒，又要先等别的测试也在用的后台做好视频，平常就要二十几秒。
+  test.slow();
   await watchPlayback(page);
   const { episodeId } = await buildEpisode(page, '成片音乐', PLAN);
   await page.goto(`/episodes/${episodeId}/final`);

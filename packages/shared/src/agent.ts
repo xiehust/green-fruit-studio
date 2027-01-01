@@ -172,7 +172,7 @@ export const agentName = (client: string): string => AGENT_NAMES[client.toLowerC
 export interface ContactSheet {
   contentType: 'image/jpeg';
   base64: string;
-  /** 从上到下，每一行是什么。 */
+  /** 从上到下，每一行是什么。候选的编号也写在每一格上面。 */
   rows: string[];
   /** 没有放进来的，和为什么。 */
   notes: string[];

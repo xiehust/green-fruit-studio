@@ -151,7 +151,10 @@ export function openedOf(
   { previz, names, ...rest }: SegmentSnapshot,
   { jobId, number, mediaId, people, plate }: OpeningPlan,
 ): SegmentSnapshot {
-  const opening = { jobId, number, mediaId, people, plate: plate.isSent ? plate.mediaId : null };
+  const opening = {
+    ...{ jobId, number, mediaId, people, plate: plate.isSent ? plate.mediaId : null },
+    ...(plate.isOwn ? { hasOwnPlate: true as const } : {}),
+  };
   return { ...rest, opening, names };
 }
 type Filmable = Pick<SegmentContent, 'snapshot' | 'spoken' | 'speaking' | 'opening'>;
@@ -658,6 +661,8 @@ const ONLY_OWN =
 interface ChosenOpening extends Pick<OpeningPlan, 'jobId' | 'number' | 'mediaId' | 'people'> {
   use: OpeningUse;
   drawn: OpeningSnapshot;
+  /** 画的时候背景是这一场自己的空景。 */
+  hasOwnPlate: boolean;
 }
 
 /** 各个镜头现在选好的开场图，和主人选的怎么用。没有选的不在里面。 */
@@ -684,6 +689,14 @@ async function readChosenOpenings(
     )
     .select(['jobs.id', 'jobs.opening_shot_id as shot_id', 'file.media_id'])
     .select(sql<OpeningSnapshot | null>`jobs.input -> 'opening'`.as('drawn'))
+    // 空景是任务出的图；地点的定稿图不是这样来的。
+    .select(
+      sql<boolean>`exists (
+        select from job_files as drawn join jobs as plate on plate.id = drawn.job_id
+          where drawn.media_id = (jobs.input #>> '{opening,plate,mediaId}')::uuid
+            and drawn.role = 'result' and plate.image_target = 'plate'
+      )`.as('has_own_plate'),
+    )
     .where('jobs.opening_shot_id', '=', anyOf(choices.flatMap((row) => row.shot_id ?? [])))
     .where('jobs.status', '=', 'succeeded')
     .orderBy('jobs.created_at')
@@ -696,6 +709,7 @@ async function readChosenOpenings(
     if (!row?.drawn || !shot) continue;
     found.set(shotId, {
       ...{ jobId: row.id, number: index + 1, mediaId: row.media_id, drawn: row.drawn },
+      hasOwnPlate: row.has_own_plate,
       people: row.drawn.people.map(({ characterId }) => characterId),
       use: { fromOpening: shot.from_opening, withPlate: shot.opening_plate },
     });
@@ -712,7 +726,7 @@ function planOpening(
   const own = shots.find(({ id }) => openings.has(id));
   const chosen = own && openings.get(own.id);
   if (!own || !chosen) return null;
-  const { drawn, use, ...rest } = chosen;
+  const { drawn, use, hasOwnPlate, ...rest } = chosen;
   const why = !use.fromOpening
     ? ''
     : shots.length > 1
@@ -726,6 +740,7 @@ function planOpening(
     plate: {
       mediaId: drawn.plate.mediaId,
       isSent: use.withPlate ?? bringsPlate(own.size, drawn),
+      isOwn: hasOwnPlate,
     },
   };
 }

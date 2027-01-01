@@ -179,6 +179,22 @@ export async function drawLabel(aspectRatio: AspectRatio): Promise<Buffer> {
   ]);
 }
 
+/** 拼图里一格上面的那一条，写着是第几张。格子窄、写不下时缩小，不去掉字：少一个数字就成了另一张。 */
+export async function drawTag(
+  text: string,
+  size: number,
+  box: { width: number; height: number },
+): Promise<Buffer> {
+  const line = drawLine(text);
+  const fontSize = Math.min(size, (box.width * 0.96) / Math.max(line.width, 0.01));
+  const letters = toMask(box, [line], () => ({
+    x: box.width * 0.02,
+    y: (box.height - fontSize) / 2 + fontSize * BASELINE,
+    size: fontSize,
+  }));
+  return toPng([{ mask: letters, gray: 255, opacity: 1 }]);
+}
+
 function roundedBox(width: number, height: number, radius: number): Mask {
   const data = Float32Array.from({ length: width * height }, (_, index) => {
     const [x, y] = [(index % width) + 0.5, Math.floor(index / width) + 0.5];

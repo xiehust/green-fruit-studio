@@ -44,7 +44,11 @@ test('agent 写一份，看得到拼图，只改一个数就是新的一版；�
   const first = await agent.use('save_previz', { shotId: shot.id, code: CODE });
   expect(first.data).toMatchObject({ version: 1 });
   const { width = 0, height = 0 } = await sharp(first.image ?? Buffer.alloc(0)).metadata();
-  expect([width, height]).toEqual([4 * 256 + 5 * 8, 3 * 448 + 2 * 8 + 2 * 24]);
+  // 每一行上面多出来的是写着几秒的那一条。
+  expect(width).toBe(4 * 256 + 5 * 8);
+  const strips = height - (3 * 448 + 2 * 8 + 2 * 24);
+  expect(strips).toBeGreaterThan(3 * 30);
+  expect(strips).toBeLessThan(3 * 60);
   // 拼图不留在记录里。
   const [row] = await studio.db
     .selectFrom('agent_activities')

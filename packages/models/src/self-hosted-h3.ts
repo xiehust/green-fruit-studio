@@ -517,6 +517,9 @@ function writeFromOpening({ segment, timeline, opening, isSpoken }: OpeningConte
           ? `Nobody other than ${present} ever appears.`
           : `${count === 1 ? 'Exactly one person is' : `Exactly ${count} people are`} in the picture and nobody else ever appears.`,
       'Everything not described as changing stays exactly as it is in <Picture 1> from the first to the last frame: the place, the light, every lamp, the weather, every object, and who is on the left and who is on the right.',
+      // 英文是照着场的文字写的，可能写着地点平常的天气。
+      opening.hasOwnPlate &&
+        'The light, the sky, the weather and the colours are those of <Picture 1>, on the place and on the people alike. If the description above names another light or weather, follow <Picture 1>, unless the action itself changes it.',
       WHOLE_FACE.includes(shot.size) &&
         seen.length > 0 &&
         'The whole face always stays completely inside the frame.',
