@@ -53,6 +53,8 @@ test('顶栏的“舞台”：带着正在看的镜头去，记得上次是哪�
   await step(page, '设定').click();
   await expect(page).toHaveURL(new RegExp(`/works/${workId}/settings`));
   await page.reload();
+  // 读到是哪一集之前，顶栏的几步都先去“全部集”。
+  await expect(step(page, '舞台')).toContainText('1 / 2');
   await step(page, '舞台').click();
   await expect(title(page)).toContainText('清晨的舞台');
   await arrange(page);
