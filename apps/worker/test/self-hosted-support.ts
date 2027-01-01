@@ -25,7 +25,8 @@ export function selfHostedForEachTest({
   protocol: SelfHostedProtocol;
   model: string;
 } = MAGI) {
-  vi.setConfig({ testTimeout: 60_000 });
+  // 有几条要启动三次后台，再做几段视频和声音，机器忙时会比平常慢两三倍。真的停住了，里面每一步等的时间会先到。
+  vi.setConfig({ testTimeout: 120_000 });
   const context = {} as {
     omni: Omni;
     studio: Studio;

@@ -220,7 +220,7 @@ test('先要有定稿的标准音：用配音接成，太短的说清；听过�
 
 // 前后做五回，GitHub 上忙的时候要一分钟。
 test('一个人一条，照各自的标准音说；接成一条，核对过才自动放进成片；换得回去，标准音换了标成过期', {
-  timeout: 120_000,
+  timeout: 180_000,
 }, async () => {
   const video = await film();
   await giveVoice(speakers.first);

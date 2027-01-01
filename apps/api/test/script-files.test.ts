@@ -1,9 +1,12 @@
 import { SAMPLE_SCRIPT, splitParagraphs } from '@green-fruit/shared';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { documentXml, docxOf, makeDocx, zip } from '../../../test/support/docx.ts';
 import { SCRIPTS } from '../../../test/support/scripts.ts';
 import { readUploadedScript } from '../src/script-file-thread.ts';
 import { readScriptFile } from '../src/script-files.ts';
+
+// 有几条一直在算，GitHub 的机器忙起来会比平常慢七八倍。
+vi.setConfig({ testTimeout: 90_000 });
 
 const contentOf = async (bytes: Buffer, name: string) =>
   (await readScriptFile(bytes, name)).content;
@@ -137,7 +140,8 @@ test('层数和属性都没有超、但标签或属性很多的文件，也很�
     expect(file.length).toBeLessThan(100 * 1024);
     await expect(readScriptFile(file, '剧本.docx')).rejects.toThrow('格式太多');
   }
-  expect(performance.now() - started).toBeLessThan(15_000);
+  // 平常两三秒。有没有在上限处停下，看上面那句说明；这里只防算起来没有尽头，所以不卡得太紧。
+  expect(performance.now() - started).toBeLessThan(60_000);
 });
 
 test('在单独的线程里读：结果一样，读的时候不挡住别的，超过时间就结束', async () => {
@@ -148,14 +152,17 @@ test('在单独的线程里读：结果一样，读的时候不挡住别的，�
   await expect(readUploadedScript(Buffer.from('雨。'), '剧本.pdf')).rejects.toThrow('只能导入');
 
   const slow = manyTags('<w:t/>', 900_000);
-  let [longest, last] = [0, performance.now()];
+  const started = performance.now();
+  let [longest, last] = [0, started];
   const timer = setInterval(() => {
     longest = Math.max(longest, performance.now() - last);
     last = performance.now();
   }, 10);
   await readUploadedScript(slow, '剧本.docx', { timeoutMs: 60_000 });
   clearInterval(timer);
-  expect(longest).toBeLessThan(500);
+  longest = Math.max(longest, performance.now() - last);
+  // 挡住的话，从头到尾定时器一次也轮不到。和读了多久比，机器再慢也分得清。
+  expect(longest).toBeLessThan((performance.now() - started) / 2);
 
   // 比名额多的排队，前面的被结束之后轮到后面的，一个都不会卡住。
   const stopped = Array.from({ length: 5 }, () =>

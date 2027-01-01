@@ -47,13 +47,14 @@ jobs:
   test:
     name: 测试（第 ${{ matrix.part }} 份）
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    # 平常最长的五分钟左右。GitHub 的机器有时慢一半，还要留够余量：超过就算没有通过。
+    timeout-minutes: 12
     strategy:
       # 一份失败时，其他的也跑完，一次看到全部问题。
       fail-fast: false
       matrix:
         # 要增减份数只改这里，总数由下面的 job-total 得出。怎么分见 test/support/sequencer.ts。
-        part: [1, 2, 3, 4, 5, 6, 7]
+        part: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -86,7 +87,8 @@ jobs:
   e2e:
     name: 浏览器端到端测试（第 ${{ matrix.part }} 份）
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    # 慢的机器上有一份用了 7 分 43 秒。
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
