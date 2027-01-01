@@ -169,6 +169,10 @@ class ScriptTest(unittest.TestCase):
             self.assertIn(f"s3://green-fruit-h3-111122223333-{region}/{prefix}serve.sh", put)
             self.assertIn(f'"s3://$B/{prefix}$f"', boot)
 
+    def test_what_the_video_machine_starts_with(self):
+        self.assertIn('MODE="full4:2"', self.start("video")[1])
+        self.assertIn('MODE="full2:4 lora"', self.start("video", H3_MODE="full2:4 lora")[1])
+
     def test_a_dry_run_starts_nothing(self):
         self.set_state({VIDEO: {"group": "sg", "subnet": "subnet"}})
         self.assertIn("nothing started", self.run_script("up.sh", "--dry-run", machine="video")[1])
@@ -176,10 +180,19 @@ class ScriptTest(unittest.TestCase):
         self.assertNotIn("instance", self.machines()[VIDEO])
 
     def test_modes_that_do_not_fit(self):
-        for mode in ["full2:5", "full4:2 fast:1", "full2:0", "draft", "full2:4;reboot", ""]:
+        for mode in ["full2:5", "full4:2 fast:1", "full2:0", "draft", "full2:4;reboot", "", "lora", "fast:8 lora", "full2:0 fast:1 lora"]:
             self.assertEqual(self.run_script("mode.sh", mode, machine="video")[0], 1, mode)
         self.assertEqual(self.run_script("up.sh", machine="video", H3_MODE="full4:3")[0], 1)
         self.assertEqual(self.calls("ssm") + self.calls("run-instances"), [])
+
+    def test_modes_of_the_two_card_machine(self):
+        self.set_state({PAIR: OLD})
+        for mode in [["draft", "lora"], ["final", "reboot"], ["full4:2"], []]:
+            self.assertEqual(self.run_script("mode.sh", *mode)[0], 1, mode)
+        self.assertEqual(self.calls("send-command"), [])
+        for mode in [["draft"], ["final"], ["final", "lora"]]:
+            self.assertEqual(self.run_script("mode.sh", *mode)[0], 0, mode)
+            self.assertIn(f"serve.sh {' '.join(mode)} >", str(self.calls("send-command")[-1]))
 
     # --- ports on this computer
 
@@ -287,6 +300,19 @@ class ServeTest(unittest.TestCase):
         self.assertEqual(self.read(runs, r'"device=([\d,]+)"'), ["0,1", "2,3", "4,5", "6", "7"])
         self.assertIn("full:8011 full:8012 full:8013 fast:8014 fast:8015", calls[-1])
         self.assertEqual((self.home / "h3/servers").read_text().split()[1::2], ["8011", "8012", "8013", "8014", "8015"])
+
+    def test_lora_only_when_asked_and_only_for_full_h3(self):
+        for args in [["pool", "full4:1", "fast:1"], ["final"], ["draft"]]:
+            self.assertFalse(any("lora" in one for one in self.serve(*args)[2]))
+        for args in [["pool", "full4:2", "lora"], ["pool", "lora", "full4tp:1", "full2:2"], ["final", "lora"]]:
+            status, _, runs = self.serve(*args)
+            self.assertEqual(status, 0)
+            self.assertTrue(all("--lora-backend peft --host 127.0.0.1" in one for one in runs))
+        _, calls, (full, fast) = self.serve("pool", "full4:1", "fast:1", "lora")
+        self.assertIn("--lora-backend peft", full)
+        self.assertNotIn("lora", fast)
+        self.assertIn("full:8011 fast:8012", calls[-1])
+        self.assertEqual(self.serve("pool", "fast:8", "lora")[::2], (1, []))
 
     def test_the_old_servers_stay_when_the_new_ones_cannot_come(self):
         for args in [["full2:5"], ["full2"], []]:
