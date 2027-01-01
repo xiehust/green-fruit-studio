@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   type AgentOverview,
+  type EpisodeProgress,
   englishSourceOf,
   type SavedStage,
   type Shot,
@@ -254,6 +255,56 @@ test('合成一段再拆开，舞台写的站位还认得；主人写成和别�
   const last = await save(scene.id, 4, { shots: [turned] });
   expect(last.kept).toEqual([{ shots: [4], why: 'written' }]);
   expect(await blockingOf(added)).toBe(same);
+});
+
+test('一集的进度里有每一场的舞台：摆没摆、有没有人、选了几张开场图；只写“想怎么站”不算', async () => {
+  const { scene, shots, episode, location, a } = await tell();
+  const next = await me.newScene(episode.id, location.id, '清晨');
+  const scenes = async () =>
+    (await me.send('GET', `/api/episodes/${episode.id}/progress`)).json<EpisodeProgress>().scenes;
+  const first = { sceneId: scene.id, number: 1, place: '旧站台', time: '雨夜', hasPeople: true };
+  const second = { sceneId: next.id, number: 2, time: '清晨', hasPeople: false, shotIds: [] };
+  expect(await scenes()).toMatchObject([
+    { ...first, shotIds: shots.map(({ id }) => id), arranged: false, openings: 0 },
+    { ...second, arranged: false, openings: 0 },
+  ]);
+  const { version } = await save(scene.id, 1, { note: '隔着长椅' });
+  expect((await scenes())[0]?.arranged).toBe(false);
+  const { people } = await read(scene.id);
+  const own = people.find(({ characterId }) => characterId === a);
+  await save(scene.id, version, { people: [{ ...own, x: -1 }] });
+  expect((await scenes())[0]?.arranged).toBe(true);
+
+  // 选过的才算；选了又不用的不算，换一张还是一个。造型要先定稿，这里只看个数，直接记。
+  const { id: userId } = await studio.db.selectFrom('users').select('id').executeTakeFirstOrThrow();
+  const [jobId, other] = [crypto.randomUUID(), crypto.randomUUID()];
+  for (const id of [jobId, other]) {
+    await studio.pool.query(
+      `insert into jobs (id, request_id, request_item, work_id, kind, model, model_label, simulated,
+          image_target, opening_shot_id, input, estimated_cents, cost_cents, cost_state, status,
+          created_by)
+        values ($1, $1, '', $2, 'image', 'x', '', true, 'opening', $3, '{}', 0, 0, 'settled',
+          'succeeded', $4)`,
+      [id, shots[0].work.id, shots[0].id, userId],
+    );
+  }
+  const pick = (id: string | null) =>
+    studio.db
+      .insertInto('picture_choices')
+      .values({
+        ...{ work_id: shots[0].work.id, shot_id: shots[0].id, job_id: id, chosen_by: userId },
+        basis: id && '{}',
+      })
+      .execute();
+  for (const [id, count] of [
+    [jobId, 1],
+    [other, 1],
+    [null, 0],
+    [jobId, 1],
+  ] as const) {
+    await pick(id);
+    expect((await scenes())[0]?.openings).toBe(count);
+  }
 });
 
 test('只写“想怎么站”不算摆过，也不写开场站位', async () => {

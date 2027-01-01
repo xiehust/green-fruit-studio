@@ -38,7 +38,9 @@ import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 import { useVersionedForm } from '../useVersionedForm.ts';
 import { contentOf, describeStage, type StageForm, toChanges, toForm } from './form.ts';
+import { rememberStage } from './last-stage.ts';
 import { isWorthShowing, PicturePanel, PictureProblems, PlatePanels } from './PicturePanel.tsx';
+import { SceneSwitch } from './SceneSwitch.tsx';
 import { ShotStand } from './ShotStand.tsx';
 import { Still, StillsProvider } from './Still.tsx';
 import { colorOf, TopView } from './TopView.tsx';
@@ -49,6 +51,9 @@ import './stage.css';
 
 /** 从开场图开始拍的只能照标准音说，不用先配音；现在只有这个模型能这样拍，所以先替主人选好，看得见，也能改。 */
 const FROM_OPENINGS = { fromOpenings: true, speech: false, videoModel: FIRST_FRAME_MODEL };
+/** 第一次来的人要一眼看懂：这一步有什么用，要不要做。 */
+const PURPOSE =
+  '先摆好谁站哪里、从哪边拍，给每个镜头出开场图，再从它开始拍，镜头之间就接得上。可以跳过。';
 /** 有写操作时，舞台页自己会重新读。 */
 const ignore = () => {};
 
@@ -106,6 +111,12 @@ function Opened({ loaded }: { loaded: Stage }) {
     infos.findIndex(({ shotId }) => shotId === wanted),
   );
   const info = infos[index];
+  const seenId = info?.shotId ?? null;
+  // 顶栏的“舞台”回到这里；去分镜、画布时带上现在这个镜头。
+  useEffect(
+    () => rememberStage(loaded.episodeId, { sceneId: loaded.sceneId, shotId: seenId }),
+    [loaded.episodeId, loaded.sceneId, seenId],
+  );
   const shot = content.shots[index];
 
   const steps = useSteps(form, saved.version, editor.edit);
@@ -179,7 +190,9 @@ function Opened({ loaded }: { loaded: Stage }) {
   if (!info || !shot || content.people.length === 0) {
     return (
       <Workspace title={`${label}的舞台`}>
+        <SceneSwitch sceneId={loaded.sceneId} />
         <h1>{label}的舞台</h1>
+        <p>{PURPOSE}</p>
         <EmptyState icon={UsersRound}>
           {info
             ? '这一场的镜头里还没有写谁出场。先在镜头的“出场”里加上人，再来摆他们站在哪里。'
@@ -305,6 +318,7 @@ function Opened({ loaded }: { loaded: Stage }) {
           </form>
         }
       >
+        <SceneSwitch sceneId={loaded.sceneId} />
         <header className="stand-title">
           <h1>{label}的舞台</h1>
           <div className="stand-undo">
@@ -317,6 +331,7 @@ function Opened({ loaded }: { loaded: Stage }) {
               </Button>
             )}
           </div>
+          <p>{PURPOSE}</p>
           <p className="muted">
             人站在哪里全场共用，镜头只管机位和姿势。
             {!newest.arranged && '现在是程序先排的，拖一下、保存，就是你的。'}

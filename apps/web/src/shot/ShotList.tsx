@@ -30,14 +30,7 @@ import { BudgetMissing } from '../BudgetSummary.tsx';
 import { BatchDialog, type BatchDialogProps } from '../batch/BatchDialog.tsx';
 import { shotsLabel } from '../batch/words.ts';
 import { planMove } from '../canvas/moving.ts';
-import {
-  attentionPath,
-  canvasPath,
-  comparePath,
-  episodeShotsPath,
-  IMPORTING,
-  stagePath,
-} from '../links.ts';
+import { attentionPath, canvasPath, comparePath, episodeShotsPath, IMPORTING } from '../links.ts';
 import { VideoThumb } from '../MediaPlayer.tsx';
 import { describeBoth, describeBriefly, describeShots } from '../money.ts';
 import { Problem } from '../Problems.tsx';
@@ -47,6 +40,7 @@ import { RegroupDialog } from '../segment/RegroupDialog.tsx';
 import { mergeInput } from '../segment/regroup.ts';
 import { NotLoaded } from '../shell/NotLoaded.tsx';
 import { usePlace } from '../shell/place.tsx';
+import { StageEntry } from '../stage/StageEntry.tsx';
 import { lookOfShot } from '../stages.ts';
 import { Button, IconButton } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
@@ -76,6 +70,8 @@ export function ShotList() {
   const { episodeId, episode, progress, shots, failed, retry, onRegrouped } = useEpisodeShots();
   const { pathname } = useLocation();
   const currentId = /^\/shots\/([^/]+)/.exec(pathname)?.[1] ?? null;
+  /** 在舞台页时，正在摆的是哪一场。 */
+  const stageId = /^\/scenes\/([^/]+)\/stage/.exec(pathname)?.[1] ?? null;
   const [onlyTodo, setOnlyTodo] = useState(false);
   /** 选了哪几个镜头。null 表示不在多选。 */
   const [chosen, setChosen] = useState<ReadonlySet<string> | null>(null);
@@ -112,7 +108,10 @@ export function ShotList() {
 
   const title = episode ? `${shots.length} 个镜头` : '镜头';
   return (
-    <nav className="side shot-list" aria-label="这一集的镜头">
+    <nav
+      className={classes('side shot-list', stageId !== null && 'on-stage')}
+      aria-label="这一集的镜头"
+    >
       <header className="side-header">
         {episodeId ? (
           <Link to={canvasPath(episodeId)} className="shot-list-title">
@@ -173,7 +172,7 @@ export function ShotList() {
       <div {...keys} className="shot-list-body">
         {episode?.scenes.map((scene, index) => {
           const own = shown.filter((shot) => shot.scene.id === scene.id);
-          if (onlyTodo && own.length === 0) return null;
+          if (onlyTodo && own.length === 0 && scene.id !== stageId) return null;
           return (
             <SceneGroup
               key={scene.id}
@@ -182,6 +181,7 @@ export function ShotList() {
               sceneIds={episode.scenes.map(({ id }) => id)}
               shots={own}
               currentId={currentId}
+              isOnStage={scene.id === stageId}
               chosen={chosen}
               busy={busy}
               run={run}
@@ -347,6 +347,7 @@ function SceneGroup({
   sceneIds,
   shots,
   currentId,
+  isOnStage,
   chosen,
   busy,
   run,
@@ -360,6 +361,8 @@ function SceneGroup({
   /** 现在显示的，可能只有要处理的。 */
   shots: ListedShot[];
   currentId: string | null;
+  /** 舞台页正在摆这一场。 */
+  isOnStage: boolean;
   chosen: ReadonlySet<string> | null;
   busy: boolean;
   run: Run;
@@ -369,9 +372,17 @@ function SceneGroup({
 }) {
   const label = sceneLabel(index + 1, scene.location.name, scene.time);
   const name = `第 ${index + 1} 场`;
-  const { pathname } = useLocation();
   const actions = useMoves(`/api/scenes/${scene.id}`, index, sceneIds, run);
   const confirm = useConfirm();
+  const group = useRef<HTMLElement>(null);
+  const isReady = scene.shots.length === 0 || shots[0]?.progress !== undefined;
+  // 舞台页换了场，列表跟着走。进度到了之后列表会变高，再移一次。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 见上
+  useEffect(() => {
+    if (isOnStage) {
+      scrollByPage(group.current?.querySelector('.side-heading'), { block: 'nearest' });
+    }
+  }, [isOnStage, isReady]);
   const total = scene.shots.reduce((sum, shot) => sum + shot.durationMs, 0);
   async function remove() {
     const confirmed = await confirm({
@@ -384,23 +395,16 @@ function SceneGroup({
       await run('删除', () => api('DELETE', `/api/scenes/${scene.id}`).catch(ignoreNotFound));
   }
   return (
-    <section className="side-group" aria-label={label}>
+    <section
+      ref={group}
+      className={classes('side-group', isOnStage && 'current')}
+      aria-label={label}
+    >
       <div className="side-heading">
         <h2 className="cut" title={label}>
           {label}
         </h2>
         <span className="muted">{seconds(total)} 秒</span>
-        {scene.shots.length > 0 && (
-          <Link
-            to={stagePath(scene.id)}
-            className="stage-link"
-            aria-current={pathname === stagePath(scene.id) ? 'page' : undefined}
-            aria-label={`${name}的舞台`}
-            title="这一场的人站在哪里，每个镜头从哪边拍"
-          >
-            舞台
-          </Link>
-        )}
         <NewShot scene={scene} name={name} />
         <Menu
           align="end"
@@ -434,6 +438,7 @@ function SceneGroup({
           </MenuItem>
         </Menu>
       </div>
+      {scene.shots.length > 0 && <StageEntry sceneId={scene.id} name={name} />}
       {scene.shots.length === 0 && <p className="side-empty">还没有镜头，点上面的 + 新建。</p>}
       {shots.map((shot, at) => (
         <Item

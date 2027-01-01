@@ -7,6 +7,7 @@ import {
   activityOf,
   type EpisodeProgress,
   isHeld,
+  type SceneProgress,
   type ShotProgress,
 } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
@@ -71,6 +72,7 @@ export async function readEpisodeProgressIn(
     )
   ).filter((failure) => stillFails(failure, contents));
   return {
+    scenes: await readSceneProgress(db, episodeId),
     spending,
     budgetLimitCents: work?.budget_limit_cents ?? null,
     shots: shots.map((shot): ShotProgress => {
@@ -104,6 +106,41 @@ export async function readEpisodeProgressIn(
     }),
   };
 }
+
+/** 每一场的舞台做到哪里了。不管几场，只查一次。没有摆过、只写了“想怎么站”的，人是空的，不算摆过。 */
+const readSceneProgress = (db: Kysely<Database>, episodeId: string): Promise<SceneProgress[]> =>
+  db
+    .selectFrom('scenes')
+    .innerJoin('locations', 'locations.id', 'scenes.location_id')
+    .leftJoin('stages', (join) =>
+      join
+        .onRef('stages.scene_id', '=', 'scenes.id')
+        // 改回没有摆过的，保存编号等于场的编号。
+        .onRef('stages.save_id', '<>', 'scenes.id'),
+    )
+    .select(['scenes.id as sceneId', 'locations.name as place', 'scenes.time'])
+    .select([
+      sql<number>`(row_number() over (order by scenes.position))::int`.as('number'),
+      sql<string[]>`array(
+        select shots.id::text from shots where shots.scene_id = scenes.id order by shots.position
+      )`.as('shotIds'),
+      sql<boolean>`exists (
+        select from shot_cast join shots on shots.id = shot_cast.shot_id
+          where shots.scene_id = scenes.id
+      )`.as('hasPeople'),
+      sql<boolean>`coalesce(jsonb_array_length(stages.content -> 'people') > 0, false)`.as(
+        'arranged',
+      ),
+      sql<number>`(
+        select count(*)::int from shots where shots.scene_id = scenes.id and (
+          select job_id from picture_choices where picture_choices.shot_id = shots.id
+            order by created_at desc, id desc limit 1
+        ) is not null
+      )`.as('openings'),
+    ])
+    .where('scenes.episode_id', '=', episodeId)
+    .orderBy('scenes.position')
+    .execute();
 
 /**
  * 几个镜头合成一段的视频里，每个镜头从哪里开始。按生成时的时长算，和预演一样（cutOf）。

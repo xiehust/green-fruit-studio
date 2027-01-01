@@ -15,8 +15,10 @@ import { Fragment } from 'react';
 import { Link, matchPath, useLocation } from 'react-router';
 import { useAgent } from '../agent/AgentProvider.tsx';
 import { BudgetSummary } from '../BudgetSummary.tsx';
+import { useChosenShot } from '../final/chosen-shot.ts';
 import { approvalPath, canvasPath, scriptPath } from '../links.ts';
 import { useFullPreview } from '../preview/FullPreview.tsx';
+import { type LastStage, useLastStage } from '../stage/last-stage.ts';
 import { Badge } from '../ui/Badge.tsx';
 import { Button, ButtonLink } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
@@ -49,9 +51,12 @@ export function TopBar() {
   );
 }
 
-/** 画布上选中的，或者分镜页打开的那个镜头。别的页面没有。 */
-const shotInUrl = (pathname: string, search: string): string | null =>
+/** 画布上选中的，分镜页打开的，或者舞台页正在摆的那个镜头。别的页面没有。舞台页的不在地址里，看它自己记的。 */
+const shotSeen = (pathname: string, search: string, last: LastStage | null): string | null =>
   matchPath('/shots/:id', pathname)?.params.id ??
+  (last && matchPath('/scenes/:id/stage', pathname)?.params.id === last.sceneId
+    ? last.shotId
+    : null) ??
   (matchPath('/episodes/:id', pathname) ? new URLSearchParams(search).get('shot') : null);
 
 function Crumbs({ workId }: { workId: string }) {
@@ -113,14 +118,20 @@ function Crumbs({ workId }: { workId: string }) {
   );
 }
 
-function Steps({ context }: { context: Omit<StepContext, 'shotId'> }) {
+function Steps({
+  context,
+}: {
+  context: Omit<StepContext, 'shotId' | 'lastStage' | 'finalShotId'>;
+}) {
   const { pathname, search } = useLocation();
-  const shotId = shotInUrl(pathname, search);
+  const lastStage = useLastStage(context.episodeId);
+  const shotId = shotSeen(pathname, search, lastStage);
+  const finalShotId = useChosenShot();
   return (
     <nav className="steps" aria-label="这一集的步骤">
       {STEPS.map(({ label, icon: Icon, to, owns, mark, locked }, index) => {
         const active = owns.test(pathname);
-        const own = { ...context, shotId: active ? null : shotId };
+        const own = { ...context, lastStage, finalShotId, shotId: active ? null : shotId };
         const found = mark(own);
         const reason = active ? null : (locked?.(own) ?? null);
         return (

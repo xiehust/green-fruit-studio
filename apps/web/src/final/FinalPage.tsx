@@ -23,6 +23,7 @@ import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 import { useVersionedForm } from '../useVersionedForm.ts';
 import { CaptionPanel } from './CaptionPanel.tsx';
+import { useShowChosenShot } from './chosen-shot.ts';
 import { ExportPanel } from './ExportPanel.tsx';
 import { Gaps } from './Gaps.tsx';
 import { MusicPanel } from './MusicPanel.tsx';
@@ -91,6 +92,7 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
     timeline.shots.findIndex(({ shotId }) => shotId === chosenId),
   );
   const shot = timeline.shots[shotIndex];
+  useShowChosenShot(shot?.shotId ?? null);
 
   if (!shot) {
     return (

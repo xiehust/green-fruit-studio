@@ -44,31 +44,17 @@
   margin: 12px 8px 2px 16px;
 }
 
+/* 舞台页换场时移到这里：上面不贴边，下面露出“舞台”那一行和头一个镜头。 */
+.shot-list .side-group .side-heading {
+  scroll-margin: 12px 0 150px;
+}
+
 .shot-list .side-heading h2 {
   flex: 1;
 }
 
 .shot-list .side-heading .muted {
   padding: 0;
-}
-
-.stage-link {
-  padding: 1px 7px;
-  color: var(--text-2);
-  text-decoration: none;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-small);
-}
-
-.stage-link:hover {
-  color: var(--text);
-  background: var(--bg-control);
-}
-
-.stage-link[aria-current] {
-  color: var(--accent-text);
-  background: var(--accent-soft);
-  border-color: var(--accent-line);
 }
 
 .side-heading-problem {

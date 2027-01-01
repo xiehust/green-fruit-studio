@@ -18,6 +18,7 @@ import {
   CharacterPage,
   EditWorkPage,
   EpisodeShotsPage,
+  EpisodeStagePage,
   EpisodesPage,
   FinalPage,
   HomePage,
@@ -174,6 +175,7 @@ function Frame({ onSignOut }: { onSignOut: () => void }) {
                   }
                 >
                   <Route path="/episodes/:id/shots" element={<EpisodeShotsPage />} />
+                  <Route path="/episodes/:id/stage" element={<EpisodeStagePage />} />
                   <Route path="/shots/:id" element={<ShotPage />} />
                   <Route path="/scenes/:id/stage" element={<StagePage />} />
                 </Route>

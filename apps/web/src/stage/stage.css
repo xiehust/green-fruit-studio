@@ -1,4 +1,97 @@
 /* 舞台：俯视图、站位图、整场一排，和右边的机位、姿势 */
+
+/* 换场的一条往下滚也一直在最上面。网格里的一行只能在自己那一行里停，所以这一页改成一列。 */
+.workspace-main:has(> .stand-scenes) {
+  display: flex;
+  flex-direction: column;
+  padding-top: 0;
+  scroll-padding-top: 76px;
+}
+
+.workspace-main:has(> .stand-scenes) > * {
+  flex: none;
+}
+
+/* 铺满中间那一栏，底下的不会从旁边露出来。上面的空由它自己留：外面留的话，它会停在空的下面，上边漏出一条。 */
+.stand-scenes {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  margin: 0 -24px -8px;
+  padding: 14px 24px 8px;
+  background: var(--bg-page);
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+}
+
+@media (max-width: 1360px) {
+  .stand-scenes {
+    margin-inline: -18px;
+    padding-inline: 18px;
+  }
+}
+
+.stand-scenes > ol {
+  position: relative;
+  display: flex;
+  flex: 1;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 3px;
+  overflow-x: auto;
+  list-style: none;
+  scrollbar-width: thin;
+}
+
+.stand-scenes li {
+  flex: none;
+}
+
+.stand-scene {
+  display: grid;
+  gap: 1px;
+  min-width: 124px;
+  max-width: 210px;
+  padding: 5px 11px 6px;
+  color: var(--text-2);
+  font-size: var(--size-small);
+  text-decoration: none;
+  background: var(--bg-control);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+}
+
+.stand-scene:hover {
+  color: var(--text);
+  text-decoration: none;
+  border-color: var(--line-strong);
+}
+
+.stand-scene.current {
+  color: var(--text);
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+
+.stand-scene-look {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.stand-scene-look.done > svg {
+  color: var(--ok);
+}
+
+.stand-scene-end {
+  opacity: 0.35;
+}
+
 .stand-title {
   display: flex;
   flex-wrap: wrap;
@@ -12,7 +105,7 @@
   margin-left: auto;
 }
 
-.stand-title > .muted {
+.stand-title > p {
   flex-basis: 100%;
 }
 
