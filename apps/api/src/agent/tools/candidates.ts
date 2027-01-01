@@ -14,7 +14,7 @@ import { z } from 'zod';
 import { numbered, requireNumber } from '../../candidate-numbers.ts';
 import { ApiError } from '../../errors.ts';
 import type { UndoDraft } from '../undo.ts';
-import { pickPicture, viewPictures } from './pictures.ts';
+import { pickPicture, viewPictures, viewPlates } from './pictures.ts';
 import { cut, readTool, type Tool, writeTool } from './tool.ts';
 
 const NUMBER = '网页上的编号，要和 jobId 对得上';
@@ -49,10 +49,11 @@ export const candidateTools: Tool[] = [
     name: 'view_candidates',
     title: '看候选的画面',
     description:
-      '把定稿和几个候选拼成一张图给你看：填 shotId 看镜头的视频候选，每个取几帧；填 lookId 或 locationId 看出好的图；填 sceneId 看这一场的开场图，numbers 写镜头的编号。对照定稿看脸、头发、衣服、人数、左右和手，再说哪里不像，推荐一个。和主人说的时候用这里写的编号，网页上也是它。你可能看错，要告诉主人自己再看一眼。',
+      '把定稿和几个候选拼成一张图给你看：填 shotId 看镜头的视频候选，每个取几帧；填 lookId 或 locationId 看出好的图；填 sceneId 看这一场的开场图，numbers 写镜头的编号；再填 plate 就看那一面空景的候选，numbers 写候选的编号。对照定稿看脸、头发、衣服、人数、左右和手，再说哪里不像，推荐一个。和主人说的时候用这里写的编号，网页上也是它。你可能看错，要告诉主人自己再看一眼。',
     input: z.strictObject({
       shotId: z.uuid().optional(),
       sceneId: z.uuid().optional(),
+      plate: z.enum(PLATE_SIDES).optional(),
       ...oneOf,
       numbers: z
         .array(z.int().positive())
@@ -61,7 +62,9 @@ export const candidateTools: Tool[] = [
         .optional()
         .describe('看哪几个，填编号；不填就看最新的'),
     }),
-    run: async ({ call }, { shotId, sceneId, numbers, ...reference }) => {
+    run: async ({ call }, { shotId, sceneId, plate, numbers, ...reference }) => {
+      if (sceneId && plate) return viewPlates(call, sceneId, plate, numbers);
+      if (plate) throw new ApiError(400, 'invalid_input', '看空景要连 sceneId 一起填');
       if (sceneId) return viewPictures(call, sceneId, numbers);
       const base = shotId ? `/api/shots/${shotId}` : urlOf(reference);
       const query = numbers ? `?numbers=${numbers.join(',')}` : '';

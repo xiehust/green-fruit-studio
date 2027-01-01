@@ -19,16 +19,26 @@ const PLACE_STYLE: Record<StyleType, string> = {
 const lines = (...parts: (string | false)[]) => parts.filter(Boolean).join('\n');
 const styleOf = (style: string) => style.trim() !== '' && `Art style: ${style.trim()}`;
 
+/**
+ * 用着这一场自己的空景时，光线和天色只照它。人的定稿图多半是灰底、平光，画风的描述里也可能写着别的天气，不写明就会把黄昏
+ * 画回阴天。
+ */
+const otherLight = (what: string) =>
+  `If ${what} suggests another light, sky, weather or time of day, ignore that and follow 图1.`;
+
 /** 空景。正面照着地点的定稿图，反方向照着正面的空景。 */
 export function platePrompt({
   side,
   time,
+  isFrontOwn = false,
   style,
   note,
 }: {
   side: PlateSide;
   /** 这一场的时间和光线。 */
   time: string;
+  /** 照着的正面是这一场自己的空景，不是地点的定稿图。只有反方向的才有。 */
+  isFrontOwn?: boolean;
   style: { type: StyleType; description: string };
   note: string;
 }): string {
@@ -36,9 +46,12 @@ export function platePrompt({
     side === 'front'
       ? 'Edit 图1: the same place seen from the same camera position, with nobody in it. Remove every person and animal; keep the same floor, walls, objects, materials, colours and art style.'
       : 'Show the same place as 图1, seen from the opposite side: the camera stands where the background of 图1 is and looks back towards the spot where 图1 was taken. The same floor, materials, objects, colours, art style, weather and time of day; the light now comes from the other side. What was on the left is now on the right.',
-    time.trim() !== '' && `Time and light: ${time.trim()}.`,
+    isFrontOwn
+      ? 'The sky, the weather, the time of day, the brightness and the colours are exactly those of 图1.'
+      : time.trim() !== '' && `Time and light: ${time.trim()}.`,
     note.trim() !== '' && `Also: ${note.trim()}`,
     styleOf(style.description),
+    isFrontOwn && otherLight('the art style'),
     `An empty place, ${PLACE_STYLE[style.type]}, everything in focus. Nobody in the picture, no text, no watermark.`,
   );
 }
@@ -74,12 +87,15 @@ export function openingPrompt({
   action,
   style,
   note,
+  hasOwnPlate = false,
 }: {
   people: readonly OpeningFigure[];
   /** 镜头的动作，里面写着称呼。 */
   action: string;
   style: { type: StyleType; description: string };
   note: string;
+  /** 背景是这一场自己的空景，不是地点的定稿图。 */
+  hasOwnPlate?: boolean;
 }): string {
   const isAnime = style.type === 'anime';
   const people_ = isAnime ? 'characters drawn in the art style of the background' : 'real people';
@@ -101,17 +117,23 @@ export function openingPrompt({
       'Edit 图1: the same picture, identical framing, content, light and colours, with fine sharp detail.',
       note.trim() !== '' && `Also: ${note.trim()}`,
       styleOf(style.description),
+      hasOwnPlate && otherLight('the art style'),
       'Nobody in the picture, no text, no watermark.',
     );
   }
   return lines(
     `Edit 图1: replace the plastic mannequins with ${people_} and keep everything else of 图1 exactly as it is: the same framing, the same background, the same position, size, left and right order, facing direction and gesture of every figure. A figure cut off by the edge of the picture stays cut off at the same place.`,
+    hasOwnPlate &&
+      '图1 alone decides the light: keep its sky, weather, time of day, brightness, contrast and colours exactly as they are. Every other picture only shows what a person looks like: take nothing of its background, its light or its colour cast.',
     ...figures,
     action.trim() !== '' &&
       `This is the very first moment of the shot, before the action happens. The action that will follow, only to get the mood and the faces right: ${action.trim()}`,
     note.trim() !== '' && `Also: ${note.trim()}`,
-    `The figures are lit by the same light as the place around them, with soft shadows where they touch the ground.`,
+    hasOwnPlate
+      ? 'The light on the people is the light of 图1: their skin, hair and clothes take the same direction, brightness and colour of light as the place around them, with soft shadows where they touch the ground.'
+      : `The figures are lit by the same light as the place around them, with soft shadows where they touch the ground.`,
     styleOf(style.description),
+    hasOwnPlate && otherLight('the description of a person, the action or the art style'),
     `${isAnime ? 'A clean two-dimensional anime film frame' : 'A photorealistic live-action film still'}. ${count} in the picture. No mannequins, no plastic, no text, no watermark.`,
   );
 }

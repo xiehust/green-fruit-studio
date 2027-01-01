@@ -106,6 +106,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 过期靠 `OpeningSnapshot` 和 `compareOpenings`。开场图用到了新的东西，要加进这两处，说得出是哪样变了。选用（`picture_choices`）只增不改，记着选的时候是什么样。
   - 从数据库读出来的 JSON，字段的先后会变：要比较、要算指纹的先用 `toStable`。
   - 背景取哪一块用 `framePlate`，用到空景的地方都带着 `view`。提示词在 `packages/models/src/opening-prompt.ts`，骨架的英文是试出来的，改了要拿真的机器重新看。
+  - 背景是这一场自己的空景时（`isLocation` 为 `false`），光线和天色只照它，提示词另外写明；地点的描述、场里写的光线都不进开场图和从它开始拍的提示词，加了会写光线的内容也要这样分。
 - 从选好的开场图开始拍（[ADR 0035](docs/adr/0035-videos-start-from-the-opening.md)）：
   - 能不能、为什么不能、带不带空景，只由 `segments.ts` 的 `planOpening` 算（`content.opening`）。真的要这样拍看 `isUsed`，这时台词只能照标准音说：看缺不缺配音之前先看它，不能催人配音。主人选的记在 `shots` 的 `from_opening` 和 `opening_plate`，不改 `version`。
   - 要发出去的照旧用 `snapshotToFilm`；和存着的哈希比，用 `isSameContent`，不要只比 `snapshot`。快照里有 `opening` 的，比较过没过期时照 `openedOf` 拼现在的那一份。

@@ -1,10 +1,14 @@
 import type { Database } from '@green-fruit/db';
 import { composeSheet, composeStill, type MediaStore } from '@green-fruit/media';
+import type { PlateBasis } from '@green-fruit/models';
 import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import { encodeTrack, stageTrack } from '@green-fruit/previz';
 import { drawStills } from '@green-fruit/previz/node';
 import {
   type ContactSheet,
+  PLATE_SIDE_LABELS,
+  PLATE_SIDES,
+  type PlateSide,
   PREVIZ_SIZES,
   pictureChoiceSchema,
   pictureSubmissionSchema,
@@ -35,6 +39,8 @@ const sheetQuerySchema = z.strictObject({
     .regex(/^\d{1,6}(,\d{1,6}){0,3}$/)
     .transform((text) => text.split(',').map(Number))
     .optional(),
+  /** 改看这一面的空景。这时 numbers 是空景候选的编号。 */
+  plate: z.enum(PLATE_SIDES).optional(),
 });
 const ROWS_MAX = 4;
 /** 每个镜头除了站位图，再放几张出好的。 */
@@ -87,10 +93,10 @@ export function scenePictureRoutes(
   /** 一个镜头一行：站位图，再是出好的几张，选中的和最新的。给 agent 对照着看。 */
   app.get(`${url}/contact-sheet`, async (request): Promise<ContactSheet> => {
     const { id } = idParamsSchema.parse(request.params);
-    const { numbers } = sheetQuerySchema.parse(request.query);
-    const { view, stage } = await readConsistently(db, (snapshot) =>
-      planPictures(snapshot, runtime, id),
-    );
+    const { numbers, plate: side } = sheetQuerySchema.parse(request.query);
+    const plan = await readConsistently(db, (snapshot) => planPictures(snapshot, runtime, id));
+    const { view, stage } = plan;
+    if (side) return plateSheet(media, plan, side, numbers);
     const wanted = stage.infos.flatMap((info, index) => {
       const [shot, opening] = [stage.shots[index], view.openings[index]];
       if (!shot || !opening || (numbers && !numbers.includes(info.number))) return [];
@@ -149,6 +155,55 @@ export function scenePictureRoutes(
         wanted.length > shown.length ? [`一次最多看 ${ROWS_MAX} 个镜头，别的写 numbers 再看`] : [],
     };
   });
+}
+
+const PLATE_HEIGHT = 360;
+/** 一面空景的候选，一张一行。最上面是照着画的那一张，看得出地方变没变。 */
+async function plateSheet(
+  media: MediaStore,
+  { view, now }: Awaited<ReturnType<typeof planPictures>>,
+  side: PlateSide,
+  numbers: readonly number[] | undefined,
+): Promise<ContactSheet> {
+  const plate = view.plates.find((one) => one.side === side);
+  const candidates = plate?.candidates ?? [];
+  if (candidates.length === 0) {
+    const name = PLATE_SIDE_LABELS[side];
+    throw new ApiError(404, 'not_found', `${name}的空景还没有出过，没有候选可以看`);
+  }
+  const missing = (numbers ?? []).filter((number) =>
+    candidates.every((one) => one.number !== number),
+  );
+  if (missing.length > 0) {
+    throw new ApiError(404, 'not_found', `没有第 ${missing.join('、')} 张空景`);
+  }
+  // 没有写明的看选中的和最新的。
+  const sorted = candidates.toSorted(
+    (a, b) =>
+      Number(b.jobId === plate?.chosen) - Number(a.jobId === plate?.chosen) || b.number - a.number,
+  );
+  const shown = numbers
+    ? candidates.filter(({ number }) => numbers.includes(number))
+    : sorted.slice(0, ROWS_MAX).toSorted((a, b) => a.number - b.number);
+  const from = (now.get(side) as PlateBasis | null)?.from;
+  const rows = [
+    ...(from
+      ? [{ mediaId: from, label: side === 'front' ? '地点的定稿图' : '现在用的正面空景' }]
+      : []),
+    ...shown.map(({ mediaId, number, jobId, changes }) => ({
+      mediaId,
+      label: `第 ${number} 张${jobId === plate?.chosen ? '（选中的）' : ''}${changes.length > 0 ? '（之后改过）' : ''}`,
+    })),
+  ];
+  const images = await Promise.all(rows.map(({ mediaId }) => readAll(media, mediaId)));
+  const image = await composeSheet(images.map((one) => ({ images: [one], height: PLATE_HEIGHT })));
+  const others = candidates.filter((one) => !shown.includes(one)).map(({ number }) => number);
+  return {
+    contentType: 'image/jpeg',
+    base64: image.toString('base64'),
+    rows: rows.map(({ label }) => label),
+    notes: others.length > 0 ? [`还有第 ${others.join('、')} 张，numbers 写它们再看`] : [],
+  };
 }
 
 async function readAll(media: MediaStore, mediaId: string): Promise<Buffer> {

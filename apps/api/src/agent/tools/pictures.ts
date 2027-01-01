@@ -5,6 +5,7 @@ import {
   type PlateSide,
   type Proposal,
   type ScenePictures,
+  type ScenePlate,
   type Stage,
 } from '@green-fruit/shared';
 import { ApiError } from '../../errors.ts';
@@ -110,6 +111,32 @@ const listCandidates = (candidates: readonly Picture[]) =>
     ...(changes.length > 0 ? { changedSince: changes } : {}),
   }));
 
+/** 一面空景的候选，和照着画的那一张对着看。numbers 是候选的编号。 */
+export async function viewPlates(
+  call: Call,
+  sceneId: string,
+  side: PlateSide,
+  numbers: readonly number[] | undefined,
+): Promise<ToolAnswer> {
+  const query = `plate=${side}${numbers ? `&numbers=${numbers.join(',')}` : ''}`;
+  const sheet = await call<ContactSheet>('GET', `${urlOf(sceneId)}/contact-sheet?${query}`);
+  const pictures = await call<ScenePictures>('GET', urlOf(sceneId));
+  return {
+    text: [
+      `${PLATE_SIDE_LABELS[side]}的空景，从上到下每一行：${sheet.rows.map((row, index) => `第 ${index + 1} 行是${row}`).join('；')}。`,
+      ...sheet.notes.map((note) => `${note}。`),
+      '看里面有没有留下人，光线和天色是不是这一场要的，地方和第 1 行是不是同一个；推荐一张并说明理由，主人同意之后用 choose_candidate 的 pictures，填 plate。选好之后，这一场的开场图光线都照它。',
+    ].join(''),
+    data: { plates: pictures.plates.filter((one) => one.side === side).map(describePlate) },
+    image: { contentType: sheet.contentType, base64: sheet.base64 },
+  };
+}
+const describePlate = ({ side, current, chosen, candidates, changes }: ScenePlate) => ({
+  ...{ side, chosen, candidates: listCandidates(candidates) },
+  ...(current?.isLocation ? { using: '地点的定稿图' } : {}),
+  ...(changes.length > 0 ? { changedSinceChosen: changes } : {}),
+});
+
 /** 站位图和出好的图拼在一起看。numbers 是镜头的编号。 */
 export async function viewPictures(
   call: Call,
@@ -123,6 +150,7 @@ export async function viewPictures(
     'GET',
     `${urlOf(sceneId)}/contact-sheet?numbers=${shown.join(',')}`,
   );
+  const drawn = pictures.plates.filter(({ candidates }) => candidates.length > 0);
   const more = stage.infos.filter(({ number }) => !shown.includes(number));
   return {
     text: [
@@ -130,6 +158,8 @@ export async function viewPictures(
       '对照站位图看人数、左右、大小、朝向和手，再上下几行对着看，接不接得上；推荐一张并说明理由，主人同意之后用 choose_candidate 的 pictures。',
       more.length > 0 &&
         `还有镜头 ${more.map(({ number }) => number).join('、')}，numbers 写它们再看。`,
+      drawn.length > 0 &&
+        `空景的候选不在这张图里，再填 plate（${drawn.map(({ side }) => side).join('、')}）看。`,
       pictures.problem && `现在不能出图：${pictures.problem}。`,
     ]
       .filter(Boolean)
@@ -145,11 +175,7 @@ export async function viewPictures(
           },
         ];
       }),
-      plates: pictures.plates.map(({ side, current, chosen, candidates, changes }) => ({
-        ...{ side, chosen, candidates: listCandidates(candidates) },
-        ...(current?.isLocation ? { using: '地点的定稿图' } : {}),
-        ...(changes.length > 0 ? { changedSinceChosen: changes } : {}),
-      })),
+      plates: pictures.plates.map(describePlate),
     },
     image: { contentType: sheet.contentType, base64: sheet.base64 },
   };

@@ -556,6 +556,66 @@ test('不在画面里的人动了，等主人批准的那一份照样能批准�
   expect((await read(story)).openings[1]?.fingerprint).not.toBe(before);
 });
 
+test('选了这一场自己的空景：送去的只有它和人的定稿，地点的图、描述和光线都不带，写明光线照它；agent 看得到候选', async () => {
+  const story = await tell();
+  await connect();
+  const { location } = story;
+  const { description, images } = await me.read(location);
+  await studio.pool.query(`update scenes set time = '阴天的灰光' where id = $1`, [story.scene.id]);
+  await start();
+  await draw(story, { shots: [0] });
+  await settled(story);
+  const before = machine.drawn.at(-1);
+  expect(before?.prompt).not.toContain('alone decides the light');
+
+  await draw(story, { plate: 'front', count: 2, note: '黄昏残阳' });
+  await settled(story);
+  const agent = await connectAgent(studio);
+  const sceneId = story.scene.id;
+  const all = await agent.use('view_candidates', { sceneId });
+  expect(all.text).toContain('空景的候选不在这张图里，再填 plate（front）看');
+  const seen = await agent.use('view_candidates', { sceneId, plate: 'front' });
+  expect(seen.text).toContain('第 1 行是地点的定稿图；第 2 行是第 1 张；第 3 行是第 2 张');
+  expect(seen.data.plates).toMatchObject([{ side: 'front', using: '地点的定稿图' }]);
+  const { height } = await sharp(seen.image ?? Buffer.alloc(0)).metadata();
+  expect(height).toBeGreaterThan(3 * 360);
+  const one = await agent.use('view_candidates', { sceneId, plate: 'front', numbers: [2] });
+  expect(one.text).toContain('第 2 行是第 2 张。还有第 1 张，numbers 写它们再看');
+  for (const wrong of [
+    { sceneId, plate: 'front', numbers: [9] },
+    { sceneId, plate: 'back' },
+    { plate: 'front' },
+  ]) {
+    expect((await agent.tryUse('view_candidates', wrong)).isError).toBe(true);
+  }
+  const [, picked] = seen.data.plates[0].candidates;
+  await agent.use('choose_candidate', {
+    pictures: [{ sceneId, plate: 'front', jobId: picked.jobId, number: picked.number }],
+    owner_words: '用黄昏那张',
+  });
+  await agent.leave();
+
+  machine.drawn.length = 0;
+  await draw(story, { shots: [0] });
+  await settled(story);
+  const [own] = machine.drawn;
+  expect(own?.prompt).toContain('alone decides the light');
+  expect(own?.prompt).not.toContain('阴天');
+  if (description) expect(own?.prompt).not.toContain(description);
+  expect(own?.images).toHaveLength(before?.images.length ?? 0);
+  const { rows } = await studio.pool.query(
+    `select jobs.input::text as input from jobs where image_target = 'opening'
+      order by created_at desc limit 1`,
+  );
+  for (const { id } of images) expect(rows[0]?.input).not.toContain(id);
+
+  // 反方向的照着它画，场里写的光线也不带。
+  machine.drawn.length = 0;
+  await draw(story, { plate: 'back' });
+  await settled(story);
+  expect(machine.drawn[0]?.prompt).not.toContain('阴天');
+});
+
 test('没有接上机器时，agent 得到同样的说明；写错编号、两样一起写的都不做', async () => {
   const story = await tell();
   const agent = await connectAgent(studio);
