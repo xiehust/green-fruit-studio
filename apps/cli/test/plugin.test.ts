@@ -10,6 +10,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { ENGLISH_TEXT_MAX_LENGTH } from '@green-fruit/shared';
 import { afterEach, expect, test } from 'vitest';
 import { readResult } from '../../../test/support/agent-result.ts';
 import { readLocalTools, readOwnTools } from '../src/mcp-tools.ts';
@@ -70,6 +71,26 @@ test('两份 SKILL.md 都够短，只用两家都认的字段，指的文件都�
   // 谁先谁后，两边都写明。
   expect(novel.description).toMatch(/漫剧 studio.*小说.*已经有剧本.*green-fruit-studio/);
   expect(studio.description).toMatch(/拆剧本.*小说.*先用 green-fruit-novel/);
+});
+
+test('主人定的禁止项写在最显眼的地方：不给镜头画开场图，不从它开始拍；例子里的英文程序收得下', () => {
+  const { body, texts } = readSkill('green-fruit-studio');
+  // 在第一个小标题之前就说。
+  expect(body.split('\n## ')[0]).toMatch(/\*\*禁止：用图片模型给镜头画开场图，从开场图开始拍/);
+  const shots = texts['shots.md'] ?? '';
+  expect(shots.split('\n## ')[1]).toMatch(/^禁止：画开场图/);
+  for (const file of ['stage.md', 'spending.md', 'settings.md']) {
+    expect(texts[file], file).toMatch(/禁止.*开场图|开场图.*禁止/);
+  }
+  const examples = [...shots.matchAll(/```text\n([\s\S]*?)\n```/g)].map(([, text = '']) => text);
+  expect(examples).toHaveLength(2);
+  for (const text of examples) {
+    expect(text.length).toBeLessThan(ENGLISH_TEXT_MAX_LENGTH);
+    // 除了称呼没有中文，也没有引号。
+    const rest = text.replaceAll(/林晚|周野|沈青|老何/g, '');
+    expect(rest).toMatch(/^[ -~\n]+$/);
+    expect(rest).not.toContain('"');
+  }
 });
 
 /** 说明里的例子，照着写真的行得通。 */

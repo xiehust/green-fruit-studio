@@ -33,9 +33,10 @@ import {
 } from '@green-fruit/shared';
 import { z } from 'zod';
 import { ApiError } from '../../errors.ts';
+import { withoutOpeningAdvice } from '../../quotes.ts';
 import { describePreviz, describeStart } from '../approval-items.ts';
 import type { Call } from '../call.ts';
-import { type PictureQuote, quotePictures } from './pictures.ts';
+import { NO_OPENINGS, type PictureQuote, quotePictures, startsFromOpening } from './pictures.ts';
 import {
   type Activity,
   cut,
@@ -78,7 +79,7 @@ const fields = {
   fromOpenings: z
     .boolean()
     .default(false)
-    .describe('只拍选好开场图的，从它开始；照别的办法拍过的也再拍'),
+    .describe('平常禁止，主人点名才填：只拍选好开场图的，从它开始，拍过的也再拍'),
   remakeExpired: z.boolean().default(false).describe('可能过期的也再做一个'),
   candidates: z.int().min(1).max(BATCH_CANDIDATES_MAX).default(1).describe('每段出几个候选'),
   videoModel: z
@@ -96,7 +97,7 @@ const fields = {
       z.strictObject({
         lookId: z.uuid().optional().describe('给这个造型出三视图'),
         locationId: z.uuid().optional().describe('给这个地点出全景'),
-        sceneId: z.uuid().optional().describe('给这一场出空景或开场图，见 references/stage.md'),
+        sceneId: z.uuid().optional().describe('平常禁止，主人点名才填：给这一场出空景或开场图'),
         plate: z.enum(PLATE_SIDES).optional(),
         shots: z.array(z.int().positive()).max(OPENINGS_AT_ONCE_MAX).default([]),
         note: z.string().max(PICTURE_NOTE_MAX_LENGTH).default(''),
@@ -147,8 +148,10 @@ export const generateTools: Tool[] = [
         };
       }
       const { shots, images, pictures } = await readQuotes(call, options);
+      const opened = openedOf(shots, options);
       const texts = [
         ...(shots ? [describeShots(shots)] : []),
+        ...(opened ? [`${startsFromOpening(opened)}。`] : []),
         ...images.map(({ name, state, target, count, problem }) =>
           problem
             ? `${name}现在不能出图：${problem}。`
@@ -158,6 +161,7 @@ export const generateTools: Tool[] = [
                 ? `${name}的 ${count} 张图用主人自己的机器画，不收钱，但要主人批准${describeBase(state, target)}。`
                 : `${name}的 ${count} 张图会真的花钱，每张 ${yuan(target.cents)}${describeBase(state, target)}。`,
         ),
+        ...(pictures.length > 0 || options.fromOpenings ? [`${NO_OPENINGS}。`] : []),
         ...pictures.map(({ name, problem, proposal }) =>
           problem
             ? `${name}现在不能出：${problem}。`
@@ -214,6 +218,10 @@ export const generateTools: Tool[] = [
       const stopped = [...images, ...pictures].find(({ problem }) => problem);
       if (stopped) {
         throw new ApiError(409, 'not_ready', `${stopped.name}现在不能出图：${stopped.problem}`);
+      }
+      const opened = openedOf(shots, options);
+      if (opened) {
+        throw new ApiError(409, 'not_ready', `${startsFromOpening(opened)}。没有提交，也没有花钱`);
       }
       if (isReal) {
         requireWords(words);
@@ -694,6 +702,15 @@ function describeShots(quote: BatchQuote): string {
     .join('');
 }
 
+/** 主人以前选过开场图，没有写明要从它开始，这次也会这样拍的镜头。没有时为空。 */
+const openedOf = (shots: BatchQuote | null, { fromOpenings }: Options): string =>
+  fromOpenings
+    ? ''
+    : (shots?.items ?? [])
+        .filter(({ included, video }) => included && video?.opening)
+        .map((item) => numbersOf(item.shots))
+        .join('、');
+
 const describeBlocked = ({ blocked, done }: BatchQuote): string =>
   [
     done > 0 && `${done} 段已经有了。`,
@@ -708,6 +725,11 @@ const describeBlocked = ({ blocked, done }: BatchQuote): string =>
     .filter(Boolean)
     .join('');
 
+function warningsOf(warnings: BatchQuote['items'][number]['warnings']) {
+  const texts = withoutOpeningAdvice(warnings.map(({ text }) => text));
+  return texts.length > 0 ? { warnings: texts.map((text) => cut(text, 100)) } : {};
+}
+
 function summarize(quote: BatchQuote) {
   const total = ({ jobs, cents }: BatchTotal) => ({ jobs, total: yuan(cents) });
   const items = pageOf(
@@ -720,9 +742,7 @@ function summarize(quote: BatchQuote) {
       ...(item.video?.previz ? { previz: describePreviz(item.video) } : {}),
       ...(item.video?.opening ? { start: describeStart(item.video) } : {}),
       ...(item.videoLater ? { videoLater: true } : {}),
-      ...(item.warnings.length > 0
-        ? { warnings: item.warnings.map(({ text }) => cut(text, 100)) }
-        : {}),
+      ...warningsOf(item.warnings),
     })),
     1,
     3000,

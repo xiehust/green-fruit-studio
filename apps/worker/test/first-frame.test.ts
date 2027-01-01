@@ -438,11 +438,25 @@ test('agent：报价写着从哪张开始，批准页列出那张图；提了之
   const agent = await connectAgent(studio);
   const { opening: seen } = (await agent.use('read_shot', { shotId: context.shot.id })).data;
   expect(seen).toMatchObject({ number: 1, isUsed: true });
+  // 主人没有点名要这样拍的：读镜头、报价都先说清，不填 fromOpenings 就不交。
+  const before = await agent.use('read_shot', { shotId: context.shot.id });
+  expect(before.data.notes[0]).toContain('选过开场图，会从那张图开始拍');
+  const usual = {
+    scope: { kind: 'scene', id: context.shot.scene.id },
+    videoModel: 'self-hosted-h3',
+  };
+  expect((await agent.use('quote', usual)).text).toContain('镜头 1 选过开场图');
+  const refused = await agent.tryUse('generate', { ...usual, owner_words: '都拍了' });
+  expect([refused.isError, refused.text]).toEqual([
+    true,
+    expect.stringContaining('没有提交，也没有花钱'),
+  ]);
   const wish = {
     scope: { kind: 'scene', id: context.shot.scene.id },
     ...{ fromOpenings: true, videoModel: 'self-hosted-h3' },
   };
   const quoted = await agent.use('quote', wish);
+  expect(quoted.text).toContain('平常禁止画开场图，也禁止从它开始拍');
   expect(quoted.data.canDo[0]).toMatchObject({
     start: '从开场图第 1 张开始',
     warnings: [expect.stringContaining('竖屏的还没有在真的机器上试过')],
@@ -461,5 +475,18 @@ test('agent：报价写着从哪张开始，批准页列出那张图；提了之
   ]);
   await giveOpening(studio, context.shot);
   expect((await read()).changes).toEqual(['镜头 1：开场图从第 1 张换成第 2 张']);
+
+  // 主人同意取消选用之后，照人物和地点的定稿图拍，不说还差开场图。
+  await agent.use('choose_candidate', {
+    pictures: [{ sceneId: context.shot.scene.id, shot: 1, jobId: null, number: null }],
+    owner_words: '不用那张了',
+  });
+  await me.saveShot(await readShot(), { durationMs: 4000 });
+  const plain = await agent.use('quote', usual);
+  expect(plain.data.canDo).toHaveLength(1);
+  expect(JSON.stringify(plain)).not.toContain('开场图');
+  const shown = await agent.use('read_shot', { shotId: context.shot.id });
+  expect(shown.data.problems).toEqual([]);
+  expect(JSON.stringify(shown)).not.toContain('开场图');
   await agent.leave();
 });

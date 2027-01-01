@@ -1,5 +1,16 @@
 # 镜头、生成和选用
 
+## 禁止：画开场图，从开场图开始拍
+
+**你不得用图片模型给镜头画开场图，也不得从开场图开始拍。** 一个镜头、整批、从舞台出来的都算；`images` 的 `sceneId` 和 `fromOpenings` 平常一概不填，也不要劝主人做。
+
+为什么：开场图是把舞台上的小人贴在背景最前面，再让图片模型照着换成人。贴的时候没有前后遮挡，所以开车的人会坐到车头上，吃饭的人会悬空坐在椅子外面；视频又锁住这一帧，从头错到尾。同样的镜头只给人物图和场景图、把坐在哪写进 `english`，姿势是对的。
+
+- **平常这样拍**：人物的定稿图和场景图（地点的定稿图）由程序自动带给视频模型，别的都写进 `english`。有这两样就能拍，不算“还差开场图”。
+- **不在禁止之内**：造型和地点的图照常用图片模型出，见 [settings.md](settings.md)。
+- **例外只有一个**：主人在对话里点名要某几个镜头画开场图，或者从开场图开始拍。先把上面这个毛病告诉他，他还要，就只做他点名的那几个，照 [stage.md](stage.md) 的最后两节。他说“都做好看点”“你来定”不算点名。
+- 他以前在网页上选过开场图的镜头，平常会从那张开始拍，`quote` 会说是哪几个，`generate` 会拦住。告诉他，他同意了就用 `choose_candidate` 的 `pictures` 把 `jobId` 和 `number` 填 null，取消选用，再照平常的办法拍。
+
 ## 改镜头
 
 主人说的“镜头 3”是编号，用 `read_episode` 找到它的 `shotId`，再 `read_shot`。
@@ -38,6 +49,31 @@
 `english` 里提到的、画面里看得到的每个人，都要在这个镜头的 `cast` 里，先加进去再写；只露背影的、在旁边听的也算。不在画面里的不要加，加了就会被画出来：改写成不提名字，例如 `turns toward the door`；在这个镜头里有画外音的可以提。`edit_shot` 会说谁还没有加。
 
 一个镜头只放一两件大的，5 秒里放不下就拆成两个镜头。写了 `english`，景别和镜头怎样动就只照它，`size` 和 `cameraMove` 不会再加进去，所以都要写进 `text`，两边写成一样。用别家的视频模型时，选了 `cameraMove` 会自动写成“缓慢”：要快的就把它设成 null，写在 `action` 里。
+
+## 坐着、躺着、在车里怎么写
+
+姿势和遮挡全靠 `english` 的 `text`，按这几样写，一样都不要省：
+
+- **坐在、躺在什么上**：哪一把椅子、哪个座位；臀部和背靠着什么，脚在哪里。
+- **什么在人前面，挡住哪里**：引擎盖、仪表台、桌面、被子，各挡到胸口还是腰。
+- **谁在哪一边**：桌子的哪一边、哪个座位，从镜头看在画面左边还是右边。和“开场站位”写成一样。
+- **几个人、几把椅子**：写总数，空着的也写明，例如 `the back seat is empty`。
+- **从哪个方向看**：镜头在车外还是车里，在桌子哪一边，多高。
+- **一天里什么时候的光**：例如 `late night`、`early evening`，光从哪里来。和地点的定稿图不同时一定写明，不然会照图上的光。
+
+坐车：
+
+```text
+Late night, not the daylight of the location picture. 林晚 and 周野 sit inside a parked car; exactly two people, the back seat is empty. The camera is outside, in front of the car at windshield height, looking in through the glass. On the right of the frame 林晚 is in the driver's seat: hips on the seat, back against the seat back, seat belt across her chest, both hands on the steering wheel, feet down by the pedals. On the left of the frame 周野 is in the passenger seat, back against the seat, turned toward her. The hood fills the bottom of the frame in front of them, and the dashboard and steering wheel hide them both from the chest down. The only light is the blue glow of the dashboard and a street lamp through the side window. At 1 second 林晚 tightens her grip on the wheel; at 3 seconds 周野 looks away to the side window. Medium shot, the camera slowly pushes in toward the windshield and stays outside the car.
+```
+
+围桌吃饭：
+
+```text
+Early evening, warm lamp light from above, dark blue sky in the window. Four people eat at one square wooden table with exactly four chairs, one chair on each side. The camera is on the near side, at the eye level of a seated person, looking across the table. 林晚 sits on the far side, facing the camera. 周野 sits on the left side, in profile, facing right. 沈青 sits on the right side, in profile, facing left. 老何 sits on the near side with his back to the camera. Everyone's hips are on the chair seat and back against the chair back, with knees and feet under the table. The tabletop hides 林晚, 周野 and 沈青 from the waist down; the back of the near chair hides 老何's waist. At 1 second 林晚 puts food into 老何's bowl; at 3 seconds 周野 stops his chopsticks in mid-air and looks at 沈青. Medium wide shot, the camera drifts slowly from left to right.
+```
+
+写好之后自己念一遍，照着能不能画出每个人坐在哪里、哪一截看不见；画不出来就是还没有写清。
 
 ## 打斗和环境声（自部署的 H3）
 
@@ -81,7 +117,6 @@
 2. 有台词的镜头看怎么拍，`notes` 和 `read_shot` 里每句的 `speech` 会写明：
    - **照标准音说**（用自部署的原版 H3 时平常就是它）：不用配音，不要替他提配音。先补齐两样：每个说话的角色有定稿的标准音，由主人在设定页“角色的声音”里做、听过定稿；每个镜头写好 `english` 的 `text`、`sound` 和 `tones`。然后直接拍，画面和声音一次出来。先拍一两段给他听，再拍整集。一段里有几个人说话的，拍好之后照“照角色的声音重说”把别人的重说一遍：写着“还有人没有照标准音说”时，成片先放视频自己的声音，不要去配音，所以能拆开的先用 `arrange_shots` 拆成一段一个人。
    - **照配音拍**（别的模型，或者主人这样选）：分两次，先配音，再视频。用真的声音时，配音之前先定好每句怎么念，见 [voices.md](voices.md)。真实的视频等配音都好了再提，见 [spending.md](spending.md)。
-   - **选好了开场图的**：从那张图开始拍，见 [stage.md](stage.md) 的最后一节。`read_shot` 的 `opening` 写着这一次用不用它，`notes` 写着为什么不用。
    - 要换拍法，请主人在镜头的“生成”或者作品设置的“台词怎么拍”里选，你不能替他换。
 3. `generate` 之后用 `check_jobs` 等，每次最多等 50 秒。几分钟还没有好，告诉主人在等什么，先做别的。
 4. 没有做成的，把原因告诉他，不要自己反复再交。写着“状态不明”的，由主人在网页上处理。
@@ -91,6 +126,7 @@
 `view_candidates` 把定稿和每个候选的几帧拼成一张图，每一格上面写着是候选几，照它说，不要自己数。每个候选都对照定稿看：
 
 - 是不是同一个人：脸、头发、衣服。
+- 坐着的有没有坐在座位上，该被桌子、车头挡住的有没有挡住。
 - 人数、左右位置、手，有没有凭空多出来或者消失的。
 - 动作有没有做出来，和前后镜头接不接得上。
 

@@ -292,7 +292,9 @@ export const candidateTools: Tool[] = [
         text: `记下了。${keep.length > 0 ? '“继续用”不能改回去。' : ''}${
           shot || !own
             ? '用 read_episode 看还有哪些镜头等着选。'
-            : '选好的都能从那张图开始拍：先用 quote 填 fromOpenings 报价，写法见 references/stage.md。'
+            : pictures.some(({ jobId, shot: number }) => jobId && number !== undefined)
+              ? '选了开场图的镜头，以后会从那张图开始拍。主人只是看看、没有点名要这样拍的，问他要不要取消选用。'
+              : ''
         }`,
         activity: {
           workId: shot?.work.id ?? own?.workId ?? null,
