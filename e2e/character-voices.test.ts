@@ -2,7 +2,15 @@ import type { Voice, WorkSettings } from '@green-fruit/shared';
 import { expect, type Page, test } from '@playwright/test';
 import { checkAccessibility, THEMES } from './accessibility.ts';
 import { inStudio, SPEECH_KEY, VOICES } from './studios.ts';
-import { choose, openReadyShot, signIn } from './support.ts';
+import {
+  answer,
+  changeAnswer,
+  choose,
+  clickPaid,
+  loseNextResponse,
+  openReadyShot,
+  signIn,
+} from './support.ts';
 
 /** 给角色定音色：在设定页一行一个，选音色、听一下、定稿。音色的供应商是假的，不花钱。 */
 test.use(inStudio(VOICES));
@@ -11,6 +19,11 @@ test.describe.configure({ mode: 'serial', timeout: 90_000 });
 
 const MAN = 'minimax:Chinese (Mandarin)_Gentleman';
 const WOMAN = 'minimax:Chinese (Mandarin)_News_Anchor';
+/** 一直没有人做过试听的几个。 */
+const BOY = 'minimax:Chinese (Mandarin)_Straightforward_Boy';
+const GIRL = 'minimax:Chinese (Mandarin)_Crisp_Girl';
+const UNHEARD = 'minimax:Chinese (Mandarin)_Warm_Girl';
+const LADY = 'minimax:Chinese (Mandarin)_Sweet_Lady';
 const SLOW = { timeout: 30_000 };
 const section = (page: Page) => page.getByRole('region', { name: '角色的声音' });
 const row = (page: Page, name: string) =>
@@ -50,8 +63,16 @@ async function audition(page: Page, workId: string) {
 }
 
 /** 几个人各说一句，都照标准音说。写 null 的还没有选音色。 */
-async function tell(page: Page, name: string, people: Record<string, string | null>) {
-  const story = await openReadyShot(page, { name, text: '你来了。' });
+async function tell(
+  page: Page,
+  name: string,
+  people: Record<string, string | null>,
+  budgetYuan?: string,
+) {
+  const story = await openReadyShot(page, {
+    ...{ name, text: '你来了。' },
+    ...(budgetYuan ? { budgetYuan } : {}),
+  });
   const { workId, characterId, create, change, sceneId } = story;
   const ids: Record<string, string> = { 阿栀: characterId };
   for (const other of Object.keys(people)) {
@@ -110,7 +131,7 @@ test('设定页照实说还差谁的音色；一起做，一个没做成不影�
       }),
     { times: 1 },
   );
-  await section(page).getByRole('button', { name: '给还没有的 3 个人都做一段' }).click();
+  await section(page).getByRole('button', { name: '给 3 个人做好声音', exact: true }).click();
   for (const name of ['阿栀', '陈屿']) {
     await expect(row(page, name)).toContainText('做好了，等你听', SLOW);
     await expect(
@@ -119,7 +140,7 @@ test('设定页照实说还差谁的音色；一起做，一个没做成不影�
   }
   await expect(row(page, '陆沉')).toContainText('里面听不到声音，请换一段');
   await expect(row(page, '陆沉')).toContainText('还没有样本');
-  await row(page, '陆沉').getByRole('button', { name: '做一段听听：陆沉' }).click();
+  await row(page, '陆沉').getByRole('button', { name: '再试一次：陆沉', exact: true }).click();
   await expect(row(page, '陆沉')).toContainText('做好了，等你听', SLOW);
   await expect(row(page, '陆沉')).not.toContainText('听不到声音');
   for (const theme of THEMES) {
@@ -154,7 +175,7 @@ test('设定页照实说还差谁的音色；一起做，一个没做成不影�
   await choose(dialog.getByLabel('音色'), '温润男声（听过）');
   await dialog.getByRole('button', { name: '就用这个音色' }).click();
   await expect(dialog).toHaveCount(0);
-  await row(page, '周先生').getByRole('button', { name: '做一段听听：周先生' }).click();
+  await row(page, '周先生').getByRole('button', { name: '做好他的声音：周先生' }).click();
   await row(page, '周先生').getByRole('button', { name: '听过了，定稿：周先生' }).click(SLOW);
   await expect(page.getByText(/个人的音色没有定/)).toHaveCount(0);
   await expect(step(page)).not.toContainText('音色');
@@ -202,8 +223,107 @@ test('镜头里写着还没有定稿的标准音，点过去就到设定页；�
   await expect(step(page)).toContainText('都已定稿');
 });
 
+const REQUEST = '**/voice-samples';
+/** 这部作品真的花了多少分。 */
+const spent = async (page: Page, workId: string) => {
+  const { budget } = await (await page.request.get(`/api/works/${workId}/summary`)).json();
+  return budget.spending.real;
+};
+
+test('agent 选好了音色、没有试听的：点一次全做好，写清人数和总价；同一个音色只算一次，一个没做成单独再试', async ({
+  page,
+}) => {
+  const people = { 阿栀: GIRL, 陆沉: BOY, 陈屿: BOY, 周先生: null };
+  const { workId } = await tell(page, '一次做好', people);
+  await page.goto(`/works/${workId}/settings`);
+  await expect(row(page, '陆沉')).toContainText('音色：率真弟弟，还没有做过试听');
+  await expect(section(page)).toContainText('周先生要先选音色，不影响别人');
+  await expect(section(page)).not.toContainText(/(阿栀|陆沉|陈屿).*要先选音色/);
+  await expect(
+    row(page, '阿栀').getByRole('button', { name: '做好他的声音（约 0.03 元）：阿栀' }),
+  ).toBeVisible();
+
+  // 阿栀的那个音色第一次没有交出去。
+  const sent: string[] = [];
+  await page.route(REQUEST, async (route) => {
+    const { voiceId } = route.request().postDataJSON();
+    sent.push(voiceId);
+    if (voiceId !== GIRL || sent.filter((id) => id === GIRL).length > 1) return route.continue();
+    await route.fulfill({
+      ...{ status: 409, json: { error: 'over_budget', message: '预算不够，这一次没有提交' } },
+    });
+  });
+  const all = section(page).getByRole('button', { name: '给 3 个人做好声音（约 0.06 元）' });
+  await clickPaid(all);
+  const said = await answer(page, '真的音色 会真的花钱', '花约 0.06 元 做好声音');
+  expect(said).toContain('同一个音色只做一次');
+  for (const name of ['陆沉', '陈屿']) {
+    await expect(row(page, name)).toContainText('做好了，等你听', SLOW);
+  }
+  await expect(row(page, '阿栀')).toContainText('没有做试听：预算不够，这一次没有提交');
+  await expect(section(page).getByRole('status').last()).toContainText('2 个人的声音做好了');
+  expect(sent.toSorted()).toEqual([GIRL, BOY].toSorted());
+  expect(await spent(page, workId)).toEqual({ settledCents: 3, reservedCents: 0 });
+
+  // 单独再试，连点两下也只做一次。
+  const again = row(page, '阿栀').getByRole('button', { name: '再试一次（约 0.03 元）：阿栀' });
+  await clickPaid(again.and(page.locator(':enabled')));
+  await again.click({ force: true, timeout: 500 }).catch(() => {});
+  await expect(row(page, '阿栀')).toContainText('做好了，等你听', SLOW);
+  await expect(row(page, '阿栀')).not.toContainText('预算不够');
+  expect(sent.filter((id) => id === GIRL)).toHaveLength(2);
+  expect(await spent(page, workId)).toEqual({ settledCents: 6, reservedCents: 0 });
+  await expect(
+    section(page).getByRole('button', { name: '都听过了，全部定稿（3 个）' }),
+  ).toBeVisible();
+});
+
+test('没收到回答、刷新页面都接着做，不会做两遍；预算真的不够时写在那个人那里；没有密钥写明为什么', async ({
+  page,
+}) => {
+  const { workId, change } = await tell(page, '接着做', { 阿栀: LADY, 陆沉: null }, '0.02');
+  const url = `/works/${workId}/settings`;
+  await page.goto(url);
+  const make = row(page, '阿栀').getByRole('button', { name: /（约 0\.03 元）：阿栀$/ });
+  await clickPaid(make);
+  await answer(page, '真的音色 会真的花钱', '花约 0.03 元 做好声音');
+  await expect(row(page, '阿栀')).toContainText(/没有做试听：.*预算/);
+  const { version } = await (await page.request.get(`/api/works/${workId}`)).json();
+  await change(`/api/works/${workId}`, version, { budgetLimitCents: 1000 });
+
+  await page.reload();
+  await loseNextResponse(page, REQUEST, 'POST');
+  await clickPaid(make);
+  await answer(page, '真的音色 会真的花钱', '花约 0.03 元 做好声音');
+  await expect(make).toHaveCount(0);
+  await page.reload();
+  // 刷新之后没有再点，自己接着做到等人听。
+  await expect(row(page, '阿栀')).toContainText('做好了，等你听', SLOW);
+  expect(await spent(page, workId)).toEqual({ settledCents: 3, reservedCents: 0 });
+
+  await changeAnswer<WorkSettings>(page, `**/api/works/${workId}/settings`, (settings) => ({
+    ...settings,
+    voices: {
+      isNeeded: true,
+      people: settings.voices?.people.map((one) => ({
+        ...{ ...one, voiceId: BOY, voiceName: '率真弟弟', isRealVoice: true, draft: null },
+        ...{ sample: null },
+        audition: {
+          ...{ cents: 3, fingerprint: null, pending: null, problem: '' },
+          blocked: '供应商“MiniMax”已经停用',
+        },
+      })),
+    },
+  }));
+  await page.reload();
+  await expect(section(page)).toContainText(
+    '阿栀、陆沉的音色现在做不了试听：供应商“MiniMax”已经停用',
+  );
+  await expect(section(page).getByRole('button', { name: /做好/ })).toHaveCount(0);
+});
+
 test('1000 宽和宽屏都放得下，不用左右滚，按钮不会挤到外面', async ({ page }) => {
-  const people = { 阿栀: WOMAN, 陆沉: MAN, 名字特别特别长的一位老人家: null };
+  const people = { 阿栀: WOMAN, 陆沉: UNHEARD, 名字特别特别长的一位老人家: null };
   const { workId } = await tell(page, '宽窄', people);
   await page.goto(`/works/${workId}/settings`);
   for (const width of [1000, 1280, 1920]) {

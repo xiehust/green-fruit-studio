@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { TimeSpan } from './timeline.ts';
+import type { VoiceSample } from './voices.ts';
 
 /*
  * 照角色的声音重说，见 ADR 0031。一个角色有一段定稿的标准音，拍好的台词视频照它把话重新说一遍，画面不变，现场声一起
@@ -49,6 +50,8 @@ export interface ReferenceVoiceTake {
 export interface VoiceState {
   characterId: string;
   voiceId: string | null;
+  /** 选的是真的音色。模拟的提示音做不了标准音，要换一个。 */
+  isRealVoice: boolean;
   /** 现在用着的。 */
   approved: ReferenceVoice | null;
   /** 刚做好、还没有定稿的。 */
@@ -72,6 +75,13 @@ export interface SpeakerVoice extends VoiceState {
   /** 几个镜头等着他的声音才能拍。照配音拍的、已经配好音的不算。 */
   shots: number;
   lines: number;
+  /** 选好的真的音色还没有试听。没有选、选的是模拟的，或者已经有试听了，是 null。 */
+  audition: Audition | null;
+}
+/** 给一个音色做试听：多少钱，现在能不能做。同一个音色几个人用的，做一次就都有了。 */
+export interface Audition extends Omit<VoiceSample, 'result'> {
+  /** 现在为什么做不了，例如没有密钥。能做时是空的。 */
+  blocked: string;
 }
 export interface WorkVoices {
   /** 有镜头要照标准音说。没有时，标准音只在成片页重说台词时用得上，不做也能拍。 */
@@ -81,12 +91,12 @@ export interface WorkVoices {
 }
 
 /**
- * 一个人的标准音到哪一步了。pick：还没有选音色；audition：选了，没有能用来做标准音的试听；make：能做，还没有做；listen：做好了，
- * 等主人听；ready：正在用；remake：换过音色，要重做，以前那一段照样用着。
+ * 一个人的标准音到哪一步了。pick：还没有选真的音色；audition：选了，还没有做过试听，要先花几分钱做一次；make：有试听，能做，还没有
+ * 做；listen：做好了，等主人听；ready：正在用；remake：换过音色，要重做，以前那一段照样用着，新的音色不一定有试听。
  */
 export type VoiceStep = 'pick' | 'audition' | 'make' | 'listen' | 'ready' | 'remake';
 export function voiceStepOf({
-  voiceId,
+  isRealVoice,
   approved,
   draft,
   sample,
@@ -95,9 +105,9 @@ export function voiceStepOf({
 }: VoiceState): VoiceStep {
   if (draft && !isDraftOld) return 'listen';
   if (approved && !isVoiceChanged) return 'ready';
-  if (voiceId === null) return 'pick';
-  if (!sample) return 'audition';
-  return approved ? 'remake' : 'make';
+  if (!isRealVoice) return 'pick';
+  if (approved) return 'remake';
+  return sample ? 'make' : 'audition';
 }
 /** 还挡着镜头的人：要他的声音，又没有定稿的标准音。 */
 export const lacksVoice = ({ shots, approved }: Pick<SpeakerVoice, 'shots' | 'approved'>) =>

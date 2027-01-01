@@ -94,6 +94,7 @@ export async function readVoiceStates(
         id,
         {
           ...{ characterId: id, voiceId: voice_id },
+          isRealVoice: voice_id !== null && findVoice(voice_id)?.simulated === false,
           approved: approved ? toVoice(approved) : null,
           draft: draft ? toVoice(draft) : null,
           ...('problem' in sample

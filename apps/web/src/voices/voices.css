@@ -57,6 +57,16 @@
   grid-column: 3;
 }
 
+/* 没有波形的，按钮紧跟在字后面。 */
+.speaker-voice > p + .button {
+  grid-column: 2;
+  justify-self: start;
+}
+
+.speaker-take.is-silent > .actions {
+  grid-column: 2 / -1;
+}
+
 .speaker-take > .badge {
   grid-column: 1;
 }
@@ -66,6 +76,7 @@
 }
 
 .speaker-take > .problem,
+.speaker-take > .warning-text,
 .speaker-take > [role="alert"] {
   grid-column: 1 / -1;
 }

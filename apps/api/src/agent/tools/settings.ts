@@ -68,13 +68,18 @@ const describeReference = ({ id, name, status, missing, disabledAt }: ReferenceS
 
 const VOICE_STEPS: Record<VoiceStep, string> = {
   pick: '还没有选音色',
-  audition: '选的音色还没有试听，做不了标准音，由主人来',
+  audition: '选了音色，标准音还没有做，由主人来',
   make: '标准音还没有做，由主人来',
   listen: '标准音做好了，等主人听过定稿',
   ready: '标准音定稿了',
   remake: '标准音定稿之后换过音色，要主人重做，以前的还用着',
 };
-const describeVoiceStep = (state: VoiceState) => VOICE_STEPS[voiceStepOf(state)];
+const describeVoiceStep = (state: VoiceState) => {
+  const step = voiceStepOf(state);
+  return step === 'pick' && state.voiceId
+    ? '选的是模拟的提示音，要换成真的音色'
+    : VOICE_STEPS[step];
+};
 
 export const settingTools: Tool[] = [
   readTool({

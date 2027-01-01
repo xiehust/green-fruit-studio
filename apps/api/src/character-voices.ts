@@ -1,9 +1,10 @@
 import type { Database } from '@green-fruit/db';
 import { findVideoModel, VIDEO_MODELS } from '@green-fruit/models';
+import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import type { SpeakerVoice, WorkVoices } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
 import { readApprovedVoices, readVoiceStates } from './reference-voices.ts';
-import { findVoice } from './voices.ts';
+import { findVoice, readAuditions } from './voices.ts';
 
 /*
  * 一部作品里说话的人，各自的声音能不能用了。照标准音说的镜头，说话的人都要有定稿的标准音才拍得了，所以它和定稿的造型、
@@ -132,6 +133,7 @@ export async function readMissingVoices(
 /** 设定页的“角色的声音”。没有接能照标准音说的机器，或者没有人说话时是 null。 */
 export async function readWorkVoices(
   db: Kysely<Database>,
+  runtime: ModelRuntime,
   workId: string,
 ): Promise<WorkVoices | null> {
   if (!(await canSpeak(db))) return null;
@@ -141,14 +143,22 @@ export async function readWorkVoices(
     db,
     speakers.map(({ characterId, voiceId }) => ({ id: characterId, voice_id: voiceId })),
   );
+  const auditions = await readAuditions(
+    db,
+    runtime,
+    [...states.values()].flatMap(({ isRealVoice, sample, voiceId }) =>
+      isRealVoice && !sample && voiceId ? [voiceId] : [],
+    ),
+  );
   return {
     isNeeded: speakers.some(({ shots }) => shots.size > 0),
     people: speakers.flatMap(({ characterId, name, voiceId, shots, lines }): SpeakerVoice[] => {
       const state = states.get(characterId);
       const voice = voiceId === null ? undefined : findVoice(voiceId);
-      return state
-        ? [{ ...state, name, voiceName: voice?.name ?? null, shots: shots.size, lines }]
-        : [];
+      if (!state) return [];
+      const audition = (!state.sample && auditions.get(voiceId ?? '')) || null;
+      const voiceName = voice?.name ?? null;
+      return [{ ...state, name, voiceName, shots: shots.size, lines, audition }];
     }),
   };
 }

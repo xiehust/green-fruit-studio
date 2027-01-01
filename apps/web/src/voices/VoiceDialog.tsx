@@ -20,7 +20,7 @@ export function VoiceDialog({
   /** null 是没有打开。 */
   character: Character | null;
   onClose: () => void;
-  onSaved: () => Promise<unknown>;
+  onSaved: OnSaved;
 }) {
   return (
     <Modal open={character !== null} onClose={onClose} title={`${character?.name ?? ''}的音色`}>
@@ -31,7 +31,9 @@ export function VoiceDialog({
   );
 }
 
-type Props = { character: Character; onClose: () => void; onSaved: () => Promise<unknown> };
+/** 存好了，或者做了试听。voiceId 是现在存着的音色。 */
+type OnSaved = (voiceId: string | null) => Promise<unknown>;
+type Props = { character: Character; onClose: () => void; onSaved: OnSaved };
 function Loaded(props: Props) {
   const { state, reload } = useLoad<Voice[]>('/api/voices');
   return (
@@ -56,7 +58,7 @@ function Picker({ character, onClose, onSaved, loaded }: Props & { loaded: Voice
           voiceId: voiceId || null,
         },
       });
-      await onSaved();
+      await onSaved(voiceId || null);
       onClose();
     });
   return (
@@ -77,7 +79,7 @@ function Picker({ character, onClose, onSaved, loaded }: Props & { loaded: Voice
         // 做好的试听，外面那一行马上也能用。
         read={async () => {
           const isRead = await voices.read();
-          await onSaved();
+          await onSaved(character.voiceId);
           return isRead;
         }}
         from={`/works/${character.work.id}/settings`}

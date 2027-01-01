@@ -1,4 +1,6 @@
 import {
+  ACTIVE_STATUSES,
+  type Audition,
   type Character,
   lacksVoice,
   type SpeakerVoice,
@@ -6,30 +8,37 @@ import {
   voiceStepOf,
   type WorkSettings,
 } from '@green-fruit/shared';
-import { AudioLines, Check, ChevronDown, ChevronUp, CircleCheck, Mic } from 'lucide-react';
+import { AudioLines, Check, ChevronDown, ChevronUp, CircleCheck, Mic, Wallet } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { ApiFailure, api } from '../api.ts';
+import { BudgetMissing } from '../BudgetSummary.tsx';
+import { useRealModelConfirm } from '../generate/useRealModelConfirm.ts';
 import { moveTo } from '../jump.ts';
-import { VOICES_ID, voiceRowId } from '../links.ts';
+import { jobPath, modelSettingsPath, VOICES_ID, voiceRowId } from '../links.ts';
+import { formatYuan } from '../money.ts';
+import { type Offer, PriceHold } from '../PriceHold.tsx';
 import { Problem } from '../Problems.tsx';
+import { usePlace } from '../shell/place.tsx';
 import { WavePlayer } from '../shot/WavePlayer.tsx';
 import { Badge } from '../ui/Badge.tsx';
 import { Button } from '../ui/Button.tsx';
+import { classes } from '../ui/classes.ts';
 import { PanelHeader } from '../ui/Panel.tsx';
+import { isAuditioning, needed, usePrepare } from './usePrepare.ts';
 import { VoiceDialog } from './VoiceDialog.tsx';
 import { listNames, STEP_WORDS } from './words.ts';
 import './voices.css';
 
-/** 同时做几段。服务器也是两段两段地做，多发的只会占着连接。 */
+/** 同时定稿几个。 */
 const AT_ONCE = 2;
 
 /**
- * 设定页的“角色的声音”：有台词的每个人一行，选音色、做一段、听、定稿都在这里，不用一个一个进角色页。一起做的时候也是一个人一个
- * 请求，一个没有做成不影响别人。
+ * 设定页的“角色的声音”：有台词的每个人一行，选音色、做好、听、定稿都在这里，不用一个一个进角色页。点一次就做好：音色没有试听的
+ * 先做试听，那要花几分钱，所以按钮上写着价格。一个没有做成不影响别人，见 usePrepare。
  */
 export function CharacterVoices({
-  settings: { characters, voices },
+  settings: { work, characters, voices },
   read,
 }: {
   settings: WorkSettings;
@@ -49,6 +58,8 @@ export function CharacterVoices({
   );
   const [picking, setPicking] = useState<string | null>(null);
   const { works, all, each } = useEach(read);
+  const prepare = usePrepare(work.id, people, read);
+  const paying = usePaying(work.id, people, read, prepare);
   const section = useRef<HTMLElement>(null);
   const titleId = useId();
 
@@ -61,10 +72,15 @@ export function CharacterVoices({
   }, [hash, key, isWanted]);
 
   if (people.length === 0) return null;
-  const making = at('make');
   const listening = at('listen');
-  const unpicked = at('pick', 'audition').filter((one) => lacksVoice(one) || !isNeeded);
-  const make = (one: SpeakerVoice) => each(one.characterId, '做好', makeVoice(one));
+  const isWanting = (one: SpeakerVoice) => lacksVoice(one) || !isNeeded;
+  const unpicked = at('pick').filter(isWanting);
+  const unheard = at('audition', 'make').filter(isWanting);
+  const making = unheard.filter((one) => isMakeable(one) && !prepare.isMaking(one));
+  const blocked = Map.groupBy(
+    at('audition', 'remake').filter(({ audition }) => audition?.blocked),
+    ({ audition }) => audition?.blocked ?? '',
+  );
   const approve = (one: SpeakerVoice) => each(one.characterId, '定稿', approveVoice(one));
   return (
     <section
@@ -105,71 +121,239 @@ export function CharacterVoices({
             {!isNeeded &&
               '这部作品现在照配音拍，不定也能拍；只有在成片页“照角色的声音重说”时才用得上。'}
           </p>
-          {(making.length > 0 || listening.length > 0 || unpicked.length > 0 || all) && (
-            <div className="actions speakers-all">
-              {making.length > 0 && (
-                <Button
-                  variant={listening.length === 0 ? 'primary' : undefined}
-                  icon={AudioLines}
-                  disabled={all !== null}
-                  onClick={() => void works(making, '做', make)}
-                >
-                  给还没有的 {making.length} 个人都做一段
-                </Button>
-              )}
-              {listening.length > 0 && (
-                <Button
-                  variant="primary"
-                  icon={Check}
-                  disabled={all !== null}
-                  onClick={async () => {
-                    await works(listening, '定稿', approve);
-                    // 这个按钮没有了，用键盘的接着从这一块走。
-                    section.current?.focus({ preventScroll: true });
-                  }}
-                >
-                  {listening.length === 1
-                    ? '听过了，定稿这 1 个'
-                    : `都听过了，全部定稿（${listening.length} 个）`}
-                </Button>
-              )}
-              {unpicked.length > 0 && (
-                <span className="muted">
-                  {listNames(
-                    unpicked.map(({ name }) => name),
-                    4,
-                  )}
-                  要先选音色，不影响别人。
-                </span>
-              )}
-            </div>
-          )}
-          <p role="status" className={all ? 'muted' : 'visually-hidden'}>
-            {all ? `正在${all.what} ${all.done} / ${all.total}…` : each.said}
-          </p>
-          <ul className="speaker-list">
-            {people.map((one) => (
-              <Speaker
-                key={one.characterId}
-                speaker={one}
-                step={steps.get(one.characterId) ?? 'pick'}
-                isNeeded={isNeeded}
-                isBusy={each.busy.has(one.characterId)}
-                problem={each.problems.get(one.characterId) ?? ''}
-                onPick={() => setPicking(one.characterId)}
-                onMake={() => void make(one)}
-                onApprove={() => void approve(one)}
-              />
+          <PriceHold offer={paying.offer}>
+            {paying.isBudgetMissing && <BudgetMissing workId={work.id} onSaved={read} />}
+            {(making.length > 0 || listening.length > 0 || unpicked.length > 0 || all) && (
+              <div className="actions speakers-all">
+                {making.length > 0 && (
+                  <PrepareButton
+                    people={making}
+                    text={`给 ${making.length} 个人做好声音`}
+                    isPrimary={listening.length === 0}
+                    paying={paying}
+                    onDone={() => section.current?.focus({ preventScroll: true })}
+                  />
+                )}
+                {listening.length > 0 && (
+                  <Button
+                    variant="primary"
+                    icon={Check}
+                    disabled={all !== null}
+                    onClick={async () => {
+                      await works(listening, '定稿', approve);
+                      // 这个按钮没有了，用键盘的接着从这一块走。
+                      section.current?.focus({ preventScroll: true });
+                    }}
+                  >
+                    {listening.length === 1
+                      ? '听过了，定稿这 1 个'
+                      : `都听过了，全部定稿（${listening.length} 个）`}
+                  </Button>
+                )}
+                {unpicked.length > 0 && (
+                  <span className="muted">
+                    {listNames(
+                      unpicked.map(({ name }) => name),
+                      4,
+                    )}
+                    要先选音色，不影响别人。
+                  </span>
+                )}
+              </div>
+            )}
+            {paying.offer.isReal && !prepare.going && (
+              <p className="muted">
+                没有做过试听的音色先做一次试听，每个约 {formatYuan(paying.centsEach)}
+                ，几个人用同一个只做一次。做好就停下，等你听过再定稿。发出去之后不能取消。
+              </p>
+            )}
+            {[...blocked].map(([reason, own]) => (
+              <p key={reason} className="warning-text">
+                {listNames(
+                  own.map(({ name }) => name),
+                  4,
+                )}
+                的音色现在做不了试听：{reason}。
+                <Link to={modelSettingsPath('speech', `/works/${work.id}/settings`)}>
+                  去配音供应商
+                </Link>
+              </p>
             ))}
-          </ul>
+            <p role="status" className={all || prepare.going ? 'muted' : 'visually-hidden'}>
+              {prepare.going
+                ? `正在给 ${prepare.going.total} 个人做声音，好了 ${prepare.going.done} 个${prepare.going.failed > 0 ? `，没有成功 ${prepare.going.failed} 个` : ''}…`
+                : all
+                  ? `正在${all.what} ${all.done} / ${all.total}…`
+                  : each.said || prepare.said}
+            </p>
+            <ul className="speaker-list">
+              {people.map((one) => {
+                const step = steps.get(one.characterId) ?? 'pick';
+                return (
+                  <Speaker
+                    key={one.characterId}
+                    speaker={one}
+                    step={step}
+                    isNeeded={isNeeded}
+                    isBusy={each.busy.has(one.characterId) || prepare.isMaking(one)}
+                    isSending={prepare.isSending(one)}
+                    problem={
+                      each.problems.get(one.characterId) ??
+                      (step === 'listen' || step === 'ready' ? '' : prepare.problemOf(one))
+                    }
+                    paying={paying}
+                    onPick={() => setPicking(one.characterId)}
+                    onApprove={() => void approve(one)}
+                  />
+                );
+              })}
+            </ul>
+          </PriceHold>
         </>
       )}
       <VoiceDialog
         character={characters.find(({ id }: Character) => id === picking) ?? null}
         onClose={() => setPicking(null)}
-        onSaved={read}
+        onSaved={(voiceId) => paying.onPicked(picking, voiceId)}
       />
     </section>
+  );
+}
+
+/** 点一下就能做好的：有试听，或者能做试听。等人处理的、没有密钥的不行。 */
+const isMakeable = ({ sample, audition }: SpeakerVoice) =>
+  sample !== null || (audition !== null && !audition.blocked && !isStuck(audition));
+/** 上一次的试听不知道做成没有，要人去处理。 */
+const isStuck = ({ pending }: Audition) =>
+  pending !== null && !ACTIVE_STATUSES.includes(pending.status);
+
+/** 这一块里会花钱的按钮：全部音色的试听一共多少钱，不是人在这里改出来的就一起停住。 */
+function usePaying(
+  workId: string,
+  people: readonly SpeakerVoice[],
+  read: () => Promise<boolean>,
+  prepare: ReturnType<typeof usePrepare>,
+) {
+  const { summary } = usePlace();
+  const limitCents = summary?.budget.limitCents ?? null;
+  const confirmReal = useRealModelConfirm(workId, limitCents);
+  /** 在这里选过的音色，和动过几次。存好、重新读到之前，价格是旧的。 */
+  const [picks, setPicks] = useState({
+    ...{ count: 0, isReading: false },
+    voices: new Map<string, string | null>(),
+  });
+  const isAsking = useRef(false);
+  const waiting = people.filter((one) => {
+    const step = voiceStepOf(one);
+    return step !== 'listen' && step !== 'ready' && isMakeable(one);
+  });
+  const voices = needed(waiting);
+  const cents = voices.reduce((sum, voice) => sum + voice.cents, 0);
+  const centsEach = voices[0]?.cents ?? 0;
+  const isPicked = ({ characterId, voiceId }: SpeakerVoice) =>
+    picks.voices.has(characterId) && picks.voices.get(characterId) === voiceId;
+  const offer: Offer = {
+    text:
+      prepare.going || picks.isReading
+        ? null
+        : voices.length > 0
+          ? `${voices.length} 个音色各做一次试听，一共 ${formatYuan(cents)}`
+          : '没有要花钱的试听',
+    items: voices.map((voice) => [voice.voiceId, voice.cents]),
+    isReal: voices.length > 0,
+    isPicked: waiting.filter((one) => one.audition?.fingerprint).every(isPicked),
+    choice: String(picks.count),
+    facts: {
+      people: { name: '有台词的人', value: `${people.length} 个` },
+      ...(centsEach > 0 ? { price: { name: '一次试听的价格', value: formatYuan(centsEach) } } : {}),
+      ...Object.fromEntries(
+        people.map((one) => [
+          `${one.characterId} voice`,
+          {
+            ...{ name: `${one.name}的音色`, value: one.voiceName ?? '还没选' },
+            ...{ basis: one.voiceId ?? '', isPicked: isPicked(one) },
+          },
+        ]),
+      ),
+    },
+  };
+  return {
+    offer,
+    centsEach,
+    isBudgetMissing: voices.length > 0 && summary !== null && limitCents === null,
+    /** 花钱的正在做，或者还没有预算，先不能再点花钱的。 */
+    isBlocked: prepare.going !== null || limitCents === null,
+    centsOf: prepare.centsOf,
+    async start(wanted: readonly SpeakerVoice[]): Promise<boolean> {
+      const price = prepare.centsOf(wanted);
+      if (price > 0) {
+        if (isAsking.current) return false;
+        isAsking.current = true;
+        const agree = await confirmReal(
+          { label: '真的音色', simulated: false },
+          {
+            risks: '这一次只做试听，同一个音色只做一次，以后再听不花钱。',
+            confirm: `花约 ${formatYuan(price)} 做好声音`,
+          },
+        );
+        isAsking.current = false;
+        if (!agree) return false;
+        agree.remember();
+      }
+      setPicks((now) => ({ ...now, count: now.count + 1 }));
+      prepare.start(wanted);
+      return true;
+    },
+    /** 在这里给一个人换了音色，或者在那个框里做了试听。 */
+    async onPicked(characterId: string | null, voiceId: string | null) {
+      setPicks((now) => ({ ...now, isReading: true }));
+      await read();
+      setPicks(({ count, voices: before }) => ({
+        ...{ count: count + 1, isReading: false },
+        voices: characterId ? new Map([...before, [characterId, voiceId]]) : before,
+      }));
+    },
+  };
+}
+type Paying = ReturnType<typeof usePaying>;
+
+/** 做好这几个人的声音。要先做试听的写明价格，用付费的按钮；都有试听的不写价格。 */
+function PrepareButton({
+  people,
+  text,
+  label,
+  isPrimary = false,
+  isSmall = false,
+  isBusy = false,
+  paying,
+  onDone,
+}: {
+  people: readonly SpeakerVoice[];
+  text: string;
+  /** 读屏软件念的，写明是谁。 */
+  label?: string;
+  isPrimary?: boolean;
+  isSmall?: boolean;
+  isBusy?: boolean;
+  paying: Paying;
+  /** 开始做了。这个按钮会收起来的，由外面把焦点放好。 */
+  onDone?: () => void;
+}) {
+  const cents = paying.centsOf(people);
+  const shown = cents > 0 ? `${text}（约 ${formatYuan(cents)}）` : text;
+  return (
+    <Button
+      size={isSmall ? 'small' : undefined}
+      variant={cents > 0 ? 'paid' : isPrimary ? 'primary' : undefined}
+      icon={cents > 0 ? Wallet : AudioLines}
+      disabled={isBusy || (cents > 0 && paying.isBlocked)}
+      aria-label={label && `${shown}：${label}`}
+      onClick={async () => {
+        if (await paying.start(people)) onDone?.();
+      }}
+    >
+      {shown}
+    </Button>
   );
 }
 
@@ -178,21 +362,24 @@ function Speaker({
   step,
   isNeeded,
   isBusy,
+  isSending,
   problem,
+  paying,
   onPick,
-  onMake,
   onApprove,
 }: {
   speaker: SpeakerVoice;
   step: VoiceStep;
   isNeeded: boolean;
   isBusy: boolean;
+  /** 正在把试听交出去。 */
+  isSending: boolean;
   problem: string;
+  paying: Paying;
   onPick: () => void;
-  onMake: () => void;
   onApprove: () => void;
 }) {
-  const { characterId, name, voiceName, sample, sampleProblem, shots, approved, draft } = speaker;
+  const { characterId, name, voiceName, sample, audition, shots, approved, draft } = speaker;
   const row = useRef<HTMLLIElement>(null);
   const isReady = step === 'ready';
   const shown = step === 'listen' ? draft : approved;
@@ -204,7 +391,11 @@ function Speaker({
     }
     wasBusy.current = isBusy;
   }, [isBusy]);
-  const needsPick = step === 'pick' || step === 'audition';
+  const needsPick = step === 'pick';
+  const canMake = step === 'audition' || step === 'make' || step === 'remake';
+  const isHearing = canMake && (isSending || isAuditioning(speaker));
+  const stuck = canMake && audition && isStuck(audition) ? audition.pending : null;
+  const pickText = voiceName ? '换音色' : '选音色';
   return (
     <li ref={row} id={voiceRowId(speaker)} tabIndex={-1} className="speaker" aria-label={name}>
       <div className="speaker-name">
@@ -217,6 +408,8 @@ function Speaker({
         <p>
           <span className="muted">音色：</span>
           {voiceName ?? '还没选'}
+          {needsPick && voiceName && '（模拟的提示音，要换成真的）'}
+          {canMake && audition && !isHearing && '，还没有做过试听'}
         </p>
         {sample && (
           <WavePlayer
@@ -229,18 +422,18 @@ function Speaker({
           size="small"
           icon={Mic}
           variant={needsPick && isNeeded ? 'primary' : undefined}
-          aria-label={`${step === 'audition' ? '选音色、做试听' : voiceName ? '换音色' : '选音色'}：${name}`}
+          aria-label={`${pickText}：${name}`}
           onClick={onPick}
         >
-          {step === 'audition' ? '选音色、做试听' : voiceName ? '换音色' : '选音色'}
+          {pickText}
         </Button>
       </div>
-      <div className="speaker-take">
+      <div className={classes('speaker-take', !shown && 'is-silent')}>
         <Badge
           tone={isReady ? 'ok' : isNeeded && (shots > 0 || draft) ? 'warn' : undefined}
           icon={isReady ? CircleCheck : undefined}
         >
-          {isBusy ? '正在处理…' : STEP_WORDS[step]}
+          {isHearing ? '正在做试听…' : isBusy ? '正在处理…' : STEP_WORDS[step]}
         </Badge>
         {shown && (
           <WavePlayer
@@ -249,23 +442,17 @@ function Speaker({
             color="var(--accent)"
           />
         )}
-        {step === 'audition' && (
-          <span className="muted">
-            {sampleProblem}。<Link to={`/characters/${characterId}`}>或者用几句配音接成一段</Link>
-          </span>
-        )}
         {step === 'remake' && <span className="muted">重做之前还用着原来的。</span>}
         <div className="actions">
-          {(step === 'make' || step === 'remake') && (
-            <Button
-              size="small"
-              icon={AudioLines}
-              disabled={isBusy}
-              aria-label={`${step === 'make' ? '做一段听听' : '照新音色重做'}：${name}`}
-              onClick={onMake}
-            >
-              {problem ? '再试一次' : step === 'make' ? '做一段听听' : '照新音色重做'}
-            </Button>
+          {canMake && isMakeable(speaker) && (
+            <PrepareButton
+              people={[speaker]}
+              text={problem ? '再试一次' : step === 'remake' ? '照新音色重做' : '做好他的声音'}
+              label={name}
+              isSmall
+              isBusy={isBusy || isHearing}
+              paying={paying}
+            />
           )}
           {step === 'listen' && (
             <Button
@@ -279,25 +466,29 @@ function Speaker({
               听过了，定稿
             </Button>
           )}
+          {step === 'audition' && !isBusy && (
+            <Link to={`/characters/${characterId}`} className="muted">
+              或者用几句配音接成一段
+            </Link>
+          )}
         </div>
+        {stuck && (
+          <p className="warning-text">
+            上一次的试听不知道做成没有，等你处理。
+            <Link to={jobPath(stuck.workId, { id: stuck.jobId, shotId: null, reference: null })}>
+              去处理
+            </Link>
+          </p>
+        )}
+        {canMake && !problem && !isHearing && audition?.problem && (
+          <p className="warning-text">上一次试听没有做成：{audition.problem}</p>
+        )}
         <Problem text={problem} />
       </div>
     </li>
   );
 }
 
-/** 每个人上一次没收到回答的请求。再试还是同一次，不会多做一段。 */
-const pending = new Map<string, string>();
-const makeVoice = (speaker: SpeakerVoice) => async () => {
-  const { characterId, voiceId } = speaker;
-  const key = `${characterId} ${voiceId}`;
-  const requestId = pending.get(key) ?? crypto.randomUUID();
-  pending.set(key, requestId);
-  await api('POST', `/api/characters/${characterId}/reference-voices`, {
-    body: { requestId, source: { kind: 'sample' } },
-  });
-  pending.delete(key);
-};
 const approveVoice =
   ({ characterId, draft }: SpeakerVoice) =>
   async () => {

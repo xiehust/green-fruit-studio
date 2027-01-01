@@ -8,7 +8,7 @@ import type { Tone } from '../ui/Badge.tsx';
 /** 一个人到哪一步了，设定页这一块和角色页用同一句。 */
 export const STEP_WORDS: Record<VoiceStep, string> = {
   pick: '待选音色',
-  audition: '待选音色',
+  audition: '选了音色，还没有样本',
   make: '选了音色，还没有样本',
   listen: '做好了，等你听',
   ready: '音色已定',

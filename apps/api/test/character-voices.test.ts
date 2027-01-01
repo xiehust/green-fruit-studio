@@ -168,9 +168,11 @@ test('一个人到哪一步：没选音色、没有试听、做好等听、正�
   await useVoice(character.id, null);
   expect(await step()).toBe('pick');
   await useVoice(character.id, 'simulated:young-woman-calm');
-  expect(await step()).toBe('audition');
+  expect(await step()).toBe('pick');
+  expect(await read()).toMatchObject({ isRealVoice: false, audition: null });
   expect((await read()).sampleProblem).toContain('模拟的提示音');
   await useVoice(character.id, VOICE);
+  expect(await step()).toBe('audition');
   expect(await read()).toMatchObject({ voiceName: '温润男声', sample: null });
   await make(work.id, character.id, VOICE);
   expect(await step()).toBe('listen');
@@ -188,6 +190,52 @@ test('一个人到哪一步：没选音色、没有试听、做好等听、正�
   const changed = await read();
   expect(changed).toMatchObject({ isVoiceChanged: true, approved: { id: draft?.id } });
   expect(lacksVoice(changed)).toBe(false);
+  expect(voiceStepOf(changed)).toBe('remake');
+});
+
+test('选了真的音色、没有试听的：写明做一次多少钱；没有密钥的写明为什么；同一个音色几个人用是同一次', async () => {
+  const { work, character, other } = await tell();
+  await connectH3();
+  await patch(`/api/works/${work.id}`, { videoModel: H3 });
+  await useVoice(character.id, VOICE);
+  await useVoice(other.id, VOICE);
+  const read = async () => {
+    const people = (await settingsOf(work.id)).voices?.people;
+    return [at(people, character.id).audition, at(people, other.id).audition] as const;
+  };
+  const [blocked] = await read();
+  expect(blocked).toMatchObject({ fingerprint: null, pending: null });
+  expect(blocked?.blocked).toContain('添加供应商');
+
+  await me.post('/api/providers', {
+    ...{ requestId: crypto.randomUUID(), name: 'MiniMax', protocol: 'minimax' },
+    ...{ auth: 'bearer', region: 'cn', key: 'sk-not-real' },
+  });
+  await me.setBudget(work.id, 2);
+  const offers = await read();
+  for (const offer of offers) expect(offer).toMatchObject({ cents: 3, blocked: '', problem: '' });
+  const fingerprint = offers[0]?.fingerprint;
+  expect(fingerprint).toBeTruthy();
+  expect(offers[1]?.fingerprint).toBe(fingerprint);
+
+  const ask = (requestId: string) =>
+    me.send('POST', `/api/works/${work.id}/voice-samples`, {
+      body: { requestId, voiceId: VOICE, fingerprint },
+    });
+  // 预算不够的没有交出去，还能再做。
+  expect((await ask(crypto.randomUUID())).json()).toMatchObject({ error: 'over_budget' });
+  expect((await read())[0]?.fingerprint).toBe(fingerprint);
+  await me.setBudget(work.id, 1000);
+  const requestId = crypto.randomUUID();
+  expect((await ask(requestId)).statusCode).toBe(201);
+  // 没收到回答，原样再发一次；别处又点了一次：都不会多做。
+  expect((await ask(requestId)).statusCode).toBe(200);
+  expect((await ask(crypto.randomUUID())).statusCode).toBe(409);
+  for (const offer of await read()) {
+    expect(offer).toMatchObject({ fingerprint: null, pending: { requestId } });
+  }
+  const { rows } = await studio.pool.query(`select id from jobs where kind = 'voice_sample'`);
+  expect(rows).toHaveLength(1);
 });
 
 test('agent 看得出还差谁的标准音，自己做不了，能带主人去那一块', async () => {
