@@ -52,25 +52,6 @@
   padding: 0;
 }
 
-.stage-link {
-  padding: 1px 7px;
-  color: var(--text-2);
-  text-decoration: none;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-small);
-}
-
-.stage-link:hover {
-  color: var(--text);
-  background: var(--bg-control);
-}
-
-.stage-link[aria-current] {
-  color: var(--accent-text);
-  background: var(--accent-soft);
-  border-color: var(--accent-line);
-}
-
 .side-heading-problem {
   flex-basis: 100%;
   padding: 4px 0;

@@ -100,6 +100,7 @@ export function ContinueCard({ latest }: { latest: LatestEpisode }) {
                 summary,
                 script: summary.scripts.find((one) => one.episodeId === episode.id) ?? null,
                 progress,
+                lastStage: null,
               });
               const [Mark, tone] =
                 found?.kind === 'done'

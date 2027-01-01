@@ -1,4 +1,70 @@
 /* 舞台：俯视图、站位图、整场一排，和右边的机位、姿势 */
+.stand-scenes {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+}
+
+.stand-scenes > ol {
+  position: relative;
+  display: flex;
+  flex: 1;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 3px;
+  overflow-x: auto;
+  list-style: none;
+  scrollbar-width: thin;
+}
+
+.stand-scenes li {
+  flex: none;
+}
+
+.stand-scene {
+  display: grid;
+  gap: 1px;
+  min-width: 124px;
+  max-width: 210px;
+  padding: 5px 11px 6px;
+  color: var(--text-2);
+  font-size: var(--size-small);
+  text-decoration: none;
+  background: var(--bg-control);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+}
+
+.stand-scene:hover {
+  color: var(--text);
+  text-decoration: none;
+  border-color: var(--line-strong);
+}
+
+.stand-scene.current {
+  color: var(--text);
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+
+.stand-scene-look {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.stand-scene-look.done > svg {
+  color: var(--ok);
+}
+
+.stand-scene-end {
+  opacity: 0.35;
+}
+
 .stand-title {
   display: flex;
   flex-wrap: wrap;

@@ -13,6 +13,7 @@ import { RefreshProblem } from '../RefreshProblem.tsx';
 import { SaveSection } from '../SaveSection.tsx';
 import { CastFields, DetailFields, describeShot, MainFields } from '../ShotFields.tsx';
 import { SegmentBox } from '../segment/SegmentBox.tsx';
+import { StageEntry } from '../stage/StageEntry.tsx';
 import { Badge } from '../ui/Badge.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
@@ -141,6 +142,9 @@ function ContentTab() {
   const cameraNote = useCameraNote();
   return (
     <>
+      <div className="inspector-stage">
+        <StageEntry sceneId={shot.scene.id} shotId={shot.id} name="这一场" />
+      </div>
       <Missing />
       <form
         id="content"

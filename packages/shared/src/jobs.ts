@@ -635,8 +635,28 @@ export interface ShotFailure {
   stopped: boolean;
 }
 
+/** 一场的舞台做到哪里了，见 ADR 0033 和 0034。可以不摆，所以没有摆过不算没做完。 */
+export interface SceneProgress {
+  sceneId: string;
+  /** 第几场。 */
+  number: number;
+  /** 地点的名称，和这一场的时间。 */
+  place: string;
+  time: string;
+  /** 这一场的镜头，按先后。 */
+  shotIds: string[];
+  /** 有人出场。没有人的场没有什么可摆。 */
+  hasPeople: boolean;
+  /** 存过站位。 */
+  arranged: boolean;
+  /** 选好了开场图的镜头有几个。 */
+  openings: number;
+}
+
 export interface EpisodeProgress {
   shots: ShotProgress[];
+  /** 每一场，按先后。 */
+  scenes: SceneProgress[];
   /** 作品的预算上限。没有设置时不能生成，要早点提醒。 */
   budgetLimitCents: number | null;
   /** 这一集现有镜头的花费。 */

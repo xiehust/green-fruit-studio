@@ -18,6 +18,7 @@ import {
   MapPin,
   Mic,
   Play,
+  Theater,
   TriangleAlert,
   UserRound,
   Video,
@@ -26,12 +27,12 @@ import {
 import { createContext, memo, useContext, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { APPROVAL_LOOKS } from '../ApprovalBadge.tsx';
-import { episodeShotsPath, previzPath, scriptPath } from '../links.ts';
+import { episodeShotsPath, previzPath, scriptPath, stagePath } from '../links.ts';
 import { Picture } from '../MediaPlayer.tsx';
 import { STATE_TONES } from '../preview/words.ts';
 import { lookOfShot } from '../stages.ts';
 import { Badge } from '../ui/Badge.tsx';
-import { Button } from '../ui/Button.tsx';
+import { Button, ButtonLink } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { Tooltip } from '../ui/Tooltip.tsx';
 import type {
@@ -138,7 +139,7 @@ function ReferencePictures({ reference: { kind, images } }: { reference: CanvasR
 }
 
 const SceneFrame = memo(function SceneFrame({
-  data: { scene, number, shots, totalMs, counts, episodeId, fill },
+  data: { scene, number, shots, totalMs, counts, episodeId, stage, fill },
 }: NodeProps<SceneNode>) {
   const { onFill } = useBoard();
   const label = sceneLabel(number, scene.location.name, scene.time);
@@ -162,6 +163,21 @@ const SceneFrame = memo(function SceneFrame({
             </Badge>
           ))}
         </span>
+        {stage && (
+          <ButtonLink
+            to={stagePath(scene.id)}
+            size="small"
+            icon={Theater}
+            className="canvas-scene-stage"
+            aria-label={`第 ${number} 场的舞台：${stage.text}`}
+            title={`摆站位、出开场图。${stage.text}`}
+          >
+            <span>
+              舞台<span className="canvas-scene-number">：{stage.text}</span>
+              {stage.short && <span className="canvas-stage-short"> {stage.short}</span>}
+            </span>
+          </ButtonLink>
+        )}
         {fill && shots > 0 && (fill.text || fill.blocked > 0 || !fill.isRead) && (
           <Button size="small" icon={Zap} onClick={() => onFill(scene.id)}>
             <span>

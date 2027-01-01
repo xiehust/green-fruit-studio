@@ -1,0 +1,41 @@
+/* 去舞台的一整行。分镜页的左边和镜头页都用。 */
+.stage-entry {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 34px;
+  padding: 0 10px;
+  color: var(--text);
+  font-size: var(--size-small);
+  text-decoration: none;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-small);
+}
+
+.stage-entry:hover {
+  text-decoration: none;
+  background: var(--bg-control);
+}
+
+.stage-entry > span {
+  flex: 1;
+}
+
+.stage-entry > svg {
+  flex: none;
+  color: var(--accent-text);
+}
+
+.stage-entry[aria-current] {
+  background: var(--bg-control);
+  box-shadow: inset 3px 0 0 var(--accent-text);
+}
+
+.side-group > .stage-entry {
+  margin: 4px 8px 6px;
+}
+
+.inspector-stage {
+  padding: 14px 18px;
+}

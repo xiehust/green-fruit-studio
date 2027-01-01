@@ -353,8 +353,17 @@
   container-type: inline-size;
 }
 
+/* 宽的时候写全了，不用再写一遍短的。 */
+.canvas-stage-short {
+  display: none;
+}
+
 /* 一行只放四个镜头时，先让出不要紧的，名字和按钮要看得全。 */
 @container (max-width: 700px) {
+  .canvas-stage-short {
+    display: inline;
+  }
+
   .canvas-scene-size,
   .canvas-scene-counts .badge:not(.ok, .warn, .run) {
     display: none;

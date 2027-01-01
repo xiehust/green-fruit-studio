@@ -13,7 +13,7 @@ function previzOn(segments: string, previzes: EpisodeCanvas['previzes']) {
     durationMs: 5000,
   }));
   const scenes = [{ id: 'scene', locationId: 'place', shots }];
-  const progress = { shots: [] } as unknown as EpisodeProgress;
+  const progress = { shots: [], scenes: [] } as unknown as EpisodeProgress;
   const canvas = {
     episode: { id: 'episode', work: { id: 'work' }, scenes },
     references: [],

@@ -483,11 +483,22 @@ a.crumb:hover {
   .workspace-main {
     padding-inline: 18px;
   }
+
+  /* 步骤有六个，窄的时候先收紧自己，作品和集的名字才看得到。 */
+  .step {
+    gap: 5px;
+    padding: 0 9px;
+  }
 }
 
 @media (max-width: 1200px) {
-  .budget-meter {
+  .budget-meter,
+  .step > svg:first-child {
     display: none;
+  }
+
+  .step {
+    padding: 0 8px;
   }
 }
 

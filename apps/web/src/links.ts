@@ -27,6 +27,10 @@ export const previzPath = (shotId: string) => `${shotPagePath(shotId)}#previz`;
 export const stagePath = (sceneId: string, shotId?: string) =>
   `/scenes/${sceneId}/stage${shotId ? `?shot=${shotId}` : ''}`;
 
+/** 只知道是哪一集时去舞台，打开之后会换到该看的那一场。 */
+export const episodeStagePath = (episodeId: string, shotId?: string) =>
+  `/episodes/${episodeId}/stage${shotId ? `?shot=${shotId}` : ''}`;
+
 /** 一集的场和镜头：新建、调整先后和删除。 */
 export const episodeShotsPath = (episodeId: string) => `/episodes/${episodeId}/shots`;
 

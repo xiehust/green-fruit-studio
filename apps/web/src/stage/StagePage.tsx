@@ -38,7 +38,9 @@ import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 import { useVersionedForm } from '../useVersionedForm.ts';
 import { contentOf, describeStage, type StageForm, toChanges, toForm } from './form.ts';
+import { rememberStage } from './last-stage.ts';
 import { isWorthShowing, PicturePanel, PictureProblems, PlatePanels } from './PicturePanel.tsx';
+import { SceneSwitch } from './SceneSwitch.tsx';
 import { ShotStand } from './ShotStand.tsx';
 import { Still, StillsProvider } from './Still.tsx';
 import { colorOf, TopView } from './TopView.tsx';
@@ -106,6 +108,12 @@ function Opened({ loaded }: { loaded: Stage }) {
     infos.findIndex(({ shotId }) => shotId === wanted),
   );
   const info = infos[index];
+  const seenId = info?.shotId ?? null;
+  // 顶栏的“舞台”回到这里；去分镜、画布时带上现在这个镜头。
+  useEffect(
+    () => rememberStage(loaded.episodeId, { sceneId: loaded.sceneId, shotId: seenId }),
+    [loaded.episodeId, loaded.sceneId, seenId],
+  );
   const shot = content.shots[index];
 
   const steps = useSteps(form, saved.version, editor.edit);
@@ -179,6 +187,7 @@ function Opened({ loaded }: { loaded: Stage }) {
   if (!info || !shot || content.people.length === 0) {
     return (
       <Workspace title={`${label}的舞台`}>
+        <SceneSwitch sceneId={loaded.sceneId} />
         <h1>{label}的舞台</h1>
         <EmptyState icon={UsersRound}>
           {info
@@ -305,6 +314,7 @@ function Opened({ loaded }: { loaded: Stage }) {
           </form>
         }
       >
+        <SceneSwitch sceneId={loaded.sceneId} />
         <header className="stand-title">
           <h1>{label}的舞台</h1>
           <div className="stand-undo">
