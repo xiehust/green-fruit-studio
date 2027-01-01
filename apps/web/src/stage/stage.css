@@ -413,7 +413,8 @@
   align-items: end;
 }
 
-.stand-draw > .hint {
+.stand-draw > .hint,
+.stand-draw.with-people > :first-child {
   grid-column: 1 / -1;
 }
 

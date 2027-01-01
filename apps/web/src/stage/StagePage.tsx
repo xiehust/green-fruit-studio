@@ -187,16 +187,14 @@ function Opened({ loaded }: { loaded: Stage }) {
     );
   };
 
-  if (!info || !shot || content.people.length === 0) {
+  if (!info || !shot) {
     return (
       <Workspace title={`${label}的舞台`}>
         <SceneSwitch sceneId={loaded.sceneId} />
         <h1>{label}的舞台</h1>
         <p>{PURPOSE}</p>
         <EmptyState icon={UsersRound}>
-          {info
-            ? '这一场的镜头里还没有写谁出场。先在镜头的“出场”里加上人，再来摆他们站在哪里。'
-            : '这一场还没有镜头。在左边场的名字后面点 +，新建一个。'}
+          这一场还没有镜头。在左边场的名字后面点 +，新建一个。
         </EmptyState>
       </Workspace>
     );
@@ -338,6 +336,13 @@ function Opened({ loaded }: { loaded: Stage }) {
           </p>
         </header>
         <RefreshProblem problem={problem} refresh={refresh} />
+        {content.people.length === 0 && (
+          <Notice tone="info">
+            <p>
+              这一场的镜头里还没有写谁出场。拍空镜的不用摆人，定好机位就能出开场图，要有的物件写在“另外要说的”里；要有人的，先在镜头的“出场”里加上。
+            </p>
+          </Notice>
+        )}
         <div className="stand-both" data-ratio={aspectRatio}>
           <Panel title="俯视图" note="拖人、拖箭头转身、拖机位">
             <TopView

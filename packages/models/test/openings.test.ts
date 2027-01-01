@@ -6,6 +6,7 @@ import {
   type OpeningFigure,
   openingPrompt,
   platePrompt,
+  reviseOpeningPrompt,
 } from '../src/index.ts';
 
 const STYLE = { type: 'anime' as const, description: '清爽的赛璐璐' };
@@ -58,6 +59,34 @@ test('没有人的镜头只求清楚；空景写明没有人，反方向的写�
   expect(front).toContain('Time and light: 黄昏');
   expect(front).toContain('Also: 把伞拿走');
   expect(platePrompt({ ...wish, side: 'back' })).toContain('from the opposite side');
+});
+
+test('一共几个人：不写就照舞台；写了照写的，多的是谁看另外说的；改一处也写得清', () => {
+  const wish = { people: [figure('阿栀')], action: '', style: STYLE };
+  const note = '他左右各站着一个长得一样的人';
+  const usual = openingPrompt({ ...wish, note });
+  expect(usual).toContain('Exactly one person in the picture');
+  for (const same of [null, 1]) {
+    expect(openingPrompt({ ...wish, note, peopleCount: same })).toBe(usual);
+  }
+  const three = openingPrompt({ ...wish, note, peopleCount: 3 });
+  expect(three).toContain('Exactly three people in the picture');
+  expect(three).not.toContain('Exactly one person');
+  expect(three).toContain('图1 only shows where 1 of them stands; the other 2 are not in 图1');
+  expect(three).toContain(`Also: ${note}`);
+  expect(openingPrompt({ ...wish, note, peopleCount: 9 })).toContain('Exactly 9 people');
+
+  const empty = openingPrompt({ ...wish, people: [], note: '地上一把断刀' });
+  expect(empty).toContain('Also: 地上一把断刀');
+  expect(empty).toContain('is the only change: draw it into the picture');
+  expect(empty).toContain('Nobody in the picture');
+  expect(openingPrompt({ ...wish, people: [], note: '远处走来两个人', peopleCount: 2 })).toContain(
+    'Exactly two people in the picture',
+  );
+  expect(reviseOpeningPrompt('右边再加一个人', 2)).toContain(
+    'Exactly two people in the picture afterwards',
+  );
+  expect(reviseOpeningPrompt('手再高一点')).not.toContain('afterwards');
 });
 
 test('用这一场自己的空景时，光线和天色只照它：定稿图的光、画风里写的天气都不算；没有用的一个字都不多', () => {

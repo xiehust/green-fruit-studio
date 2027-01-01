@@ -144,6 +144,8 @@ export interface OpeningPreview {
   /** 舞台上的编号，第几张。 */
   number: number;
   mediaId: string;
+  /** 图里一共几个人，比舞台上多的时候才有。 */
+  peopleCount?: number;
   use: OpeningUse;
   /** 这一次真的从它开始。 */
   isUsed: boolean;
@@ -157,6 +159,20 @@ export interface OpeningPreview {
 
 export const PICTURES_AT_ONCE_MAX = 4;
 export const PICTURE_NOTE_MAX_LENGTH = 500;
+export const PICTURE_PEOPLE_MAX = 20;
+/** 写的人数为什么不行，没有问题为空。figures 是舞台上这个镜头里看得到几个人。 */
+export const peopleCountProblem = (
+  peopleCount: number | null,
+  { figures, note }: { figures: number; note: string },
+): string => {
+  if (peopleCount === null || peopleCount === figures) return '';
+  if (peopleCount < figures) {
+    return `舞台上这个镜头里就有 ${figures} 个人，不能写 ${peopleCount} 个。不要画的，在舞台上把他设成不在这个镜头里`;
+  }
+  return note.trim() === ''
+    ? `比舞台上多 ${peopleCount - figures} 个人，请在“另外要说的”里写明是谁、站在哪里`
+    : '';
+};
 /** 一次给几个镜头出。 */
 export const OPENINGS_AT_ONCE_MAX = 40;
 const pictureItemSchema = z.discriminatedUnion('kind', [
@@ -182,12 +198,19 @@ export const pictureSubmissionSchema = z
     note: textSchema()
       .max(PICTURE_NOTE_MAX_LENGTH, `最多写 ${PICTURE_NOTE_MAX_LENGTH} 个字`)
       .default(''),
+    /** 每一张开场图里一共几个人，和舞台上的不一样时才写，多的是谁写在 note 里。null 是照舞台。 */
+    peopleCount: z.int().min(1).max(PICTURE_PEOPLE_MAX).nullable().default(null),
     /** 照着出好的哪一张改。null 是重新画。 */
     reviseJobId: z.uuid().nullable().default(null),
   })
   .refine(
     ({ reviseJobId, items, note }) => !reviseJobId || (items.length === 1 && note !== ''),
     '照着一张改时，要写改哪里，一次只改一张',
+  )
+  .refine(
+    ({ peopleCount, items }) =>
+      peopleCount === null || items.every(({ kind }) => kind === 'opening'),
+    '空景里没有人，不能写人数',
   )
   .refine(
     ({ items }) =>
@@ -224,6 +247,8 @@ export interface Picture {
   /** 实际发出去的提示词。 */
   prompt: string;
   note: string;
+  /** 写了一共几个人的，没有写是 null。 */
+  peopleCount: number | null;
   /** 出了之后变了什么，见 compareOpenings。 */
   changes: string[];
 }

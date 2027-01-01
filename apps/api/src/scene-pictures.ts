@@ -35,6 +35,7 @@ import {
   PLATE_SIDE_LABELS,
   PLATE_SIDES,
   PREVIZ_SIZES,
+  peopleCountProblem,
   type pictureChoiceSchema,
   type pictureSubmissionSchema,
   type Reference,
@@ -66,7 +67,7 @@ interface Recipe {
   target: NewImageJob['target'];
   seen: string[];
   /** 提示词，note 是这一次另外说的。 */
-  write: (note: string) => string;
+  write: (note: string, peopleCount: number | null) => string;
   input: Pick<
     ImageInput,
     'base' | 'basis' | 'references' | 'size' | 'aspectRatio' | 'opening' | 'still' | 'plate'
@@ -157,6 +158,7 @@ export async function planPictures(
         ...{ width: row.width ?? 0, height: row.height ?? 0 },
         createdAt: row.created_at.toISOString(),
         ...{ prompt: input.prompt, note: input.note ?? '' },
+        peopleCount: input.peopleCount ?? null,
         changes: changesOf(input.opening ?? input.plate ?? null),
       });
     }
@@ -171,7 +173,7 @@ export async function planPictures(
           ? [
               key,
               toStable(withoutUnseen(recipe.input)),
-              recipe.write(''),
+              recipe.write('', null),
               machine.model.id,
               machine.provider.id,
               recipe.seen,
@@ -312,9 +314,9 @@ export async function planPictures(
         owner: { kind: 'opening', id: shotId },
         target: 'opening',
         seen: pickSeenImages(rows.filter((row) => row.opening_shot_id === shotId)),
-        write: (note) =>
+        write: (note, peopleCount) =>
           openingPrompt({
-            ...{ people: figures, action: info.action, style, note },
+            ...{ people: figures, action: info.action, style, note, peopleCount },
             hasOwnPlate: plate?.isLocation === false,
           }),
         input: {
@@ -521,7 +523,7 @@ const slotsOf = ({ plates, openings }: Plan['view']) =>
 /** 要建的任务。有一样不能出，或者和看到的不一样，就都不出。 */
 export function toPictureJobs(plan: Plan, submission: Submission): NewImageJob[] {
   const { machine, recipes, view, inputs } = plan;
-  const { items, count, note, reviseJobId } = submission;
+  const { items, count, note, reviseJobId, peopleCount } = submission;
   const problems = promptProblems([note]);
   if (problems.length > 0) throw new ApiError(400, 'invalid_input', problems.join('；'));
   const slots = slotsOf(view);
@@ -536,10 +538,17 @@ export function toPictureJobs(plan: Plan, submission: Submission): NewImageJob[]
     if (reviseJobId && !from) throw new ApiError(404, 'not_found', '没有要照着改的那一张');
     const { base, references, ...rest } = recipe.input;
     // 照着哪一张改的，算那一张出的时候的样子，不算现在的。
-    const { opening, plate } = (from && inputs.get(from.jobId)) || recipe.input;
+    const old = from ? inputs.get(from.jobId) : undefined;
+    const { opening, plate } = old || recipe.input;
+    const figures = opening?.people.length ?? 0;
+    const wrong = peopleCountProblem(peopleCount, { figures, note });
+    if (wrong) throw new ApiError(400, 'invalid_input', wrong);
+    // 照着一张改、没有另外写的，那一张里有几个还是几个。
+    const total = peopleCount ?? old?.peopleCount ?? figures;
     const input: Omit<ImageInput, 'seed' | 'prompt'> = {
       ...{ title: recipe.title, operation: 'edit', note: note || null, avoid: '' },
       scenario: 'success',
+      ...(total > figures ? { peopleCount: total } : {}),
       written: {
         ...{ description: note, layout: '', finish: '', avoid: '', sheet: null },
         ...{ picked: false, manual: false },
@@ -555,7 +564,7 @@ export function toPictureJobs(plan: Plan, submission: Submission): NewImageJob[]
           }
         : { ...rest, base, references: references ?? [] }),
     };
-    const written = from ? reviseOpeningPrompt(note) : recipe.write(note);
+    const written = from ? reviseOpeningPrompt(note, peopleCount) : recipe.write(note, peopleCount);
     const prompt = markPictures(machine.model, written, 1 + (input.references?.length ?? 0));
     const endpoint = machine.model.operations.edit;
     if (!endpoint) throw new Error('图片机器不能照着图改');

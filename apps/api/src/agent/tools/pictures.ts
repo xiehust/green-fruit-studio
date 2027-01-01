@@ -4,6 +4,7 @@ import {
   PLATE_SIDE_LABELS,
   type PlateSide,
   type Proposal,
+  peopleCountProblem,
   type ScenePictures,
   type ScenePlate,
   type Stage,
@@ -24,6 +25,7 @@ export type PictureWish = {
   shots: readonly number[];
   count: number;
   note: string;
+  peopleCount?: number | undefined;
 };
 type PictureProposal = NonNullable<Extract<Proposal, { kind: 'submit' }>['pictures']>[number];
 
@@ -49,10 +51,14 @@ const requireNumbers = (stage: Stage, numbers: readonly number[]) => {
 
 export async function quotePictures(
   call: Call,
-  { sceneId, plate, shots, count, note }: PictureWish,
+  { sceneId, plate, shots, count, note, ...wish }: PictureWish,
 ): Promise<PictureQuote> {
   if (plate && shots.length > 0) {
     throw new ApiError(400, 'invalid_input', '空景和开场图分成两项写：plate 和 shots 只填一样');
+  }
+  const peopleCount = wish.peopleCount ?? null;
+  if (plate && peopleCount !== null) {
+    throw new ApiError(400, 'invalid_input', '空景里没有人，不能写人数');
   }
   const { stage, pictures } = await readBoth(call, sceneId);
   if (plate) {
@@ -61,7 +67,7 @@ export async function quotePictures(
       name: `${PLATE_SIDE_LABELS[plate]}的空景`,
       problem: slot?.problem ?? null,
       data: { plate, existing: slot?.candidates.length ?? 0 },
-      proposal: { sceneId, items: [{ kind: 'plate', side: plate }], count, note },
+      proposal: { sceneId, items: [{ kind: 'plate', side: plate }], count, note, peopleCount },
     };
   }
   requireNumbers(stage, shots);
@@ -75,6 +81,10 @@ export async function quotePictures(
   const [stuck] = wanted.filter(({ problem }) => problem !== null);
   const used = shots.length > 0 ? wanted : ready;
   const numbers = used.map(({ number }) => number).join('、');
+  for (const { number, people } of used) {
+    const wrong = peopleCountProblem(peopleCount, { figures: people.length, note });
+    if (wrong) throw new ApiError(400, 'invalid_input', `镜头 ${number}：${wrong}`);
+  }
   const problem =
     wanted.length === 0
       ? '每个镜头都出过了，要再出就写明是哪几个镜头'
@@ -98,7 +108,7 @@ export async function quotePictures(
         : {}),
     },
     proposal: {
-      ...{ sceneId, count, note },
+      ...{ sceneId, count, note, peopleCount },
       items: used.map(({ shotId }) => ({ kind: 'opening', shotId })),
     },
   };

@@ -555,6 +555,10 @@ function firstCamera(
 const FARTHEST = 15;
 const round = (value: number) => Math.round(value * 100) / 100;
 
+const leave = ({ characterId }: StagePerson): StageActor => ({
+  ...{ characterId, pose: 'stand', away: true },
+});
+
 /**
  * 补全一场的舞台：存过的照存的，没有的由程序先排。现在已经不出场的人、不在这一场的镜头去掉，所以页面和检查看到的正好
  * 是这一场。
@@ -577,7 +581,12 @@ export function completeStage(
     shots: shots.map((shot) => {
       const own = saved?.shots.find(({ shotId }) => shotId === shot.shotId);
       if (!own) {
-        return { shotId: shot.shotId, camera: firstCamera(shot, people, aspectRatio), actors: [] };
+        return {
+          shotId: shot.shotId,
+          camera: firstCamera(shot, people, aspectRatio),
+          // 出场里一个人都没写的是空镜头，别的镜头里的人不站进来。
+          actors: shot.cast.length === 0 ? people.map(leave) : [],
+        };
       }
       return {
         ...own,

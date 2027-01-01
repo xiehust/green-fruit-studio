@@ -19,6 +19,7 @@ import {
   jobStatusLabel,
   OPENINGS_AT_ONCE_MAX,
   PICTURE_NOTE_MAX_LENGTH,
+  PICTURE_PEOPLE_MAX,
   PLATE_SIDES,
   type Proposal,
   type Proposed,
@@ -99,6 +100,12 @@ const fields = {
         plate: z.enum(PLATE_SIDES).optional(),
         shots: z.array(z.int().positive()).max(OPENINGS_AT_ONCE_MAX).default([]),
         note: z.string().max(PICTURE_NOTE_MAX_LENGTH).default(''),
+        peopleCount: z
+          .int()
+          .min(1)
+          .max(PICTURE_PEOPLE_MAX)
+          .optional()
+          .describe('开场图一共几个人，比舞台多才填，note 写明是谁'),
         count: z.int().min(1).max(IMAGES_AT_ONCE_MAX).default(1).describe('几张'),
       }),
     )

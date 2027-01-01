@@ -15,6 +15,7 @@ import {
   STYLE_TYPES,
   type Stage,
   spentCents,
+  styleReminder,
   type Viewing,
   type Work,
   type WorkSummary,
@@ -223,16 +224,16 @@ export const workTools: Tool[] = [
     name: 'save_work',
     title: '新建或修改作品',
     description:
-      '不填 workId 是新建，先问清名称、横屏还是竖屏（建好后不能改）、动漫还是真人。填了是修改，version 用 read_work 读，只填要改的。预算上限和真实的视频模型只能由主人在网页上设。归档只填 archived。删除只能由主人自己在网页的“已归档”里做。',
+      '不填 workId 是新建，先问清名称、横屏还是竖屏（建好后不能改）、二维、三维还是真人。填了是修改，version 用 read_work 读，只填要改的。预算上限和真实的视频模型只能由主人在网页上设。归档只填 archived。删除只能由主人自己在网页的“已归档”里做。',
     input: z.strictObject({
       workId: z.uuid().optional(),
       version: z.int().positive().optional().describe('修改时必填'),
       name: fields.name.optional(),
       aspectRatio: z.enum(ASPECT_RATIOS).optional().describe('新建时必填，9:16 是竖屏'),
-      styleType: z.enum(STYLE_TYPES).optional().describe('新建时必填，realistic 是真人'),
+      styleType: z.enum(STYLE_TYPES).optional().describe('新建时必填，anime 二维，anime_3d 三维'),
       styleDescription: fields.styleDescription
         .optional()
-        .describe('整部作品统一的画风，例如“二维赛璐璐，低饱和的夜景”'),
+        .describe('整部作品统一的画风，例如“赛璐璐，低饱和的夜景”'),
       archived: z
         .boolean()
         .optional()
@@ -256,7 +257,7 @@ export const workTools: Tool[] = [
         const body = { requestId, name, aspectRatio, styleType, styleDescription };
         const work = await call<Work>('POST', '/api/works', body);
         return {
-          text: '建好了。下一步用 add_script 存剧本，或者请主人在网页上导入文件。',
+          text: `建好了。${remind(work)}下一步用 add_script 存剧本，或者请主人在网页上导入文件。`,
           data: { workId: work.id, version: work.version },
           activity: {
             workId: work.id,
@@ -270,7 +271,7 @@ export const workTools: Tool[] = [
       if (aspectRatio) throw new ApiError(400, 'invalid_input', '画幅建好之后不能改');
       const { before, after, undo } = await edit<Work>(call, 'works', workId, version, changes);
       return {
-        text: '改好了。',
+        text: `改好了。${remind(after)}`,
         data: { workId, version: after.version },
         activity: {
           workId,
@@ -321,6 +322,11 @@ export const workTools: Tool[] = [
     },
   }),
 ];
+
+const remind = ({ styleType, styleDescription }: Work) => {
+  const reminder = styleReminder(styleType, styleDescription);
+  return reminder && `${reminder}：styleType 填 anime_3d。先问主人要哪一种。`;
+};
 
 /** 归档，或者取回来。都能改回去，但是会影响主人看到什么、还交不交，所以要他说过。 */
 async function changeArchived(

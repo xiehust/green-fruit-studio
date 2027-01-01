@@ -6,6 +6,9 @@ import { buildEpisode, type PlannedShot } from './episode.ts';
 import { watchPlayback } from './playback.ts';
 import { changeAnswer } from './support.ts';
 
+// 每一条都要先等后台做好配音和视频，别的测试也在用它：平常十几到二十几秒，机器忙时光等视频就要十几秒，会超过 30 秒。
+test.describe.configure({ timeout: 90_000 });
+
 const PLAN: PlannedShot[] = [
   { seconds: 4, text: '你来了。', video: 'selected' },
   { seconds: 4, video: 'latest' },
@@ -159,7 +162,6 @@ test('字幕、“AI 生成”和渐变都盖在画面上，位置按导出的�
 test('放着时别处改了时长：停下来，换上新的，写明为什么；换了候选写明原来裁的没有用上', async ({
   page,
 }) => {
-  test.slow();
   const { episodeId, shotIds, submitVideo, change } = await buildEpisode(page, '成片别处改', [
     { seconds: 20, text: '你来了。', video: 'none' },
     { seconds: 4, video: 'latest' },
@@ -196,8 +198,6 @@ test('放着时别处改了时长：停下来，换上新的，写明为什么�
 test('上传音乐：马上用上，从选的地方开始放，和配音一起响；用着的不能删，换下来再删', async ({
   page,
 }) => {
-  // 要真的放 5 秒，又要先等别的测试也在用的后台做好视频，平常就要二十几秒。
-  test.slow();
   await watchPlayback(page);
   const { episodeId } = await buildEpisode(page, '成片音乐', PLAN);
   await page.goto(`/episodes/${episodeId}/final`);

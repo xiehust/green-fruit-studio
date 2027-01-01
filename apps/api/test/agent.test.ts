@@ -836,6 +836,16 @@ test('没有连过 agent 时，网页知道不用显示那一栏；断开之后�
   }
 });
 
+test('画风写着三维却选了动漫，提醒 agent 去问主人；换成三维动画就不提', async () => {
+  const wish = { name: '三维的', aspectRatio: '9:16', styleDescription: '3D 动画电影质感' };
+  const made = await agent.use('save_work', { ...wish, styleType: 'anime' });
+  expect(made.text).toContain('styleType 填 anime_3d');
+  const { workId, version } = made.data;
+  const changed = await agent.use('save_work', { workId, version, styleType: 'anime_3d' });
+  expect(changed.text).toBe('改好了。');
+  expect((await agent.use('read_work', { workId })).data.styleType).toBe('anime_3d');
+});
+
 test('主人在看哪里：问的时候才给，剧本页写明是哪一集；别人在看的不算', async () => {
   const { workId, scriptEpisodeId } = await newDraft();
   const windowId = crypto.randomUUID();

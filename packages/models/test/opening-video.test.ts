@@ -163,3 +163,21 @@ test('没有选开场图的照原来的办法，带着定稿的图', () => {
   expect(request.prompt).toContain('<Subject 1> is one person shown in <Picture 1>');
   expect(request.materials.some((one) => one.kind === 'image' && one.opening)).toBe(false);
 });
+
+test('开场图里比舞台上多画了人：拍的时候也照图里的人数，不会写成只有一个人', () => {
+  const write = (own: Partial<FilmedOpening>) =>
+    H3.prepare(
+      silent({
+        characters: [A],
+        shots: [shot(7, { durationMs: 2500, size: 'wide', cast: ['阿栀'], english })],
+        opening: opening({ people: [A.characterId], ...own }),
+      }),
+    ).request.prompt;
+  expect(write({})).toContain('Exactly one person is in the picture');
+  const three = write({ peopleCount: 3 });
+  expect(isEnglish(three)).toBe(true);
+  expect(three).toContain('<Subject 2> is one of the 3 people in <Picture 1>.');
+  expect(three).toContain('2 more people are in <Picture 1>; they stay in the picture');
+  expect(three).toContain('Exactly 3 people are in the picture and nobody else ever appears.');
+  expect(three).not.toMatch(/only person|one person is/);
+});

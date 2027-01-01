@@ -57,6 +57,17 @@ test('成员可以新建、查看、列出和修改作品', async () => {
   expect(await read(work.id)).toEqual(changed.json());
 });
 
+test('画风类型能选三维动画，建好之后也能换；以前的动漫还是动漫', async () => {
+  const work = await newWork({ styleType: 'anime_3d' });
+  expect((await read(work.id)).styleType).toBe('anime_3d');
+  const old = await newWork();
+  const changed = await admin.send('PATCH', `/api/works/${old.id}`, {
+    body: change(1, { styleType: 'anime_3d' }),
+  });
+  expect(changed.json()).toMatchObject({ styleType: 'anime_3d', version: 2 });
+  expect((await newWork()).styleType).toBe('anime');
+});
+
 test('两人同时修改同一版本，只有一个成功，另一个得到冲突和最新内容', async () => {
   const work = await newWork();
   const responses = await Promise.all([

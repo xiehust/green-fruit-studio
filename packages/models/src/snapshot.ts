@@ -106,6 +106,8 @@ export interface FilmedOpening {
   plate: string | null;
   /** 背景是这一场自己的空景，光线和天色只照它。用地点定稿图的不写，以前的快照才和现在的一样。 */
   hasOwnPlate?: true;
+  /** 图里一共几个人，比 people 多的时候才写。 */
+  peopleCount?: number;
 }
 
 /** 生成一段视频所依据的全部内容，不依赖具体供应商。只取自定稿和已保存的镜头。 */

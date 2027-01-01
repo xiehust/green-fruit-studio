@@ -291,7 +291,7 @@ test('窄的窗口：拖俯视图的时候，站位图一直看得见', async ({
   await expect.poll(() => drawn(still(page, 1))).toBeGreaterThan(before);
 });
 
-test('没有人、没有镜头时说明先做什么；两种颜色都看得清', async ({ page }) => {
+test('没有镜头时说明先做什么，没有人的能定机位；两种颜色都看得清', async ({ page }) => {
   await stayBehind(page);
   const { create, episodeId, locationId } = await openStage(page, '舞台样子');
   await expect.poll(() => drawn(still(page, 1))).toBeGreaterThan(0);
@@ -310,4 +310,12 @@ test('没有人、没有镜头时说明先做什么；两种颜色都看得清',
   await create(`/api/scenes/${empty.id}/shots`, {});
   await page.reload();
   await expect(page.getByText('还没有写谁出场')).toBeVisible();
+  // 空镜头：没有人可摆，机位照样能定，保存之后还在。
+  await expect(page.getByText('画面里没有人。')).toBeVisible();
+  const far = page.getByRole('slider', { name: '远近' });
+  await far.press('ArrowRight');
+  const value = await far.inputValue();
+  await save(page);
+  await page.reload();
+  await expect(page.getByRole('slider', { name: '远近' })).toHaveValue(value);
 });

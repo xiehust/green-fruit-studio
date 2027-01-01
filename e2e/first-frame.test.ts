@@ -99,6 +99,25 @@ test('舞台页一次把选好的送去拍：先看报价；还差英文的写�
   );
 });
 
+test('画面里的人比舞台上多：填一共几个，没写是谁先不能出；选好之后拍的也照它', async ({ page }) => {
+  const { sceneId } = await openReadyShot(page, { name: '三个一样的人' });
+  await page.goto(`/scenes/${sceneId}/stage`);
+  const own = region(page, '镜头 1 的开场图');
+  const people = own.getByLabel(/^画面里一共几个人/);
+  const draw = own.getByRole('button', { name: '出开场图' });
+  await expect(draw).toBeEnabled();
+  await people.fill('三');
+  await expect(own).toContainText('不填就照舞台');
+  await people.fill('3');
+  await expect(own).toContainText('比舞台上多 2 个人，请在“另外要说的”里写明');
+  await expect(draw).toBeDisabled();
+  await own.getByLabel(/^另外要说的/).fill('左右各有一个长得一样的人');
+  await expect(draw).toBeEnabled();
+  await draw.click();
+  await expect(own.getByText('一共 3 个人')).toBeVisible(SLOW);
+  expect(painter.drawn.at(-1)?.prompt).toContain('Exactly three people in the picture');
+});
+
 test('生成那一栏看得到从哪张开始，能改成照老办法；模型不能的写明为什么；舞台动过的先提醒', async ({
   page,
 }) => {
