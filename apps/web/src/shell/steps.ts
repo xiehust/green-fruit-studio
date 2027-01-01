@@ -26,6 +26,8 @@ export interface StepContext {
   /** 这一集的剧本。手工建的集没有，为 null。 */
   script: ScriptStep | null;
   progress: EpisodeProgress | null;
+  /** 成片页正选着的镜头。只有“舞台”跟着它，分镜照旧打开要处理的那个。 */
+  finalShotId: string | null;
   /** 这一集上次看的是哪一场的舞台。 */
   lastStage: LastStage | null;
 }
@@ -96,9 +98,9 @@ export const STEPS: readonly Step[] = [
   {
     label: '舞台',
     icon: Theater,
-    to: ({ workId, episodeId, shotId, progress, lastStage }) =>
+    to: ({ workId, episodeId, shotId, finalShotId, progress, lastStage }) =>
       episodeId
-        ? stageTarget({ episodeId, shotId, progress, last: lastStage })
+        ? stageTarget({ episodeId, shotId: shotId ?? finalShotId, progress, last: lastStage })
         : `/works/${workId}/episodes`,
     owns: /^\/(episodes\/[^/]+\/stage|scenes)(\/|$)/,
     locked: needsConfirm,
@@ -112,7 +114,7 @@ export const STEPS: readonly Step[] = [
         : {
             kind: 'count',
             text: `${arranged} / ${scenes.length}`,
-            note: `${scenes.length} 场里摆过 ${arranged} 场。可以不摆，直接做分镜`,
+            note: `先摆站位、出开场图，镜头之间才接得上。${scenes.length} 场里摆过 ${arranged} 场。可以不摆，直接做分镜`,
           };
     },
   },

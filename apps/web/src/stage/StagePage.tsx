@@ -51,6 +51,9 @@ import './stage.css';
 
 /** 从开场图开始拍的只能照标准音说，不用先配音；现在只有这个模型能这样拍，所以先替主人选好，看得见，也能改。 */
 const FROM_OPENINGS = { fromOpenings: true, speech: false, videoModel: FIRST_FRAME_MODEL };
+/** 第一次来的人要一眼看懂：这一步有什么用，要不要做。 */
+const PURPOSE =
+  '先摆好谁站哪里、从哪边拍，给每个镜头出开场图，再从它开始拍，镜头之间就接得上。可以跳过。';
 /** 有写操作时，舞台页自己会重新读。 */
 const ignore = () => {};
 
@@ -189,6 +192,7 @@ function Opened({ loaded }: { loaded: Stage }) {
       <Workspace title={`${label}的舞台`}>
         <SceneSwitch sceneId={loaded.sceneId} />
         <h1>{label}的舞台</h1>
+        <p>{PURPOSE}</p>
         <EmptyState icon={UsersRound}>
           {info
             ? '这一场的镜头里还没有写谁出场。先在镜头的“出场”里加上人，再来摆他们站在哪里。'
@@ -327,6 +331,7 @@ function Opened({ loaded }: { loaded: Stage }) {
               </Button>
             )}
           </div>
+          <p>{PURPOSE}</p>
           <p className="muted">
             人站在哪里全场共用，镜头只管机位和姿势。
             {!newest.arranged && '现在是程序先排的，拖一下、保存，就是你的。'}

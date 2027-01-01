@@ -99,7 +99,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 照得到的地方站着人，画面里就有他，不看出场里有没有写；照站位图画开场图也一样。
   - 存的时候顺带写各段的开场站位，写法在 `writeSpots`；加了改了站位会受影响的东西，要在 `planSpots` 里想好该不该换，不换的写进 `kept`。只写出场里有的人；哪些是舞台写的记在 `blockings`，一字不差才换，不能看格式去猜。
   - 加一种姿势或选项：写进 `packages/shared/src/stage.ts`，在 `stage.ts` 里做，写进插件的 `references/stage.md`，`apps/api/test/stage.test.ts` 会核对。
-  - 顶栏的“舞台”可以跳过：没有摆过的只写个数，不写成还要处理，也不进首页的“要你处理”。每一场做到哪里读 `EpisodeProgress.scenes`，说法用 `stage/scenes.ts` 的 `lookOfStage`，点了去哪里用 `stageTarget`，上次看的那一场记在 `last-stage.ts`；别处要放入口，用 `StageEntry`。
+  - 顶栏的“舞台”可以跳过：没有摆过的只写个数，不写成还要处理，也不进首页的“要你处理”。每一场做到哪里读 `EpisodeProgress.scenes`，说法用 `stage/scenes.ts` 的 `lookOfStage`，点了去哪里用 `stageTarget`，上次看的那一场记在 `last-stage.ts`；成片页选着哪个镜头由它用 `useShowChosenShot` 说，只有“舞台”跟着去；别处要放入口，用 `StageEntry`。
   - 舞台页（`apps/web/src/stage`）的表单里一个人、一个镜头各是一项（`form.ts`），显示的由 `contentOf` 合出来。改什么都用 `useSteps` 的 `change`，才能撤回。选中的镜头不写进地址，不然没保存时换镜头也会先问。
 - 空景和开场图（[ADR 0034](docs/adr/0034-openings-are-drawn-over-the-stage.md)）是任务表里的图片，`image_target` 是 `plate` 和 `opening`：
   - 现在怎么样、能不能出、照着什么出，都由 `apps/api/src/scene-pictures.ts` 的 `planPictures` 算，网页、提交、批准和 agent 用同一份。属于哪个镜头写在 `opening_shot_id`；读 `shot_id` 的地方说的是配音和视频，看不到它。

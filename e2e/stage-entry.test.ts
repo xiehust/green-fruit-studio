@@ -84,12 +84,47 @@ test('舞台页上换场：看得到摆没摆、选了几张；左右键走、�
   await page.keyboard.press('Enter');
   await expect(title(page)).toContainText('清晨的舞台');
   await expect(list.nth(1).getByRole('link')).toHaveAttribute('aria-current', 'page');
+  // 打开之后焦点还在现在这一场，能接着走；点“下一场”也一样。
+  await expect(list.nth(1).getByRole('link')).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  await expect(title(page)).toContainText('正午的舞台');
+  await expect(list.nth(2).getByRole('link')).toBeFocused();
+  await scenes(page).getByRole('link', { name: '下一场：第 4 场' }).click();
+  await expect(title(page)).toContainText('空镜的舞台');
+  await expect(list.nth(3).getByRole('link')).toBeFocused();
+  // 刷新的不抢焦点。
+  await page.reload();
+  await expect(list.nth(3).getByRole('link')).toHaveAttribute('aria-current', 'page');
+  await expect(list.nth(3).getByRole('link')).not.toBeFocused();
+  await list.nth(1).getByRole('link').click();
+  await expect(title(page)).toContainText('清晨的舞台');
+  await expect(page.getByText('镜头之间就接得上。可以跳过')).toBeInViewport();
   for (const theme of THEMES) {
     await page.evaluate((value) => {
       document.documentElement.dataset.theme = value;
     }, theme);
     await checkAccessibility(theme)(page, `舞台换场，${theme}`);
   }
+  // 往下滚，换场的一条还在。
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.locator('.workspace-main').evaluate((box) => box.scrollTo(0, box.scrollHeight));
+  await expect(title(page)).not.toBeInViewport();
+  await expect(list.nth(1)).toBeInViewport({ ratio: 1 });
+  // 紧贴着最上面，没有滚的时候也不压住标题。
+  const gaps = () =>
+    page.evaluate(() => {
+      const box = (name: string) => document.querySelector(name)?.getBoundingClientRect();
+      const bar = box('.stand-scenes');
+      return [
+        (bar?.top ?? 0) - (box('.workspace-main')?.top ?? 0),
+        (box('.workspace-main h1')?.top ?? 0) - (bar?.bottom ?? 0),
+      ];
+    });
+  expect((await gaps())[0]).toBe(0);
+  await page.locator('.workspace-main').evaluate((box) => box.scrollTo(0, 0));
+  expect((await gaps())[0]).toBe(0);
+  expect((await gaps())[1]).toBeGreaterThanOrEqual(0);
   await page.getByRole('slider', { name: '阿栀的位置' }).focus();
   await page.keyboard.press('Shift+ArrowLeft');
   await scenes(page).getByRole('link', { name: '上一场：第 1 场' }).click();
@@ -125,6 +160,44 @@ test('分镜页每一场一行、镜头页最上面、画布的框里都能去�
   await page.goto(`/episodes/${empty.id}/stage`);
   await expect(page.getByText('还没有场')).toHaveCount(2);
   await expect(step(page, '舞台')).toHaveAttribute('aria-current', 'step');
+});
+
+test('换了场，左边的列表跟着走，只有现在这一场是亮的；从成片页到正选着的镜头那一场', async ({
+  page,
+}) => {
+  const times = ['清晨', '上午', '正午', '下午', '黄昏', '夜里', '空镜'];
+  const { episodeId, more } = await openEpisode(page, '舞台跟着走', times);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const row = (number: number) =>
+    shotList(page).getByRole('link', { name: `第 ${number} 场的舞台` });
+  await row(1).click();
+  await expect(title(page)).toContainText('雨夜的舞台');
+  await expect(row(7)).not.toBeInViewport();
+  await expect(row(8)).toContainText('还没有人出场');
+  const colorOf = (number: number) =>
+    row(number).evaluate((link) => getComputedStyle(link).backgroundColor);
+  for (const number of [7, 1]) {
+    await scenes(page)
+      .getByRole('link', { name: new RegExp(`^第 ${number} 场`) })
+      .click();
+    await expect(row(number)).toHaveAttribute('aria-current', 'page');
+    await expect(row(number)).toBeInViewport({ ratio: 1 });
+    await expect(shotList(page).locator('.stage-entry[aria-current]')).toHaveCount(1);
+    expect(await colorOf(number)).not.toBe(await colorOf(number === 1 ? 2 : 6));
+  }
+
+  // 上次看的是第 1 场；成片页选着第 4 场的镜头，就到第 4 场。
+  const [, , picked] = more;
+  await page.goto(`/episodes/${episodeId}/final`);
+  const preview = page.getByRole('region', { name: '成片预览' });
+  for (let count = 0; count < 3; count += 1) {
+    await preview.getByRole('button', { name: '下一个镜头' }).click();
+  }
+  await expect(page.getByRole('tab', { name: '镜头 4' })).toBeVisible();
+  await step(page, '舞台').click();
+  await expect(page).toHaveURL(
+    new RegExp(`/scenes/${picked?.sceneId}/stage\\?shot=${picked?.shotId}$`),
+  );
 });
 
 test('窄的窗口：顶栏多了一步也不挤坏', async ({ page }) => {

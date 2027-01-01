@@ -19,8 +19,9 @@ export function StageEntry({
   const { progress } = usePlace();
   const { pathname } = useLocation();
   const scene = progress?.scenes.find((one) => one.sceneId === sceneId);
-  const isStarted = scene && (scene.arranged || scene.openings > 0);
-  const text = isStarted ? lookOfStage(scene).text : '摆站位、出开场图';
+  // 摆得了、还没有动过的，写它是做什么的。没有人出场的摆不了，照实写。
+  const isUntouched = !scene || (scene.hasPeople && !scene.arranged && scene.openings === 0);
+  const text = isUntouched ? '摆站位、出开场图' : lookOfStage(scene).text;
   const isHere = pathname === stagePath(sceneId);
   return (
     <Link

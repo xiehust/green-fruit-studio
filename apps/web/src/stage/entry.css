@@ -39,3 +39,18 @@
 .inspector-stage {
   padding: 14px 18px;
 }
+
+/* 在舞台页时，左边只有现在这一场是亮的，别的淡下去，不会看成选中的是它们。 */
+.on-stage .stage-entry:not([aria-current]) {
+  color: var(--text-2);
+  background: transparent;
+  border-color: var(--line);
+}
+
+.on-stage .stage-entry:not([aria-current]) > svg {
+  color: var(--text-3);
+}
+
+.on-stage .stage-entry[aria-current] {
+  background: var(--accent-soft);
+}

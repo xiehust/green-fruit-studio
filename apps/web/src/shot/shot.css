@@ -44,6 +44,11 @@
   margin: 12px 8px 2px 16px;
 }
 
+/* 舞台页换场时移到这里：上面不贴边，下面露出“舞台”那一行和头一个镜头。 */
+.shot-list .side-group .side-heading {
+  scroll-margin: 12px 0 150px;
+}
+
 .shot-list .side-heading h2 {
   flex: 1;
 }

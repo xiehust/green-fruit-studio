@@ -66,4 +66,13 @@ test('点舞台去哪里：正在看的镜头那一场，上次看的那一场�
   expect(go(null, null)).toBe('/scenes/a/stage');
   const unread = { episodeId: 'e', shotId: 'b2', progress: null, last: null };
   expect(stageTarget(unread)).toBe('/episodes/e/stage?shot=b2');
+
+  // 成片页正选着的镜头，只有舞台跟着它去；分镜照旧打开要处理的。
+  const context = {
+    ...{ workId: 'w', episodeId: 'e', shotId: null, finalShotId: 'b2', progress },
+    lastStage: { sceneId: 'a', shotId: null },
+  } as unknown as StepContext;
+  const to = (label: string) => STEPS.find((step) => step.label === label)?.to(context);
+  expect(to('舞台')).toBe('/scenes/b/stage?shot=b2');
+  expect(to('分镜')).not.toContain('b2');
 });

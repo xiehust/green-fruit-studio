@@ -15,6 +15,7 @@ import { Fragment } from 'react';
 import { Link, matchPath, useLocation } from 'react-router';
 import { useAgent } from '../agent/AgentProvider.tsx';
 import { BudgetSummary } from '../BudgetSummary.tsx';
+import { useChosenShot } from '../final/chosen-shot.ts';
 import { approvalPath, canvasPath, scriptPath } from '../links.ts';
 import { useFullPreview } from '../preview/FullPreview.tsx';
 import { type LastStage, useLastStage } from '../stage/last-stage.ts';
@@ -117,15 +118,20 @@ function Crumbs({ workId }: { workId: string }) {
   );
 }
 
-function Steps({ context }: { context: Omit<StepContext, 'shotId' | 'lastStage'> }) {
+function Steps({
+  context,
+}: {
+  context: Omit<StepContext, 'shotId' | 'lastStage' | 'finalShotId'>;
+}) {
   const { pathname, search } = useLocation();
   const lastStage = useLastStage(context.episodeId);
   const shotId = shotSeen(pathname, search, lastStage);
+  const finalShotId = useChosenShot();
   return (
     <nav className="steps" aria-label="这一集的步骤">
       {STEPS.map(({ label, icon: Icon, to, owns, mark, locked }, index) => {
         const active = owns.test(pathname);
-        const own = { ...context, lastStage, shotId: active ? null : shotId };
+        const own = { ...context, lastStage, finalShotId, shotId: active ? null : shotId };
         const found = mark(own);
         const reason = active ? null : (locked?.(own) ?? null);
         return (

@@ -1,10 +1,13 @@
 import { ChevronLeft, ChevronRight, CircleCheck } from 'lucide-react';
 import { type KeyboardEvent, useEffect, useRef } from 'react';
-import { Link } from 'react-router';
+import { Link, useLocation, useNavigationType } from 'react-router';
 import { stagePath } from '../links.ts';
 import { usePlace } from '../shell/place.tsx';
 import { classes } from '../ui/classes.ts';
 import { lookOfStage } from './scenes.ts';
+
+/** 从这里换的场：打开之后焦点放回这一条上现在那一场，能接着按左右键。 */
+const SWITCHED = { switched: true };
 
 /** 舞台页最上面：这一集的每一场，摆没摆、选了几张开场图，点一下就换过去。只有一场的不显示。 */
 export function SceneSwitch({ sceneId }: { sceneId: string }) {
@@ -20,6 +23,14 @@ export function SceneSwitch({ sceneId }: { sceneId: string }) {
     if (!box || !(item instanceof HTMLElement)) return;
     box.scrollLeft = item.offsetLeft - (box.clientWidth - item.offsetWidth) / 2;
   }, [isShown, index]);
+  // 换一场，整页都重新来过，焦点不放回来就丢了。刷新和后退的不抢。
+  const { state } = useLocation();
+  const isSwitched = useNavigationType() === 'PUSH' && state?.switched === true;
+  useEffect(() => {
+    if (isShown && isSwitched) {
+      list.current?.querySelector<HTMLElement>('[aria-current]')?.focus({ preventScroll: true });
+    }
+  }, [isShown, isSwitched]);
   if (!isShown) return null;
 
   /** 左右键在各场之间走，回车打开。 */
@@ -37,6 +48,7 @@ export function SceneSwitch({ sceneId }: { sceneId: string }) {
     return to ? (
       <Link
         to={stagePath(to.sceneId)}
+        state={SWITCHED}
         className="button icon-only quiet small"
         aria-label={`${text}：第 ${to.number} 场`}
         title={text}
@@ -61,9 +73,10 @@ export function SceneSwitch({ sceneId }: { sceneId: string }) {
             <li key={one.sceneId}>
               <Link
                 to={stagePath(one.sceneId)}
+                state={SWITCHED}
                 className={classes('stand-scene', one.sceneId === sceneId && 'current')}
                 aria-current={one.sceneId === sceneId ? 'page' : undefined}
-                title={`第 ${one.number} 场 · ${where}`}
+                title={`第 ${one.number} 场 · ${where}。按左右键走，回车打开`}
               >
                 <span className="cut">
                   <strong>第 {one.number} 场</strong> {where}

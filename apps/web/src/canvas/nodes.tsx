@@ -149,20 +149,6 @@ const SceneFrame = memo(function SceneFrame({
         <h2 className="cut" title={label}>
           {label}
         </h2>
-        <span className="muted cut canvas-scene-size">
-          {shots} 个镜头 · {seconds(totalMs)} 秒
-        </span>
-        <span className="canvas-scene-counts">
-          {TIMELINE_STATES.filter((state) => counts[state] > 0).map((state) => (
-            <Badge
-              key={state}
-              tone={STATE_TONES[state]}
-              icon={state === 'selected' ? CircleCheck : undefined}
-            >
-              {counts[state]} {TIMELINE_STATE_LABELS[state]}
-            </Badge>
-          ))}
-        </span>
         {stage && (
           <ButtonLink
             to={stagePath(scene.id)}
@@ -178,6 +164,20 @@ const SceneFrame = memo(function SceneFrame({
             </span>
           </ButtonLink>
         )}
+        <span className="muted cut canvas-scene-size">
+          {shots} 个镜头 · {seconds(totalMs)} 秒
+        </span>
+        <span className="canvas-scene-counts">
+          {TIMELINE_STATES.filter((state) => counts[state] > 0).map((state) => (
+            <Badge
+              key={state}
+              tone={STATE_TONES[state]}
+              icon={state === 'selected' ? CircleCheck : undefined}
+            >
+              {counts[state]} {TIMELINE_STATE_LABELS[state]}
+            </Badge>
+          ))}
+        </span>
         {fill && shots > 0 && (fill.text || fill.blocked > 0 || !fill.isRead) && (
           <Button size="small" icon={Zap} onClick={() => onFill(scene.id)}>
             <span>
