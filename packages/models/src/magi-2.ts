@@ -83,6 +83,7 @@ export const MAGI_2: Omit<VideoModel, 'simulated'> = {
 
 export const STYLES: Record<StyleType, string> = {
   anime: '动画，不要真人实拍的质感',
+  anime_3d: '三维动画电影，三维建模的角色、材质和布光，不是二维手绘，也不要真人实拍的质感',
   realistic: '写实，真人实拍的质感，自然光线和自然肤质，人物全部是虚构的',
 };
 

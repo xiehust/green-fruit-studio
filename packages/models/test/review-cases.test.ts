@@ -111,13 +111,13 @@ test.each([
   expect(notes.some((note) => note.includes('像是写了对白'))).toBe(warned);
 });
 
-test('第 7 条：动漫不固定写成二维；没写明二维还是三维时提醒', () => {
+test('第 7 条：动漫不固定写成二维；没写明二维还是三维时提醒，写着三维却选了动漫也提醒', () => {
   const styled = (description: string) =>
     story([], [], '起风', { style: { type: 'anime', description } });
   const cg = styled('三维国漫渲染');
   expect(cg.request.prompt).toContain('三维国漫渲染');
   expect(cg.request.prompt).not.toMatch(/二维|不要三维/);
-  expect(cg.notes).toEqual([]);
+  expect(cg.notes).toEqual([expect.stringContaining('请把画风类型换成“三维动画”')]);
   expect(styled('清爽的赛璐璐上色').notes).toEqual([]);
   expect(styled('色彩明亮').notes.join()).toContain('没有写明是二维还是三维');
 });

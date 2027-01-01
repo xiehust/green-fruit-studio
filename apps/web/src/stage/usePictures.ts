@@ -68,12 +68,15 @@ export function usePictures(sceneId: string, workId: string, episodeId: string) 
   /** 出几张。fingerprint 都用手上看到的，别处变过就会说明。 */
   const draw = (
     keys: readonly PictureKey[],
-    { count, note = '', reviseJobId = null }: DrawOptions,
+    { count, note = '', peopleCount = null, reviseJobId = null }: DrawOptions,
     what: string,
   ) => {
     if (!data) return;
     const items = keys.map((key) => ({ ...key, fingerprint: slotOf(data, key)?.fingerprint }));
-    void submission.submit({ items, count, note, reviseJobId }, { what, isReal: false });
+    void submission.submit(
+      { items, count, note, peopleCount, reviseJobId },
+      { what, isReal: false },
+    );
   };
   const choose = async (key: PictureKey, jobId: string | null) => {
     if (!data) return;
@@ -103,6 +106,7 @@ export type Pictures = ReturnType<typeof usePictures>;
 export interface DrawOptions {
   count: number;
   note?: string;
+  peopleCount?: number | null;
   reviseJobId?: string | null;
 }
 

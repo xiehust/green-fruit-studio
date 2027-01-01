@@ -29,7 +29,7 @@ compatibility: 要先在这台电脑上装好 studio（Mac 或 Linux），并启
 
 1. **收下小说。** 要 `.txt` 或 `.md` 的完整路径，顺口说一句：只改他有权用的作品。没有 `list_chapters` 这个工具时，先用 `start_studio`：它说还没有装、要更新的，把那句话告诉主人；正常启动了还是没有，就是 studio 的版本太旧，请主人执行 `~/.green-fruit/bin/gfs update`，更新好再新开一个对话。
 2. **看目录。** `list_chapters` 数好每一章的行号和字数。编号接不上的，读那几行看是漏认了还是书里就这样；它认错的，后面按行号读。
-3. **先看值不值得改。** 读 [references/survey.md](references/survey.md)：短的全读，长的照它给的 `sample` 抽几章读，写一页话。**停**：主人定改哪几章、几集、每集多长、动漫还是真人、横屏还是竖屏、画风和台词。
+3. **先看值不值得改。** 读 [references/survey.md](references/survey.md)：短的全读，长的照它给的 `sample` 抽几章读，写一页话。**停**：主人定改哪几章、几集、每集多长、二维动漫、三维动画还是真人、横屏还是竖屏、画风和台词。
 4. **读完选定的范围。** 照 [references/notes.md](references/notes.md) 每章记一份笔记，用 `check_notes` 核对，直到没有漏读、原话都对得上。再把角色和地点合起来，写进 `角色和地点.md`。
 5. **分集大纲。** 读 [references/outline.md](references/outline.md)，按看点分集。**停**：主人改，说可以。
 6. **写一集剧本。** 读 [references/script.md](references/script.md)，写完用 `check_script` 核对，再对照大纲和原文自己查一遍，改到都过了。**停**：主人看这一集，说可以。

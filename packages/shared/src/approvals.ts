@@ -6,6 +6,7 @@ import { fingerprintSchema, type JobStatus } from './jobs.ts';
 import {
   OPENINGS_AT_ONCE_MAX,
   PICTURE_NOTE_MAX_LENGTH,
+  PICTURE_PEOPLE_MAX,
   PICTURES_AT_ONCE_MAX,
   PLATE_SIDES,
 } from './openings.ts';
@@ -62,6 +63,7 @@ export const proposalSchema = z.discriminatedUnion('kind', [
             .max(OPENINGS_AT_ONCE_MAX),
           count: z.int().min(1).max(PICTURES_AT_ONCE_MAX),
           note: textSchema().max(PICTURE_NOTE_MAX_LENGTH).default(''),
+          peopleCount: z.int().min(1).max(PICTURE_PEOPLE_MAX).nullable().default(null),
         }),
       )
       .max(APPROVAL_IMAGES_MAX)

@@ -149,11 +149,12 @@ export type OpeningPlan = Omit<OpeningPreview, 'changes'> & {
 /** 从开场图开始拍的那一份：不带白模，别的照原来的。 */
 export function openedOf(
   { previz, names, ...rest }: SegmentSnapshot,
-  { jobId, number, mediaId, people, plate }: OpeningPlan,
+  { jobId, number, mediaId, people, plate, peopleCount }: OpeningPlan,
 ): SegmentSnapshot {
   const opening = {
     ...{ jobId, number, mediaId, people, plate: plate.isSent ? plate.mediaId : null },
     ...(plate.isOwn ? { hasOwnPlate: true as const } : {}),
+    ...(peopleCount === undefined ? {} : { peopleCount }),
   };
   return { ...rest, opening, names };
 }
@@ -658,7 +659,8 @@ const ONLY_OWN =
   '从开场图开始拍，台词只能照标准音说，这一段选的是照配音拍。请在“台词怎么拍”里换过来，或者改成照老办法拍';
 
 /** 一个镜头选好的那一张。 */
-interface ChosenOpening extends Pick<OpeningPlan, 'jobId' | 'number' | 'mediaId' | 'people'> {
+interface ChosenOpening
+  extends Pick<OpeningPlan, 'jobId' | 'number' | 'mediaId' | 'people' | 'peopleCount'> {
   use: OpeningUse;
   drawn: OpeningSnapshot;
   /** 画的时候背景是这一场自己的空景。 */
@@ -689,6 +691,7 @@ async function readChosenOpenings(
     )
     .select(['jobs.id', 'jobs.opening_shot_id as shot_id', 'file.media_id'])
     .select(sql<OpeningSnapshot | null>`jobs.input -> 'opening'`.as('drawn'))
+    .select(sql<number | null>`(jobs.input ->> 'peopleCount')::int`.as('people_count'))
     // 空景是任务出的图；地点的定稿图不是这样来的。
     .select(
       sql<boolean>`exists (
@@ -710,6 +713,7 @@ async function readChosenOpenings(
     found.set(shotId, {
       ...{ jobId: row.id, number: index + 1, mediaId: row.media_id, drawn: row.drawn },
       hasOwnPlate: row.has_own_plate,
+      ...(row.people_count === null ? {} : { peopleCount: row.people_count }),
       people: row.drawn.people.map(({ characterId }) => characterId),
       use: { fromOpening: shot.from_opening, withPlate: shot.opening_plate },
     });

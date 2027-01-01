@@ -303,7 +303,7 @@ export function pictureEntry(
 ): Entry {
   const [image] = images;
   if (!image) throw new Error('试做的时候没有出图');
-  const { title, basis, opening } = image.input as ImageInput;
+  const { title, basis, opening, peopleCount } = image.input as ImageInput;
   const details = imageDetails(image);
   const people = opening?.people.map(({ name }) => name) ?? [];
   return [
@@ -316,6 +316,7 @@ export function pictureEntry(
       how: [
         `${images.length} 张`,
         ...(opening ? [people.length > 0 ? `画${people.join('、')}` : '画面里没有人'] : []),
+        ...(peopleCount ? [`一共 ${peopleCount} 个人`] : []),
         basis,
       ].join(' · '),
       consoleUrl: null,

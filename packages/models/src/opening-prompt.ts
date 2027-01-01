@@ -14,7 +14,21 @@ import {
 
 const PLACE_STYLE: Record<StyleType, string> = {
   anime: 'a clean two-dimensional anime background painting',
+  anime_3d:
+    'a background from a 3D animated feature film, with fully modelled sets, tactile materials and cinematic lighting, not a flat drawing and not a photograph',
   realistic: 'a photorealistic live-action film still',
+};
+const PEOPLE_STYLE: Record<StyleType, string> = {
+  anime: 'characters drawn in the art style of the background',
+  anime_3d:
+    'fully modelled 3D characters of a 3D animated feature film (rendered with the same kind of materials and lighting as the background)',
+  realistic: 'real people',
+};
+const FRAME_STYLE: Record<StyleType, string> = {
+  anime: 'A clean two-dimensional anime film frame',
+  anime_3d:
+    'A frame from a 3D animated feature film: modelled characters with rendered skin, hair and cloth, tactile materials and cinematic lighting, not a flat drawing and not a photograph',
+  realistic: 'A photorealistic live-action film still',
 };
 const lines = (...parts: (string | false)[]) => parts.filter(Boolean).join('\n');
 const styleOf = (style: string) => style.trim() !== '' && `Art style: ${style.trim()}`;
@@ -80,14 +94,19 @@ export function placeOf(index: number, count: number): string {
   return `, ${ORDER[index] ?? `number ${index + 1}`} from the left`;
 }
 const COUNTS = ['Nobody', 'Exactly one person', 'Exactly two people', 'Exactly three people'];
+const countOf = (count: number) => COUNTS[count] ?? `Exactly ${count} people`;
 
-/** 开场图：图1 是小人贴在空景上的样子，把小人换成定稿的人，别的都不动。people 从左到右。 */
+/**
+ * 开场图：图1 是小人贴在空景上的样子，把小人换成定稿的人，别的都不动。people 从左到右。没有人的，照空景取景，另外说的物件画
+ * 进去。
+ */
 export function openingPrompt({
   people,
   action,
   style,
   note,
   hasOwnPlate = false,
+  peopleCount = null,
 }: {
   people: readonly OpeningFigure[];
   /** 镜头的动作，里面写着称呼。 */
@@ -96,9 +115,12 @@ export function openingPrompt({
   note: string;
   /** 背景是这一场自己的空景，不是地点的定稿图。 */
   hasOwnPlate?: boolean;
+  /** 画面里一共几个人。比小人多的，是谁写在 note 里。不写就是小人有几个算几个。 */
+  peopleCount?: number | null;
 }): string {
-  const isAnime = style.type === 'anime';
-  const people_ = isAnime ? 'characters drawn in the art style of the background' : 'real people';
+  const total = Math.max(people.length, peopleCount ?? 0);
+  const more = total - people.length;
+  const others = more === 1 ? 'the other one is' : `the other ${more} are`;
   let picture = 2;
   const figures = people.map(({ name, color, appearance, look, images, ...one }, index) => {
     const own = Array.from({ length: images }, (_, at) => `图${picture + at}`).join(' and ');
@@ -111,21 +133,27 @@ export function openingPrompt({
       : '';
     return `- The ${color} mannequin${placeOf(index, people.length)} becomes ${name}, the person of ${own}: the same face, hair, age, body and clothes. ${[appearance, look].filter((text) => text.trim() !== '').join('；')}. Pose: ${pose}.${item}`;
   });
-  const count = COUNTS[people.length] ?? `Exactly ${people.length} people`;
+  const count = countOf(total);
   if (people.length === 0) {
     return lines(
       'Edit 图1: the same picture, identical framing, content, light and colours, with fine sharp detail.',
       note.trim() !== '' && `Also: ${note.trim()}`,
+      note.trim() !== '' &&
+        'What is described after “Also” is the only change: draw it into the picture, with the size, light and shadow it would really have there.',
       styleOf(style.description),
       hasOwnPlate && otherLight('the art style'),
-      'Nobody in the picture, no text, no watermark.',
+      // 这里只写地方：写了角色的皮肤、头发，空镜头里会冒出人来。
+      style.type === 'anime_3d' && `This is ${PLACE_STYLE[style.type]}.`,
+      `${count} in the picture, no text, no watermark.`,
     );
   }
   return lines(
-    `Edit 图1: replace the plastic mannequins with ${people_} and keep everything else of 图1 exactly as it is: the same framing, the same background, the same position, size, left and right order, facing direction and gesture of every figure. A figure cut off by the edge of the picture stays cut off at the same place.`,
+    `Edit 图1: replace the plastic mannequins with ${PEOPLE_STYLE[style.type]} and keep everything else of 图1 exactly as it is: the same framing, the same background, the same position, size, left and right order, facing direction and gesture of every figure. A figure cut off by the edge of the picture stays cut off at the same place.`,
     hasOwnPlate &&
       '图1 alone decides the light: keep its sky, weather, time of day, brightness, contrast and colours exactly as they are. Every other picture only shows what a person looks like: take nothing of its background, its light or its colour cast.',
     ...figures,
+    more > 0 &&
+      `There are ${total} people in the picture. 图1 only shows where ${people.length} of them ${people.length === 1 ? 'stands' : 'stand'}; ${others} not in 图1: add them as described after “Also”, without moving the figures of 图1.`,
     action.trim() !== '' &&
       `This is the very first moment of the shot, before the action happens. The action that will follow, only to get the mood and the faces right: ${action.trim()}`,
     note.trim() !== '' && `Also: ${note.trim()}`,
@@ -134,10 +162,10 @@ export function openingPrompt({
       : `The figures are lit by the same light as the place around them, with soft shadows where they touch the ground.`,
     styleOf(style.description),
     hasOwnPlate && otherLight('the description of a person, the action or the art style'),
-    `${isAnime ? 'A clean two-dimensional anime film frame' : 'A photorealistic live-action film still'}. ${count} in the picture. No mannequins, no plastic, no text, no watermark.`,
+    `${FRAME_STYLE[style.type]}. ${count} in the picture. No mannequins, no plastic, no text, no watermark.`,
   );
 }
 
-/** 照着出好的一张，只改一处。 */
-export const reviseOpeningPrompt = (note: string): string =>
-  `Edit 图1: change only this: ${note.trim()}\nKeep everything else of 图1 exactly the same: the framing, the background, the light, the faces, the clothes, and the position, size and direction of every figure. No text, no watermark.`;
+/** 照着出好的一张，只改一处。改了人数的，写明改完一共几个。 */
+export const reviseOpeningPrompt = (note: string, peopleCount: number | null = null): string =>
+  `Edit 图1: change only this: ${note.trim()}\nKeep everything else of 图1 exactly the same: the framing, the background, the light, the faces, the clothes, and the position, size and direction of every figure.${peopleCount === null ? '' : ` ${countOf(peopleCount)} in the picture afterwards.`} No text, no watermark.`;

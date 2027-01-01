@@ -30,10 +30,14 @@ const PAINTING: Record<StyleType, string> = {
   // 试出来的：只写“赛璐璐，线条干净”，会画成底图那种粗线稿。
   anime:
     '现代日本动画电影的精致画面：五官细腻有神，头发一缕一缕有柔和的高光，衣服有自然的褶皱和细腻的明暗，线条细而有轻重变化。图1 是粗糙的草图，不要照它的画法',
+  anime_3d:
+    '三维动画电影的精致画面：三维建模的角色，五官细腻有神，头发一缕一缕，皮肤、布料和金属各有真实的材质，布光柔和有层次。不是二维手绘，也不是真人照片。图1 是粗糙的草图，不要照它的画法',
   realistic: '真人写实照片，皮肤质感自然，人体比例真实，光线柔和',
 };
 const PLACE_PAINTING: Record<StyleType, string> = {
   anime: '二维动漫背景插画，赛璐璐上色，线条干净，前后都清楚',
+  anime_3d:
+    '三维动画电影的场景，整个地方都是三维建模的，材质和布光细致，前后都清楚，不是二维手绘，也不是照片',
   realistic: '写实照片，35 毫米镜头，前后都清楚',
 };
 const SHEET_LAYOUT = (figure: Figure) =>
@@ -54,8 +58,8 @@ export function recipeOf(
   { type: style, description }: ImagePromptBasis['style'],
 ) {
   const isSheet = target === 'sheet';
-  // 默认的动漫画法写得很具体，可能和主人写的画风冲突，所以写明先听谁的。
-  const isSecond = style === 'anime' && description.trim() !== '';
+  // 默认的动画画法写得很具体，可能和主人写的画风冲突，所以写明先听谁的。
+  const isSecond = style !== 'realistic' && description.trim() !== '';
   const painting = `${isSecond ? OWN_STYLE_FIRST : ''}${PAINTING[style]}`;
   const layoutFor = (figure: Figure) => (isSheet ? SHEET_LAYOUT(figure) : PLACE_LAYOUTS[target]);
   return {

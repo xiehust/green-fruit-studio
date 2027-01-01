@@ -121,6 +121,8 @@ const PROCESS_HEADING = 'detailed_description:';
 
 const STYLES: Record<StyleType, string> = {
   anime: 'animation, never photorealistic live action',
+  anime_3d:
+    'a 3D animated feature film with fully modelled characters, tactile materials and cinematic lighting, never flat hand-drawn animation and never photorealistic live action',
   realistic: 'photorealistic live action with natural light and skin; every person is fictional',
 };
 const SIZES: Record<ShotSize, string> = {
@@ -465,6 +467,9 @@ function writeFromOpening({ segment, timeline, opening, isSpoken }: OpeningConte
     ...{ isSeen: (id: string) => seen.includes(id), own: labeled },
   });
   const count = opening.people.length;
+  // 图里比舞台上多画了几个人。多的是谁只有图里看得出来。
+  const total = Math.max(count, opening.peopleCount ?? 0);
+  const others = total - count;
   const orientation = segment.aspectRatio === '9:16' ? 'vertical' : 'horizontal';
   const isJoined = seen.length > count;
   const present = seen.map(labelOf).join(', ');
@@ -472,10 +477,17 @@ function writeFromOpening({ segment, timeline, opening, isSpoken }: OpeningConte
     'subject_definitions:',
     `<Subject 1> is the place, the light and the staging shown in <Picture 1>, the exact first frame of the video${opening.plate ? '; <Picture 2> shows the same place empty' : ''}.`,
     ...seen.map((id, index) =>
-      index < count
-        ? `${labelOf(id)} is the ${count === 1 ? 'only person' : 'person'}${placeOf(index, count)} in <Picture 1>.`
-        : `${labelOf(id)} is not in <Picture 1> and only enters later.`,
+      index < count && others > 0
+        ? `${labelOf(id)} is one of the ${total} people in <Picture 1>.`
+        : index < count
+          ? `${labelOf(id)} is the ${count === 1 ? 'only person' : 'person'}${placeOf(index, count)} in <Picture 1>.`
+          : `${labelOf(id)} is not in <Picture 1> and only enters later.`,
     ),
+    ...(others > 0
+      ? [
+          `${count === 0 ? `There are ${total} people` : `${others === 1 ? 'One more person is' : `${others} more people are`}`} in <Picture 1>; they stay in the picture, exactly as they look there.`,
+        ]
+      : []),
     ...[...new Set(heard)].map((id) => `${labelOf(id)} is only heard and never appears.`),
     ...(isLed
       ? [
@@ -509,13 +521,13 @@ function writeFromOpening({ segment, timeline, opening, isSpoken }: OpeningConte
       '[Shot 1] The video starts exactly from <Picture 1>.',
       end(labeled(shot.english?.text ?? '')),
       // 图里有、出场里没有写的人也在画面里，一样要闭着嘴。
-      ...lines.map((line) => describeLine(line, seen.length)),
+      ...lines.map((line) => describeLine(line, seen.length + others)),
       lines.length > 0 ? 'Nothing else is spoken.' : 'Nobody speaks.',
-      seen.length === 0
+      seen.length + others === 0
         ? 'Nobody ever appears in the picture.'
         : isJoined
-          ? `Nobody other than ${present} ever appears.`
-          : `${count === 1 ? 'Exactly one person is' : `Exactly ${count} people are`} in the picture and nobody else ever appears.`,
+          ? `Nobody other than ${others > 0 ? 'the people of <Picture 1> and ' : ''}${present} ever appears.`
+          : `${total === 1 ? 'Exactly one person is' : `Exactly ${total} people are`} in the picture and nobody else ever appears.`,
       'Everything not described as changing stays exactly as it is in <Picture 1> from the first to the last frame: the place, the light, every lamp, the weather, every object, and who is on the left and who is on the right.',
       // 英文是照着场的文字写的，可能写着地点平常的天气。
       opening.hasOwnPlate &&

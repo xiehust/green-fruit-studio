@@ -99,7 +99,8 @@ async function readWhole(db: Kysely<Database>, sceneId: string) {
       ? { ...scene.content, blockings: scene.blockings ?? {} }
       : NOTHING;
   // 只写了“想怎么站”、还没有摆的，人和机位都是空的，照样由程序先排。
-  const arranged = stored.people.length > 0;
+  // 一个人都没有的场，摆过的只有机位。
+  const arranged = stored.people.length > 0 || stored.shots.length > 0;
   const { people, shots: placed } = completeStage(arranged ? stored : null, {
     shots: infos,
     aspectRatio: scene.aspect_ratio,

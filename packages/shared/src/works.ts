@@ -13,13 +13,21 @@ export const ASPECT_RATIO_LABELS: Record<AspectRatio, string> = {
   '9:16': '竖屏 9:16',
 };
 
-/** 画风类型。 */
-export const STYLE_TYPES = ['anime', 'realistic'] as const;
+/** 画风类型。anime 是二维的。要分开：提示词里写明二维还是三维，写错了，角色和背景就是两种画法。 */
+export const STYLE_TYPES = ['anime', 'anime_3d', 'realistic'] as const;
 export type StyleType = (typeof STYLE_TYPES)[number];
 export const STYLE_TYPE_LABELS: Record<StyleType, string> = {
   anime: '动漫',
+  anime_3d: '三维动画',
   realistic: '真人风格',
 };
+/** 说的是要三维。前面写着“不要”“不是”的不算。只用来提醒，不替主人改。 */
+const SAYS_3D = /(?<!(?:不是|不要|不用|并非)[^，。；、,;\n]{0,6})(?:3d|三维|建模)/i;
+/** 选了二维的“动漫”，画风描述写的却是三维。没有要说的为空。 */
+export const styleReminder = (type: StyleType, description: string): string =>
+  type === 'anime' && SAYS_3D.test(description)
+    ? '画风描述里写着三维，画风类型选的却是“动漫”，图会照二维的画。要三维建模的角色，请把画风类型换成“三维动画”'
+    : '';
 
 export const WORK_NAME_MAX_LENGTH = 100;
 export const STYLE_DESCRIPTION_MAX_LENGTH = 2000;

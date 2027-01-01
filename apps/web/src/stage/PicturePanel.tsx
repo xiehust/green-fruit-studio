@@ -1,10 +1,12 @@
 import {
   mediaUrl,
   PICTURE_NOTE_MAX_LENGTH,
+  PICTURE_PEOPLE_MAX,
   PICTURES_AT_ONCE_MAX,
   type Picture,
   type PictureSlot,
   PLATE_SIDE_LABELS,
+  peopleCountProblem,
   pictureActivity,
   type ScenePictures,
 } from '@green-fruit/shared';
@@ -81,6 +83,7 @@ export function PicturePanel({
   const slot = slotOf(data, pictureKey);
   const [note, setNote] = useState('');
   const [count, setCount] = useState('1');
+  const [people, setPeople] = useState('');
   /** 照着哪一张改。 */
   const [revising, setRevising] = useState<Picture | null>(null);
   if (!slot) return null;
@@ -89,6 +92,10 @@ export function PicturePanel({
   const active = pictureActivity(own);
   const [latest] = own;
   const what = pictureKey.kind === 'plate' ? '空景' : '开场图';
+  /** 舞台上这个镜头里几个人。空景没有。 */
+  const figures = 'people' in slot ? slot.people.length : null;
+  const peopleCount = readPeople(people);
+  const wrongPeople = figures === null ? '' : explainPeople(people, { figures, note });
   const isBlocked = pictures.busy || pictures.submission.blocked || data.budget.limitCents === null;
   return (
     <Panel title={title} aria-label={title}>
@@ -129,10 +136,14 @@ export function PicturePanel({
       )}
       {!data.problem && (
         <form
-          className="stand-draw"
+          className={classes('stand-draw', figures !== null && 'with-people')}
           onSubmit={(event) => {
             event.preventDefault();
-            pictures.draw([pictureKey], { count: Number(count), note }, `${title} ${count} 张`);
+            pictures.draw(
+              [pictureKey],
+              { count: Number(count), note, peopleCount },
+              `${title} ${count} 张`,
+            );
           }}
         >
           <TextField
@@ -141,9 +152,16 @@ export function PicturePanel({
             onChange={setNote}
             maxLength={PICTURE_NOTE_MAX_LENGTH}
             placeholder={
-              pictureKey.kind === 'plate' ? '例如：把长椅上的伞拿走' : '例如：手里的伞是收着的'
+              pictureKey.kind === 'plate'
+                ? '例如：把长椅上的伞拿走'
+                : figures === 0
+                  ? '例如：地上一把断刀，旁边散着竹简'
+                  : '例如：手里的伞是收着的'
             }
           />
+          {figures !== null && (
+            <PeopleField value={people} onChange={setPeople} figures={figures} />
+          )}
           <Select
             label="几张"
             value={count}
@@ -155,13 +173,15 @@ export function PicturePanel({
           <Button
             type="submit"
             icon={ImagePlus}
-            disabled={isBlocked || problem !== null || isUnsaved}
+            disabled={isBlocked || problem !== null || isUnsaved || wrongPeople !== ''}
           >
             {candidates.length > 0 ? '再出' : '出'}
             {what}
           </Button>
-          {(problem || isUnsaved) && (
-            <p className="hint">{problem ?? '舞台有没保存的修改，先保存再出。'}</p>
+          {(problem || isUnsaved || wrongPeople) && (
+            <p className="hint">
+              {problem ?? (isUnsaved ? '舞台有没保存的修改，先保存再出。' : `${wrongPeople}。`)}
+            </p>
           )}
         </form>
       )}
@@ -170,11 +190,12 @@ export function PicturePanel({
         picture={revising}
         what={what}
         busy={isBlocked}
+        figures={figures}
         onClose={() => setRevising(null)}
-        onSend={(text) => {
+        onSend={(text, total) => {
           pictures.draw(
             [pictureKey],
-            { count: 1, note: text, reviseJobId: revising?.jobId ?? null },
+            { count: 1, note: text, peopleCount: total, reviseJobId: revising?.jobId ?? null },
             `${title}，在第 ${revising?.number} 张上改`,
           );
           setRevising(null);
@@ -185,7 +206,7 @@ export function PicturePanel({
 }
 
 function Candidate({
-  picture: { mediaId, number, changes, note, prompt },
+  picture: { mediaId, number, changes, note, prompt, peopleCount },
   picture,
   what,
   isChosen,
@@ -232,6 +253,7 @@ function Candidate({
       </p>
       {changes.length > 0 && !isChosen && <p className="muted">{changes.join('、')}</p>}
       {note && <p className="muted">{note}</p>}
+      {peopleCount !== null && <p className="muted">一共 {peopleCount} 个人</p>}
       <div className="actions">
         {(!isChosen || needsAgain) && (
           <Button size="small" disabled={busy} onClick={() => onChoose(picture.jobId)}>
@@ -261,21 +283,57 @@ function Candidate({
   );
 }
 
+/** 填的人数。没有填，或者还不是数字的，是 null。 */
+const readPeople = (text: string): number | null =>
+  /^\d{1,3}$/.test(text.trim()) ? Number(text) : null;
+function explainPeople(text: string, slot: { figures: number; note: string }): string {
+  if (text.trim() === '') return '';
+  const count = readPeople(text);
+  return count === null || count < 1 || count > PICTURE_PEOPLE_MAX
+    ? `人数写 1 到 ${PICTURE_PEOPLE_MAX} 的整数，不填就照舞台`
+    : peopleCountProblem(count, slot);
+}
+/** 画面里要比舞台上多几个人时才填，例如三个长得一样的人。 */
+function PeopleField({
+  value,
+  onChange,
+  figures,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  figures: number;
+}) {
+  return (
+    <TextField
+      label="画面里一共几个人（不填照舞台）"
+      value={value}
+      onChange={onChange}
+      inputMode="numeric"
+      placeholder={`舞台上 ${figures} 个`}
+    />
+  );
+}
+
 /** 照着一张只改一处。 */
 function Revise({
   picture,
   what,
   busy,
+  figures,
   onClose,
   onSend,
 }: {
   picture: Picture | null;
   what: string;
   busy: boolean;
+  /** 舞台上几个人。空景没有。 */
+  figures: number | null;
   onClose: () => void;
-  onSend: (note: string) => void;
+  onSend: (note: string, peopleCount: number | null) => void;
 }) {
   const [note, setNote] = useState('');
+  const [people, setPeople] = useState('');
+  const wrong = figures === null ? '' : explainPeople(people, { figures, note });
   return (
     <Modal open={picture !== null} onClose={onClose} title={`在第 ${picture?.number} 张上改一处`}>
       <form
@@ -283,7 +341,7 @@ function Revise({
         onSubmit={(event) => {
           event.preventDefault();
           event.stopPropagation();
-          onSend(note);
+          onSend(note, readPeople(people));
         }}
       >
         <p className="muted">别的地方照原来的，改好的是新的一张{what}，原来那张还在。</p>
@@ -296,8 +354,14 @@ function Revise({
           maxLength={PICTURE_NOTE_MAX_LENGTH}
           placeholder="例如：左边的人手再高一点"
         />
+        {figures !== null && <PeopleField value={people} onChange={setPeople} figures={figures} />}
+        {wrong && <p className="hint">{wrong}。</p>}
         <div className="actions">
-          <Button type="submit" variant="primary" disabled={busy || note.trim() === ''}>
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={busy || note.trim() === '' || wrong !== ''}
+          >
             出一张
           </Button>
         </div>

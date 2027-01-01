@@ -105,6 +105,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 现在怎么样、能不能出、照着什么出，都由 `apps/api/src/scene-pictures.ts` 的 `planPictures` 算，网页、提交、批准和 agent 用同一份。属于哪个镜头写在 `opening_shot_id`；读 `shot_id` 的地方说的是配音和视频，看不到它。
   - 图1 由后台照任务里写定的 `still` 贴（`apps/worker/src/images.ts` 的 `drawStill`），不读舞台现在的样子。只画人、别的透明，用 `createRenderer` 的 `isCutout`。摆的时候永远给全场的人，只画看得到的写在 `shows` 里：机位对着的是大家的中间，少给一个就偏了。
   - 过期靠 `OpeningSnapshot` 和 `compareOpenings`。开场图用到了新的东西，要加进这两处，说得出是哪样变了。选用（`picture_choices`）只增不改，记着选的时候是什么样。
+  - 画面里一共几个人，主人写了的记在 `peopleCount`，比舞台上多时才有；拍的时候也要照它，能不能这样写由 `peopleCountProblem` 判断。
   - 从数据库读出来的 JSON，字段的先后会变：要比较、要算指纹的先用 `toStable`。
   - 背景取哪一块用 `framePlate`，用到空景的地方都带着 `view`。提示词在 `packages/models/src/opening-prompt.ts`，骨架的英文是试出来的，改了要拿真的机器重新看。
   - 背景是这一场自己的空景时（`isLocation` 为 `false`），光线和天色只照它，提示词另外写明；地点的描述、场里写的光线都不进开场图和从它开始拍的提示词，加了会写光线的内容也要这样分。
@@ -127,6 +128,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 集、场、镜头的 `id` 和镜头的 `number` 永久不变，先后只存在 `position` 里，用 `ordering.ts` 改，不动 `version`。引用它们时不要用位置。
 - 每个镜头都属于一个生成段（`segments`），新建时各自一段；确认拆分稿时，太短的会合成一段，所以不能假定一段只有一个镜头。段内镜头的先后以 `shots.position` 为准。
 - 会改段里有哪些镜头的操作，都先用 `lockSegments` 锁住作品、场和段，锁住之后再读和核对，不能先核对再锁；提交任务锁的是作品。合成一段和拆开只用 `apps/api/src/regroup.ts`，界面用 `apps/web/src/segment/RegroupDialog.tsx`。不再用的段不删，`retired_shots` 不为空；按编号读写 `segments` 时都要排除它，为它花钱、选用它的候选都要拒绝（[ADR 0016](docs/adr/0016-regrouping-keeps-old-segments.md)）。
+- 画风类型有三种：`anime` 是二维的，`anime_3d` 是三维动画，`realistic` 是真人。提示词里和画风有关的都写成 `Record<StyleType, …>`，漏了一种过不了类型检查；二维还是三维只看它，不从画风描述里猜。`style-prompts.test.ts` 锁着每一处的写法：改了二维和真人的，以前出的图和新的会接不上，真的要改时看过不同再用 `-u` 更新；加了新的写进画风的提示词，也加进去。
 - 供应商的限制和写法只放在 `packages/models`，不写进镜头规则、数据库约束和界面。提示词只由它拼出，改了拼法也要让 `checkPrompt` 能查出错误。会写进提示词的文字字段都要加进 `mapTexts`，否则里面的角色名不会替换（[ADR 0009](docs/adr/0009-prompts-are-assembled-from-shot-fields.md)）。
 - 调用外部程序时只传它需要的环境变量，不把整个 `process.env` 交出去，里面有主密钥和数据库密码。
 - 媒体文件只通过 `@green-fruit/media` 读写，视频之类的大文件传流，不整个读进内存。先 `write` 写好文件，再在事务里加 `media_files` 记录；写库出错时不删文件。来自外部的图片（包括 AI 生成的）都先过 `inspectImage`，音频和视频先过 `inspectAudioVideo`。引用媒体文件的新表要加进 `clean-media.ts`。

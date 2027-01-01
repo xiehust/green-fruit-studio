@@ -18,6 +18,7 @@ import { chooseOwnImages } from '../../../test/support/image-settings.ts';
 import { makeImage } from '../../../test/support/images.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
 import { startWorker, type Worker } from '../../../test/support/worker.ts';
+import { readSegment } from '../../api/src/segments.ts';
 import { change, expectRecordsHaveFiles, settingsClient } from '../../api/test/support.ts';
 
 /** 空景和开场图：真实的接口服务、数据库、文件和后台进程，只有机器是假的。 */
@@ -658,6 +659,108 @@ test('看得到的都选得了：空景出了 8 张，指名看最前面两张�
   );
   expect(opened.text).toContain('镜头 1 还有第 1 张没有放进来');
   await agent.leave();
+});
+
+test('画面里的人比舞台上多：写了一共几个就照它，要写明是谁；选好之后拍的也照它；agent 提的、批准的都一样', async () => {
+  const story = await tell();
+  await connect();
+  const { openings, plates } = await read(story);
+  const item = { kind: 'opening', shotId: openings[1]?.shotId };
+  const items = [{ ...item, fingerprint: openings[1]?.fingerprint }];
+  const send = (more: object) =>
+    post(story, { requestId: crypto.randomUUID(), items, count: 1, ...more });
+  for (const [more, why] of [
+    [{ peopleCount: 3 }, '写明是谁'],
+    [{ peopleCount: 0, note: '没有人' }, ''],
+    [
+      {
+        ...{ peopleCount: 2, note: '多一个' },
+        items: [{ kind: 'plate', side: 'front', fingerprint: plates[0]?.fingerprint }],
+      },
+      '空景里没有人',
+    ],
+  ] as const) {
+    const wrong = await send(more);
+    expect([wrong.statusCode, wrong.body]).toEqual([400, expect.stringContaining(why)]);
+  }
+  const fewer = await post(story, {
+    ...{ requestId: crypto.randomUUID(), count: 1, peopleCount: 1, note: '只要一个' },
+    items: [
+      { kind: 'opening', shotId: openings[0]?.shotId, fingerprint: openings[0]?.fingerprint },
+    ],
+  });
+  expect([fewer.statusCode, fewer.body]).toEqual([400, expect.stringContaining('就有 2 个人')]);
+
+  const agent = await connectAgent(studio);
+  const images = [
+    { sceneId: story.scene.id, shots: [2], note: '左右各有一个一样的人', peopleCount: 3 },
+  ];
+  const bad = await agent.tryUse('quote', { images: [{ ...images[0], note: '' }] });
+  expect([bad.isError, bad.text]).toEqual([true, expect.stringContaining('镜头 2：')]);
+  await agent.use('quote', { images });
+  const asked = await agent.use('generate', { images, owner_words: '要三个一样的' });
+  const approval: Approval = (
+    await me.send('GET', `/api/approvals/${asked.data.approvalId}`)
+  ).json();
+  expect(approval.items[0]?.how).toContain('一共 3 个人');
+  const approved = await me.send('POST', `/api/approvals/${approval.id}/approve`, {
+    body: { fingerprint: approval.fingerprint },
+  });
+  expect(approved.statusCode).toBe(200);
+  await agent.leave();
+  await start();
+  const [made] = (await settled(story)).openings[1]?.candidates ?? [];
+  expect(made).toMatchObject({ peopleCount: 3, note: '左右各有一个一样的人' });
+  expect(machine.drawn.at(-1)?.prompt).toContain('Exactly three people in the picture');
+
+  // 在它上面改一处，没有另外写的还是三个人。
+  await draw(story, { shots: [1], note: '手再高一点', reviseJobId: made?.jobId });
+  const [, revised] = (await settled(story)).openings[1]?.candidates ?? [];
+  expect(revised?.peopleCount).toBe(3);
+
+  const chosen = await me.send('POST', `${url(story)}/choice`, {
+    body: { ...item, jobId: made?.jobId, replaces: null },
+  });
+  expect(chosen.statusCode).toBe(200);
+  const { rows } = await studio.pool.query(`select segment_id from shots where id = $1`, [
+    item.shotId,
+  ]);
+  const own = await readSegment(studio.db, rows[0].segment_id);
+  expect(own.opening?.peopleCount).toBe(3);
+});
+
+test('空镜头：出场里没有人的，别的镜头里的人不站进来，照空景取景、画上写的物件；整场都没有人的也能定机位、出图', async () => {
+  const story = await tell();
+  await connect();
+  const bare = await me.saveShot(await me.newShot(story.scene.id), {
+    ...{ cast: [], size: 'close', action: '地上一把断刀' },
+  });
+  const seen = (await read(story)).openings.find(({ shotId }) => shotId === bare.id);
+  expect(seen).toMatchObject({ people: [], problem: null });
+  await start();
+  await draw(story, { shots: [3], note: '地上一把断刀' });
+  await settled(story);
+  const drawn = machine.drawn.at(-1);
+  expect(drawn?.images).toHaveLength(1);
+  expect(drawn?.prompt).toContain('Also: 地上一把断刀');
+  expect(drawn?.prompt).toContain('Nobody in the picture');
+  expect(drawn?.prompt).not.toMatch(/mannequin|阿栀|陆沉/);
+
+  // 整场都没有人。
+  const scene = await me.newScene(story.episode.id, story.location.id);
+  const alone = await me.saveShot(await me.newShot(scene.id), { cast: [], action: '风吹竹简' });
+  const other = { ...story, scene };
+  const stage = await readStage(other);
+  expect(stage).toMatchObject({ people: [], arranged: false });
+  const [shot] = stage.shots;
+  await arrange(other, { shots: [{ ...shot, camera: { ...shot?.camera, distance: 3.3 } }] });
+  const after = await readStage(other);
+  expect(after.shots[0]?.camera.distance).toBe(3.3);
+  await draw(other, { shots: [0], note: '散落的竹简' });
+  const made = await settled(other);
+  expect(made.openings[0]).toMatchObject({ shotId: alone.id, people: [] });
+  expect(made.openings[0]?.candidates).toHaveLength(1);
+  expect(machine.drawn.at(-1)?.prompt).toContain('Nobody in the picture');
 });
 
 test('没有接上机器时，agent 得到同样的说明；写错编号、两样一起写的都不做', async () => {

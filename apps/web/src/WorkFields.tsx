@@ -3,11 +3,18 @@ import {
   STYLE_TYPE_LABELS,
   STYLE_TYPES,
   type StyleType,
+  styleReminder,
   WORK_NAME_MAX_LENGTH,
 } from '@green-fruit/shared';
 import { formatBudget, parseBudget } from './budget.ts';
 import { useSession } from './session.tsx';
 import { Segmented, TextArea, TextField } from './ui/Field.tsx';
+
+const STYLE_HINTS: Record<StyleType, string> = {
+  anime: '二维的，像手绘。',
+  anime_3d: '三维建模的角色、材质和布光，像动画电影。',
+  realistic: '真人风格只支持虚构人物，不能使用真实演员的肖像。',
+};
 
 /** 表单里的内容。预算保留用户输入的原文，提交时再换算成分。 */
 export interface WorkForm {
@@ -43,7 +50,7 @@ export function WorkFields({
         value={form.styleType}
         options={STYLE_TYPES.map((type) => ({ value: type, label: STYLE_TYPE_LABELS[type] }))}
         onChange={(styleType) => set({ styleType })}
-        hint={form.styleType === 'realistic' && '真人风格只支持虚构人物，不能使用真实演员的肖像。'}
+        hint={styleReminder(form.styleType, form.styleDescription) || STYLE_HINTS[form.styleType]}
       />
       <TextArea
         label="画风描述"

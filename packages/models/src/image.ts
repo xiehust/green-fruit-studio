@@ -123,8 +123,9 @@ export const findImageModel = (id: string, region: string | null = null) =>
 /** 照着哪张图画：程序自带的，或者作品里的一张图。 */
 export type ImageBase = { asset: string } | { mediaId: string };
 
-/** 还没有别的地点可以参照时，用程序自带的画风图。 */
-export const styleAsset = (style: StyleType): string => `styles/${style}.jpg`;
+/** 还没有别的地点可以参照时，用程序自带的画风图。动漫的那张是二维的，三维动画用真人的那张：只有灰色的明暗，不带画法。 */
+export const styleAsset = (style: StyleType): string =>
+  `styles/${style === 'anime_3d' ? 'realistic' : style}.jpg`;
 export const sheetAsset = ({ figure, outfit, hair }: SheetChoice): string =>
   `sheets/${figure}-${outfit}-${hair}.png`;
 export const describeSheet = ({ figure, outfit, hair }: SheetChoice) =>
@@ -183,6 +184,8 @@ export interface ImageInput {
   written: WrittenParts;
   /** 主人这一次说的要改哪里。 */
   note: string | null;
+  /** 开场图里一共几个人。和舞台上的一样时不写。 */
+  peopleCount?: number;
   /** 另外带着的参考图，跟在 base 后面，编号从 2 开始。以前的任务没有这一项。 */
   references?: ImageReference[];
   /** 要画多大，例如 2720x1536。以前用 Bedrock 画的没有。 */

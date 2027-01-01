@@ -431,6 +431,7 @@ export function createApprovals({
     items,
     count,
     note,
+    peopleCount,
   }: Extract<
     z.output<typeof proposalSchema>,
     { kind: 'submit' }
@@ -454,7 +455,7 @@ export function createApprovals({
     });
     const requestId = crypto.randomUUID();
     const body: PictureSubmission = {
-      ...{ requestId, count, note, reviseJobId: null },
+      ...{ requestId, count, note, peopleCount, reviseJobId: null },
       items: wanted.map(({ item, fingerprint }) => ({ ...item, fingerprint })),
     };
     return {

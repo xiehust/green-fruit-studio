@@ -7,6 +7,7 @@ import {
   SHOT_TEXT_FIELDS,
   SPEECH_TAIL_MS,
   seconds,
+  styleReminder,
   toPrevizShots,
   type VideoRequest,
 } from '@green-fruit/shared';
@@ -795,6 +796,8 @@ function remindOfForgottenCast({
 
 function remindOfStyle({ style }: SegmentSnapshot): string[] {
   const written = /二维|平面|赛璐|手绘|线稿|水墨|三维|建模|2d|3d|cg/i;
+  const reminder = styleReminder(style.type, style.description);
+  if (reminder) return [reminder];
   if (style.type !== 'anime' || written.test(style.description)) return [];
   return ['作品的画风描述没有写明是二维还是三维，模型可能会自己选'];
 }
