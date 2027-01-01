@@ -1,0 +1,128 @@
+/* 设定页的“角色的声音”：一个人一行。 */
+.speakers:focus,
+.speaker:focus {
+  outline: none;
+}
+
+.speaker-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: var(--bg-panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  container-type: inline-size;
+}
+
+.speaker {
+  display: grid;
+  grid-template-columns: minmax(96px, 0.8fr) minmax(0, 3fr) minmax(0, 3.4fr);
+  gap: 8px 20px;
+  align-items: start;
+  padding: 12px 16px;
+  scroll-margin: 16px;
+}
+
+.speaker + .speaker {
+  border-top: 1px solid var(--line);
+}
+
+/* 从别处点过来的，看得出停在哪一行。 */
+.speaker:focus {
+  box-shadow: inset 3px 0 0 var(--accent-text);
+}
+
+.speaker-name {
+  display: grid;
+  gap: 2px;
+  font-size: var(--size-small);
+}
+
+.speaker-name > a {
+  font-size: 14px;
+}
+
+.speaker-voice,
+.speaker-take {
+  display: grid;
+  /* 波形不拉满，按钮紧跟着它：窗口窄、右边要滚动时，按钮也在看得见的地方。 */
+  grid-template-columns: auto minmax(110px, 230px) auto minmax(0, 1fr);
+  gap: 6px 12px;
+  align-items: center;
+  font-size: var(--size-small);
+}
+
+.speaker-voice > .button,
+.speaker-take > .actions {
+  grid-column: 3;
+}
+
+.speaker-take > .badge {
+  grid-column: 1;
+}
+
+.speaker-take > .muted {
+  grid-column: 2 / -1;
+}
+
+.speaker-take > .problem,
+.speaker-take > [role="alert"] {
+  grid-column: 1 / -1;
+}
+
+@container (max-width: 980px) {
+  .speaker {
+    grid-template-columns: minmax(84px, 0.8fr) minmax(0, 3.4fr);
+  }
+
+  .speaker-take {
+    grid-column: 2;
+  }
+}
+
+/* 名字能点，平常就看得出来。 */
+.named-link {
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+}
+
+.named-link:hover {
+  text-decoration-color: currentcolor;
+}
+
+/* 角色卡右上角的音色按钮。颜色和状态标签一样，多一圈边，看得出能点。 */
+.voice-chip {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 10px;
+  color: var(--text-2);
+  font-weight: 600;
+  font-size: var(--size-small);
+  text-decoration: none;
+  background: var(--bg-control);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-small);
+}
+
+.voice-chip.ok {
+  color: var(--ok);
+  background: var(--ok-soft);
+  border-color: currentcolor;
+}
+
+.voice-chip.warn {
+  color: var(--warn);
+  background: var(--warn-soft);
+  border-color: currentcolor;
+}
+
+.voice-chip:hover {
+  color: var(--text);
+  text-decoration: none;
+  background: var(--bg-active);
+}

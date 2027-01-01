@@ -69,6 +69,8 @@ export const agentTargetSchema = z.discriminatedUnion('page', [
   z.strictObject({ page: z.literal('work'), workId: z.uuid() }),
   z.strictObject({ page: z.literal('script'), workId: z.uuid(), scriptEpisodeId: z.uuid() }),
   z.strictObject({ page: z.literal('settings'), workId: z.uuid() }),
+  /** 设定页的“角色的声音”。 */
+  z.strictObject({ page: z.literal('voices'), workId: z.uuid() }),
   z.strictObject({ page: z.literal('character'), id: z.uuid() }),
   z.strictObject({ page: z.literal('look'), id: z.uuid() }),
   z.strictObject({ page: z.literal('location'), id: z.uuid() }),

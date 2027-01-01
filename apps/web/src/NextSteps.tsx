@@ -1,6 +1,9 @@
 import type { Candidate, Job, SegmentPreview, ShotJobs } from '@green-fruit/shared';
+import { Link } from 'react-router';
 import { summarizeChanges } from './FreshnessNotice.tsx';
 import { JumpButton } from './JumpButton.tsx';
+import { voicesPath } from './links.ts';
+import { usePlace } from './shell/place.tsx';
 import { Badge } from './ui/Badge.tsx';
 import { Panel } from './ui/Panel.tsx';
 
@@ -36,6 +39,7 @@ export function NextSteps({
   unsettled: Job | undefined;
 }) {
   const { candidates, selection, lines, budget } = jobs;
+  const { workId } = usePlace();
   const expired = expiredCandidate(jobs);
   if (!expired) return null;
   const name = candidateName(candidates, expired);
@@ -57,10 +61,11 @@ export function NextSteps({
     ...(lacks.length > 0
       ? [
           {
-            what: '补齐标准音和英文',
+            what: '补齐音色和英文',
             how: `这一段照标准音说，不用配音。还差：${lacks.join('；')}`,
             to: 'generate',
             done: false,
+            needsVoice: lacks.some((text) => text.includes('标准音')),
           },
         ]
       : []),
@@ -125,13 +130,16 @@ export function NextSteps({
         <strong>有影响</strong>：按顺序做。
       </p>
       <ol className="next-steps">
-        {steps.map(({ what, how, to, done }, index) => (
+        {steps.map(({ what, how, to, done, ...more }, index) => (
           <li key={what} aria-current={index === current ? 'step' : undefined}>
             <strong>{what}</strong>
             {done ? (
               <Badge tone="ok">已完成</Badge>
             ) : (
               <span className={index === current ? '' : 'muted'}>{how}</span>
+            )}
+            {index === current && 'needsVoice' in more && more.needsVoice && workId && (
+              <Link to={voicesPath(workId)}>去给角色定音色</Link>
             )}
             {index === current && to && <JumpButton to={to}>去{what}</JumpButton>}
           </li>

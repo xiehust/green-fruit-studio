@@ -164,7 +164,7 @@ test('先要有定稿的标准音：用配音接成，太短的说清；听过�
   expect(await readItem()).toMatchObject({
     ...{ kind: 'voice', state: 'blocked', included: false },
     problem: expect.stringContaining('镜头 1 第 1 句说话的人还没有定稿的标准音'),
-    place: { kind: 'character', id: speakers.first },
+    place: { kind: 'voice', id: context.shot.work.id },
   });
   const before = await readVoice(speakers.first);
   expect(before).toMatchObject({ approved: null, draft: null, sample: null });

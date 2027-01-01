@@ -13,7 +13,14 @@ import {
   UsersRound,
   Workflow,
 } from 'lucide-react';
-import { canvasPath, episodeShotsPath, finalPath, scriptPath, shotPagePath } from '../links.ts';
+import {
+  canvasPath,
+  episodeShotsPath,
+  finalPath,
+  scriptPath,
+  shotPagePath,
+  voicesPath,
+} from '../links.ts';
 import type { LastStage } from '../stage/last-stage.ts';
 import { stageTarget } from '../stage/scenes.ts';
 
@@ -84,15 +91,26 @@ export const STEPS: readonly Step[] = [
   {
     label: '设定',
     icon: UsersRound,
-    to: ({ workId }) => `/works/${workId}/settings`,
+    // 画面都定好了，只差声音的，直接到那一块。
+    to: ({ workId, summary }) =>
+      summary &&
+      summary.voices.missing > 0 &&
+      summary.references.approved === summary.references.total
+        ? voicesPath(workId)
+        : `/works/${workId}/settings`,
     owns: /^\/(works\/[^/]+\/(settings|characters|locations)|characters|looks|locations)(\/|$)/,
     locked: needsConfirm,
     mark: ({ summary }) => {
       if (!summary || summary.references.total === 0) return null;
       const { approved, total } = summary.references;
-      return approved === total
+      const { missing } = summary.voices;
+      const lacks = [
+        ...(approved < total ? [`还有 ${total - approved} 个没定稿`] : []),
+        ...(missing > 0 ? [`还差 ${missing} 个人的音色`] : []),
+      ];
+      return lacks.length === 0
         ? { kind: 'done', text: '都已定稿' }
-        : { kind: 'todo', text: `还有 ${total - approved} 个没定稿` };
+        : { kind: 'todo', text: lacks.join('，') };
     },
   },
   {

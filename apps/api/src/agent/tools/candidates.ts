@@ -49,7 +49,7 @@ export const candidateTools: Tool[] = [
     name: 'view_candidates',
     title: '看候选的画面',
     description:
-      '把定稿和几个候选拼成一张图给你看，每一格上面写着是第几个：填 shotId 看镜头的视频候选，每个取几帧；填 lookId 或 locationId 看出好的图；填 sceneId 看这一场的开场图，numbers 写镜头的编号；再填 plate 就看那一面空景的候选，numbers 写候选的编号。对照定稿看脸、头发、衣服、人数、左右和手，再说哪里不像，推荐一个。和主人说的时候用格子里写的编号，网页上也是它。你可能看错，要告诉主人自己再看一眼。',
+      '把定稿和几个候选拼成一张图给你看，每一格上面写着是第几个：填 shotId 看镜头的视频候选，每个取几帧；填 lookId 或 locationId 看出好的图；填 sceneId 看这一场的开场图，numbers 写镜头的编号；再填 plate 就看那一面空景的候选，numbers 写候选的编号。对照定稿看脸、头发、衣服、人数、左右和手，再说哪里不像，推荐一个。和主人说时用格子里写的编号，网页上也是它。你可能看错，要告诉主人自己再看一眼。',
     input: z.strictObject({
       shotId: z.uuid().optional(),
       sceneId: z.uuid().optional(),

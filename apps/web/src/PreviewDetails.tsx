@@ -1,7 +1,7 @@
 import type { NameReplacement, SegmentPreview, VideoRequest } from '@green-fruit/shared';
 import { Link } from 'react-router';
 import { JumpButton } from './JumpButton.tsx';
-import { writeSoundPath } from './links.ts';
+import { voicesPath, writeSoundPath } from './links.ts';
 import { Notice } from './ui/Notice.tsx';
 
 /** 还要解决的问题、提醒、换掉的角色名，以及将要发给视频模型的提示词和素材。 */
@@ -72,7 +72,6 @@ export function ProblemList({
 const PAGES = {
   look: { path: 'looks', text: '去看造型' },
   location: { path: 'locations', text: '去看地点' },
-  character: { path: 'characters', text: '去做标准音' },
 };
 
 /** 要去别处处理的，后面带上去那里的入口。 */
@@ -94,6 +93,8 @@ function WithLink({
         <JumpButton to="previz">去看白模</JumpButton>
       ) : link.kind === 'english' ? (
         <Link to={writeSoundPath(link.id)}>去写英文</Link>
+      ) : link.kind === 'voice' ? (
+        <Link to={voicesPath(link.id)}>去给角色定音色</Link>
       ) : link.kind === 'speech' && (shotId === undefined || link.id === shotId) ? (
         <JumpButton to="speech">去看配音</JumpButton>
       ) : link.kind === 'speech' ? (

@@ -53,6 +53,13 @@ export const comparePath = (workId: string, episodeId: string, to?: string) =>
 /** 去设置某一类模型，设置好之后能回到 from。只有管理员能打开。能回哪些页面见 returnPath。 */
 export const modelSettingsPath = (kind: ModelKind, from: string) => `/models/${kind}?from=${from}`;
 
+/** 设定页上“角色的声音”那一块，和里面一个人的那一行。 */
+export const VOICES_ID = 'voices';
+export const voiceRowId = ({ characterId }: { characterId: string }) => `voice-${characterId}`;
+/** 去给角色定音色，写了 characterId 就停在那个人的一行。 */
+export const voicesPath = (workId: string, characterId?: string) =>
+  `/works/${workId}/settings#${characterId ? voiceRowId({ characterId }) : VOICES_ID}`;
+
 type AnyReference = Pick<Reference, 'kind' | 'id'>;
 /** 造型页或地点页。 */
 export const referencePath = ({ kind, id }: AnyReference) =>
@@ -153,6 +160,8 @@ export function todoPath(todo: HomeTodo): string | null {
       if (!only || others.length > 0) return `/works/${workId}/settings`;
       return referencePath(only);
     }
+    case 'voices':
+      return voicesPath(workId);
   }
 }
 
@@ -168,6 +177,8 @@ export function agentPath(target: AgentTarget): string {
       return scriptPath(target.workId, target.scriptEpisodeId);
     case 'settings':
       return `/works/${target.workId}/settings`;
+    case 'voices':
+      return voicesPath(target.workId);
     case 'character':
       return `/characters/${target.id}`;
     case 'look':
@@ -199,6 +210,8 @@ export function batchReasonPath({ place, shotId }: BatchReason, from: string): s
       return `/locations/${place.id}`;
     case 'character':
       return `/characters/${place.id}`;
+    case 'voice':
+      return voicesPath(place.id ?? '');
     case 'models':
       return modelSettingsPath('video', from);
     case 'job':

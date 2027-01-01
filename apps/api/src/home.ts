@@ -34,6 +34,7 @@ import { type Kysely, sql } from 'kysely';
 import { describeWhat, isFreeApproval } from './agent/approval-items.ts';
 import { anyOf } from './any-of.ts';
 import { attentionOf } from './attention.ts';
+import { readMissingVoices } from './character-voices.ts';
 import { type Failure, listFailures, stillFails } from './failures.ts';
 import { readEpisodeProgressIn } from './progress.ts';
 import { readSegments } from './segments.ts';
@@ -681,6 +682,7 @@ async function readTodos(
   },
 ): Promise<HomeTodo[]> {
   const unapproved = await readUnapproved(db);
+  const voices = await readMissingVoices(db);
   const jobsOf = Map.groupBy(unfinished, (job) => job.work_id);
   const episodesOf = Map.groupBy(episodes, (episode) => episode.work_id);
   const shotsOf = Map.groupBy(shots, (shot) => shot.episode_id);
@@ -752,6 +754,7 @@ async function readTodos(
       });
     };
     const blocking = unapproved.get(id);
+    const silent = voices.get(id);
     return [
       ...ATTENTIONS.map(waitingFor),
       (approvals.get(id) ?? []).map(
@@ -773,6 +776,7 @@ async function readTodos(
       waiting('to_select'),
       waiting('expired'),
       blocking ? [{ work, kind: 'unapproved', ...blocking } satisfies HomeTodo] : [],
+      silent ? [{ work, kind: 'voices', ...silent } satisfies HomeTodo] : [],
     ];
   });
   // 先按哪一类，再按作品。

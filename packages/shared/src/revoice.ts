@@ -45,8 +45,10 @@ export interface ReferenceVoiceTake {
   text: string;
   shotNumber: number | null;
 }
-export interface ReferenceVoices {
+/** 一个角色的标准音现在怎么样，不带能挑的配音。角色页和设定页用同一份。 */
+export interface VoiceState {
   characterId: string;
+  voiceId: string | null;
   /** 现在用着的。 */
   approved: ReferenceVoice | null;
   /** 刚做好、还没有定稿的。 */
@@ -54,10 +56,52 @@ export interface ReferenceVoices {
   /** 选好的音色有没有试听能用，没有时写明为什么。 */
   sample: { mediaId: string; durationMs: number } | null;
   sampleProblem: string;
-  /** 主人后来换过音色，标准音还是以前那个的。 */
+  /** 主人后来换过音色，定稿的标准音还是以前那个的。照样能用。 */
   isVoiceChanged: boolean;
+  /** 刚做好的那一段也是照以前的音色做的，不用听了。 */
+  isDraftOld: boolean;
+}
+export interface ReferenceVoices extends VoiceState {
   takes: ReferenceVoiceTake[];
 }
+/** 设定页“角色的声音”里的一个人。 */
+export interface SpeakerVoice extends VoiceState {
+  name: string;
+  /** 音色的名称。没有选为 null。 */
+  voiceName: string | null;
+  /** 几个镜头等着他的声音才能拍。照配音拍的、已经配好音的不算。 */
+  shots: number;
+  lines: number;
+}
+export interface WorkVoices {
+  /** 有镜头要照标准音说。没有时，标准音只在成片页重说台词时用得上，不做也能拍。 */
+  isNeeded: boolean;
+  /** 有台词的角色，按新建的先后。 */
+  people: SpeakerVoice[];
+}
+
+/**
+ * 一个人的标准音到哪一步了。pick：还没有选音色；audition：选了，没有能用来做标准音的试听；make：能做，还没有做；listen：做好了，
+ * 等主人听；ready：正在用；remake：换过音色，要重做，以前那一段照样用着。
+ */
+export type VoiceStep = 'pick' | 'audition' | 'make' | 'listen' | 'ready' | 'remake';
+export function voiceStepOf({
+  voiceId,
+  approved,
+  draft,
+  sample,
+  isVoiceChanged,
+  isDraftOld,
+}: VoiceState): VoiceStep {
+  if (draft && !isDraftOld) return 'listen';
+  if (approved && !isVoiceChanged) return 'ready';
+  if (voiceId === null) return 'pick';
+  if (!sample) return 'audition';
+  return approved ? 'remake' : 'make';
+}
+/** 还挡着镜头的人：要他的声音，又没有定稿的标准音。 */
+export const lacksVoice = ({ shots, approved }: Pick<SpeakerVoice, 'shots' | 'approved'>) =>
+  shots > 0 && approved === null;
 
 // ---- 自动核对 ----
 

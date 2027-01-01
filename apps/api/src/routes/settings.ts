@@ -18,6 +18,7 @@ import {
 import type { FastifyInstance } from 'fastify';
 import { type Kysely, sql } from 'kysely';
 import { z } from 'zod';
+import { readWorkVoices } from '../character-voices.ts';
 import { createOnce } from '../create-once.ts';
 import {
   characterNameTaken,
@@ -44,6 +45,7 @@ export function settingRoutes(
       work,
       characters: await readCharacters(db, { workId: work.id }),
       locations: locations.map(toSummary),
+      voices: await readWorkVoices(db, work.id),
     };
   });
 

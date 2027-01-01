@@ -6,6 +6,7 @@ import {
   TIMELINE_STATE_LABELS,
   TIMELINE_STATES,
   timelineStateOf,
+  type WorkSummary,
 } from '@green-fruit/shared';
 import {
   ChevronRight,
@@ -13,15 +14,24 @@ import {
   Clapperboard,
   FileUp,
   type LucideIcon,
+  Mic,
   UsersRound,
   Zap,
 } from 'lucide-react';
 import { Fragment } from 'react';
 import { Link } from 'react-router';
 import { BudgetMissing } from '../BudgetSummary.tsx';
-import { attentionPath, comparePath, episodeShotsPath, IMPORTING, shotPagePath } from '../links.ts';
+import {
+  attentionPath,
+  comparePath,
+  episodeShotsPath,
+  IMPORTING,
+  shotPagePath,
+  voicesPath,
+} from '../links.ts';
 import { describeShots } from '../money.ts';
 import { STATE_TONES } from '../preview/words.ts';
+import { usePlace } from '../shell/place.tsx';
 import { STAGE_LOOKS } from '../stages.ts';
 import { Badge, type Tone } from '../ui/Badge.tsx';
 import { ButtonLink } from '../ui/Button.tsx';
@@ -71,7 +81,8 @@ export function Overview({
 }) {
   const { episode } = canvas;
   const { shots } = progress;
-  const steps = nextSteps(canvas, shots, quote);
+  const voices = usePlace().summary?.voices;
+  const steps = nextSteps(canvas, shots, quote, voices);
   const counts = countStates(shots);
   // 作品归档了，没有下一步可做。
   const isLocked = useLocked(false);
@@ -193,6 +204,7 @@ export function nextSteps(
   { episode, references }: EpisodeCanvas,
   progress: readonly ShotProgress[],
   quote: FillQuote = null,
+  voices: WorkSummary['voices'] = { missing: 0, shots: 0 },
 ): NextStep[] {
   const numberOf = new Map(
     episode.scenes.flatMap(({ shots }) => shots.map(({ id, number }) => [id, number])),
@@ -273,6 +285,21 @@ export function nextSteps(
             target: { kind: firstUnapproved.kind, id: firstUnapproved.id },
             expands: false,
             path: null,
+          },
+        ]
+      : []),
+    ...(voices.missing > 0
+      ? [
+          {
+            key: 'voices',
+            icon: Mic,
+            tone: 'warn' as const,
+            text: `还差 ${voices.missing} 个人的音色没定`,
+            which: `${voices.shots} 个有台词的镜头等着`,
+            target: null,
+            expands: false,
+            path: null,
+            to: voicesPath(episode.work.id),
           },
         ]
       : []),

@@ -132,6 +132,8 @@ export interface WorkSummary {
   episodes: { id: string; title: string }[];
   /** 使用中的造型和地点里，有几个已经定稿。还没有造型的角色也算一个没做好的。 */
   references: { approved: number; total: number };
+  /** 还没有定稿的标准音、挡着镜头的人有几个，挡着几个镜头。都好了的、用不到的是 0。 */
+  voices: { missing: number; shots: number };
   /** 导入的剧本里的每一集，新导入的在前，同一份里按先后。 */
   scripts: ScriptStep[];
   budget: Budget;

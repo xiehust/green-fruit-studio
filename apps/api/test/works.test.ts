@@ -216,6 +216,7 @@ test('顶栏的摘要：集的先后、定稿进度和预算；停用的不算�
     archived: null,
     episodes: [],
     references: { approved: 0, total: 0 },
+    voices: { missing: 0, shots: 0 },
     scripts: [],
     budget: { limitCents: 30_000, spending: { simulated: none, real: none } },
     active: null,

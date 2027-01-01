@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { type VoiceDelivery, voiceDeliverySchema } from './delivery.ts';
 import type { ImageInfo } from './images.ts';
+import type { WorkVoices } from './revoice.ts';
 import { saveIdSchema, textSchema, versionSchema } from './text.ts';
 
 export const SETTING_NAME_MAX_LENGTH = 50;
@@ -205,6 +206,8 @@ export interface WorkSettings {
   work: { id: string; name: string };
   characters: Character[];
   locations: ReferenceSummary[];
+  /** 有台词的角色的声音。没有接能照标准音说的机器，或者没有人说话时是 null。 */
+  voices: WorkVoices | null;
 }
 
 export function missingPurposes(
