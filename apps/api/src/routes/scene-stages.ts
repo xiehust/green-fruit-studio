@@ -1,5 +1,5 @@
 import type { Database } from '@green-fruit/db';
-import { composeSheet, type RawImage } from '@green-fruit/media';
+import { composeSheet, type SheetTile } from '@green-fruit/media';
 import { drawStills } from '@green-fruit/previz/node';
 import {
   type ContactSheet,
@@ -43,10 +43,15 @@ export function stageRoutes(app: FastifyInstance, { db }: { db: Kysely<Database>
     const scale = TILE_SIDE / Math.max(width, height);
     const size = { width: Math.round(width * scale), height: Math.round(height * scale) };
     const drawn = await orBusy(drawStills(stillsOf(stage, shots), size, request.stopSignal));
-    const images = drawn.map((data): RawImage => ({ data, ...size }));
     const numbers = stage.infos.slice(from, from + PREVIZ_FRAMES_MAX).map(({ number }) => number);
-    const rows = Array.from({ length: Math.ceil(images.length / COLUMNS) }, (_, index) => ({
-      images: images.slice(index * COLUMNS, (index + 1) * COLUMNS),
+    const tiles = drawn.map(
+      (data, index): SheetTile => ({
+        image: { data, ...size },
+        label: `镜头 ${numbers[index]}`,
+      }),
+    );
+    const rows = Array.from({ length: Math.ceil(tiles.length / COLUMNS) }, (_, index) => ({
+      tiles: tiles.slice(index * COLUMNS, (index + 1) * COLUMNS),
       height: size.height,
     }));
     const image = await composeSheet(rows);

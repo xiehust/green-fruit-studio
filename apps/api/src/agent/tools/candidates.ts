@@ -15,7 +15,7 @@ import { numbered, requireNumber } from '../../candidate-numbers.ts';
 import { ApiError } from '../../errors.ts';
 import type { UndoDraft } from '../undo.ts';
 import { pickPicture, viewPictures, viewPlates } from './pictures.ts';
-import { cut, readTool, type Tool, writeTool } from './tool.ts';
+import { cut, readTool, TAGGED, type Tool, writeTool } from './tool.ts';
 
 const NUMBER = '网页上的编号，要和 jobId 对得上';
 
@@ -49,7 +49,7 @@ export const candidateTools: Tool[] = [
     name: 'view_candidates',
     title: '看候选的画面',
     description:
-      '把定稿和几个候选拼成一张图给你看：填 shotId 看镜头的视频候选，每个取几帧；填 lookId 或 locationId 看出好的图；填 sceneId 看这一场的开场图，numbers 写镜头的编号；再填 plate 就看那一面空景的候选，numbers 写候选的编号。对照定稿看脸、头发、衣服、人数、左右和手，再说哪里不像，推荐一个。和主人说的时候用这里写的编号，网页上也是它。你可能看错，要告诉主人自己再看一眼。',
+      '把定稿和几个候选拼成一张图给你看，每一格上面写着是第几个：填 shotId 看镜头的视频候选，每个取几帧；填 lookId 或 locationId 看出好的图；填 sceneId 看这一场的开场图，numbers 写镜头的编号；再填 plate 就看那一面空景的候选，numbers 写候选的编号。对照定稿看脸、头发、衣服、人数、左右和手，再说哪里不像，推荐一个。和主人说的时候用格子里写的编号，网页上也是它。你可能看错，要告诉主人自己再看一眼。',
     input: z.strictObject({
       shotId: z.uuid().optional(),
       sceneId: z.uuid().optional(),
@@ -73,7 +73,7 @@ export const candidateTools: Tool[] = [
         `${base}/contact-sheet${query}`,
       );
       return {
-        text: `从上到下每一行：${rows.map((row, index) => `第 ${index + 1} 行是${row}`).join('；')}。${notes.map((note) => `${note}。`).join('')}${
+        text: `从上到下：${rows.join('；')}。${TAGGED}${notes.map((note) => `${note}。`).join('')}${
           shotId
             ? '推荐一个并说明理由；主人同意之后用 choose_candidate。'
             : '推荐一个；主人同意之后用 use_image 放进图位，再用 approve_reference 定稿。'

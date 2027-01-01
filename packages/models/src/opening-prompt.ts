@@ -130,7 +130,7 @@ export function openingPrompt({
       `This is the very first moment of the shot, before the action happens. The action that will follow, only to get the mood and the faces right: ${action.trim()}`,
     note.trim() !== '' && `Also: ${note.trim()}`,
     hasOwnPlate
-      ? 'The light on the people is the light of 图1: their skin, hair and clothes take the same direction, brightness and colour of light as the place around them, with soft shadows where they touch the ground.'
+      ? 'The light on the people is the light of 图1: their skin, hair and clothes take the same direction, brightness and colour of light as the place around them, with soft shadows where they touch the ground. Under that light the hair and clothes of every person keep the colours they have in the pictures of that person; they never take on the colour of the mannequin.'
       : `The figures are lit by the same light as the place around them, with soft shadows where they touch the ground.`,
     styleOf(style.description),
     hasOwnPlate && otherLight('the description of a person, the action or the art style'),

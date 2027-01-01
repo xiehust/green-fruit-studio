@@ -11,7 +11,7 @@ import {
 import { ApiError } from '../../errors.ts';
 import type { Call } from '../call.ts';
 import type { UndoDraft } from '../undo.ts';
-import type { ToolAnswer } from './tool.ts';
+import { TAGGED, type ToolAnswer } from './tool.ts';
 
 /*
  * 空景和开场图，放在报价、提交、看候选和选用的那几个工具里：另开几个放不下。镜头用编号写。
@@ -104,12 +104,23 @@ export async function quotePictures(
   };
 }
 
-const listCandidates = (candidates: readonly Picture[]) =>
-  candidates.slice(-6).map(({ jobId, number, note, changes }) => ({
-    ...{ jobId, number },
-    ...(note ? { note } : {}),
-    ...(changes.length > 0 ? { changedSince: changes } : {}),
-  }));
+const LISTED_MAX = 6;
+/** 最新的几张，加上选中的和指名要看的：图里看得到的，这里都要有 jobId，不然看中了也选不了。 */
+const listCandidates = (
+  candidates: readonly Picture[],
+  chosen: string | null,
+  asked: readonly number[] = [],
+) =>
+  candidates
+    .filter(
+      ({ jobId, number }, index) =>
+        index >= candidates.length - LISTED_MAX || jobId === chosen || asked.includes(number),
+    )
+    .map(({ jobId, number, note, changes }) => ({
+      ...{ number, jobId },
+      ...(note ? { note } : {}),
+      ...(changes.length > 0 ? { changedSince: changes } : {}),
+    }));
 
 /** 一面空景的候选，和照着画的那一张对着看。numbers 是候选的编号。 */
 export async function viewPlates(
@@ -123,16 +134,23 @@ export async function viewPlates(
   const pictures = await call<ScenePictures>('GET', urlOf(sceneId));
   return {
     text: [
-      `${PLATE_SIDE_LABELS[side]}的空景，从上到下每一行：${sheet.rows.map((row, index) => `第 ${index + 1} 行是${row}`).join('；')}。`,
+      `${PLATE_SIDE_LABELS[side]}的空景，从上到下：${sheet.rows.join('；')}。${TAGGED}`,
       ...sheet.notes.map((note) => `${note}。`),
-      '看里面有没有留下人，光线和天色是不是这一场要的，地方和第 1 行是不是同一个；推荐一张并说明理由，主人同意之后用 choose_candidate 的 pictures，填 plate。选好之后，这一场的开场图光线都照它。',
+      '看里面有没有留下人，光线和天色是不是这一场要的，地方和照着画的那张是不是同一个；推荐一张并说明理由，主人同意之后用 choose_candidate 的 pictures，填 plate。选好之后，这一场的开场图光线都照它。',
     ].join(''),
-    data: { plates: pictures.plates.filter((one) => one.side === side).map(describePlate) },
+    data: {
+      plates: pictures.plates
+        .filter((one) => one.side === side)
+        .map((one) => describePlate(one, numbers)),
+    },
     image: { contentType: sheet.contentType, base64: sheet.base64 },
   };
 }
-const describePlate = ({ side, current, chosen, candidates, changes }: ScenePlate) => ({
-  ...{ side, chosen, candidates: listCandidates(candidates) },
+const describePlate = (
+  { side, current, chosen, candidates, changes }: ScenePlate,
+  asked?: readonly number[],
+) => ({
+  ...{ side, chosen, candidates: listCandidates(candidates, chosen, asked) },
   ...(current?.isLocation ? { using: '地点的定稿图' } : {}),
   ...(changes.length > 0 ? { changedSinceChosen: changes } : {}),
 });
@@ -154,7 +172,8 @@ export async function viewPictures(
   const more = stage.infos.filter(({ number }) => !shown.includes(number));
   return {
     text: [
-      `从上到下每一行：${sheet.rows.map((row, index) => `第 ${index + 1} 行是${row}`).join('；')}。`,
+      `从上到下：${sheet.rows.join('；')}。${TAGGED}`,
+      ...sheet.notes.map((note) => `${note}。`),
       '对照站位图看人数、左右、大小、朝向和手，再上下几行对着看，接不接得上；推荐一张并说明理由，主人同意之后用 choose_candidate 的 pictures。',
       more.length > 0 &&
         `还有镜头 ${more.map(({ number }) => number).join('、')}，numbers 写它们再看。`,
@@ -170,12 +189,12 @@ export async function viewPictures(
         if (!shown.includes(number)) return [];
         return [
           {
-            ...{ number, chosen, candidates: listCandidates(candidates) },
+            ...{ number, chosen, candidates: listCandidates(candidates, chosen) },
             ...(changes.length > 0 ? { changedSinceChosen: changes } : {}),
           },
         ];
       }),
-      plates: pictures.plates.map(describePlate),
+      plates: pictures.plates.map((one) => describePlate(one)),
     },
     image: { contentType: sheet.contentType, base64: sheet.base64 },
   };

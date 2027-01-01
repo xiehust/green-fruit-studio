@@ -73,6 +73,8 @@ test('用这一场自己的空景时，光线和天色只照它：定稿图的�
   expect(own).toContain('图1 alone decides the light: keep its sky, weather, time of day');
   expect(own).toContain('take nothing of its background, its light or its colour cast');
   expect(own).toContain('The light on the people is the light of 图1');
+  expect(own).toContain('keep the colours they have in the pictures of that person');
+  expect(usual).not.toContain('keep the colours they have');
   // 写在画风后面，说的才是它。
   expect(own.indexOf('ignore that and follow 图1')).toBeGreaterThan(own.indexOf('阴天柔光'));
   expect(openingPrompt({ ...wish, people: [], hasOwnPlate: true })).toContain('follow 图1');

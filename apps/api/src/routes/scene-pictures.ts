@@ -6,6 +6,7 @@ import { encodeTrack, stageTrack } from '@green-fruit/previz';
 import { drawStills } from '@green-fruit/previz/node';
 import {
   type ContactSheet,
+  type Picture,
   PLATE_SIDE_LABELS,
   PLATE_SIDES,
   type PlateSide,
@@ -90,7 +91,7 @@ export function scenePictureRoutes(
     return readScenePictures(db, runtime, id);
   });
 
-  /** 一个镜头一行：站位图，再是出好的几张，选中的和最新的。给 agent 对照着看。 */
+  /** 一个镜头一行：站位图，再是出好的几张，选中的和最新的，照编号排。给 agent 对照着看。 */
   app.get(`${url}/contact-sheet`, async (request): Promise<ContactSheet> => {
     const { id } = idParamsSchema.parse(request.params);
     const { numbers, plate: side } = sheetQuerySchema.parse(request.query);
@@ -119,7 +120,7 @@ export function scenePictureRoutes(
       ),
     );
     const rows = await Promise.all(
-      shown.map(async ({ opening }, index) => {
+      shown.map(async ({ info, opening }, index) => {
         const drawn = { data: figures[index] as Uint8Array, ...size };
         const { plate, candidates, chosen } = opening;
         const isCutout = shown.every((one) => one.opening.plate !== null);
@@ -130,32 +131,49 @@ export function scenePictureRoutes(
         const picked = candidates.filter(({ jobId }) => jobId === chosen);
         const latest = candidates
           .filter(({ jobId }) => jobId !== chosen)
-          .slice(-(SHOWN_MAX - picked.length))
-          .toReversed();
-        const own = [...picked, ...latest];
+          .slice(-(SHOWN_MAX - picked.length));
+        const own = [...picked, ...latest].sort((a, b) => a.number - b.number);
+        const where = `镜头 ${info.number}`;
+        const made = own.map(async ({ mediaId, number }) => ({
+          image: await readAll(media, mediaId),
+          label: `${where} · 第 ${number} 张`,
+        }));
         return {
-          images: [still, ...(await Promise.all(own.map((one) => readAll(media, one.mediaId))))],
+          tiles: [{ image: still, label: `${where} · 站位图` }, ...(await Promise.all(made))],
           candidates: own,
         };
       }),
     );
-    const image = await composeSheet(rows.map(({ images }) => ({ images, height: size.height })));
+    const image = await composeSheet(rows.map(({ tiles }) => ({ tiles, height: size.height })));
     return {
       contentType: 'image/jpeg',
       base64: image.toString('base64'),
       rows: rows.map(({ candidates }, index) => {
         const { info, opening } = shown[index] as (typeof shown)[number];
-        const list = candidates.map(
-          ({ number, jobId, changes }) =>
-            `第 ${number} 张${jobId === opening.chosen ? '（选中的）' : ''}${changes.length > 0 ? '（之后改过）' : ''}`,
-        );
-        return `镜头 ${info.number}：站位图${list.length > 0 ? `、${list.join('、')}` : '，还没有出开场图'}`;
+        const list = candidates.map((one) => describePicture(one, opening.chosen));
+        return list.length > 0
+          ? `镜头 ${info.number}，从左到右：站位图、${list.join('、')}`
+          : `镜头 ${info.number}：只有站位图，还没有出开场图`;
       }),
-      notes:
-        wanted.length > shown.length ? [`一次最多看 ${ROWS_MAX} 个镜头，别的写 numbers 再看`] : [],
+      notes: [
+        ...(wanted.length > shown.length
+          ? [`一次最多看 ${ROWS_MAX} 个镜头，别的写 numbers 再看`]
+          : []),
+        ...rows.flatMap(({ candidates }, index) => {
+          const { info, opening } = shown[index] as (typeof shown)[number];
+          const left = opening.candidates.filter((one) => !candidates.includes(one));
+          if (left.length === 0) return [];
+          const numbers = left.map(({ number }) => number).join('、');
+          return [`镜头 ${info.number} 还有第 ${numbers} 张没有放进来，请主人在舞台页上看`];
+        }),
+      ],
     };
   });
 }
+
+/** 一张候选怎么说。编号和格子里写的一样，旁边就是选它时要填的 jobId。 */
+const describePicture = ({ number, jobId, changes }: Picture, chosen: string | null) =>
+  `第 ${number} 张（jobId ${jobId}${jobId === chosen ? '，选中的' : ''}${changes.length > 0 ? '，之后改过' : ''}）`;
 
 const PLATE_HEIGHT = 360;
 /** 一面空景的候选，一张一行。最上面是照着画的那一张，看得出地方变没变。 */
@@ -188,15 +206,24 @@ async function plateSheet(
   const from = (now.get(side) as PlateBasis | null)?.from;
   const rows = [
     ...(from
-      ? [{ mediaId: from, label: side === 'front' ? '地点的定稿图' : '现在用的正面空景' }]
+      ? [side === 'front' ? '地点的定稿图' : '现在用的正面空景'].map((name) => ({
+          ...{ mediaId: from, tag: name, label: `${name}（照着它画的）` },
+        }))
       : []),
-    ...shown.map(({ mediaId, number, jobId, changes }) => ({
-      mediaId,
-      label: `第 ${number} 张${jobId === plate?.chosen ? '（选中的）' : ''}${changes.length > 0 ? '（之后改过）' : ''}`,
+    ...shown.map((one) => ({
+      mediaId: one.mediaId,
+      tag: `第 ${one.number} 张`,
+      label: describePicture(one, plate?.chosen ?? null),
     })),
   ];
-  const images = await Promise.all(rows.map(({ mediaId }) => readAll(media, mediaId)));
-  const image = await composeSheet(images.map((one) => ({ images: [one], height: PLATE_HEIGHT })));
+  const image = await composeSheet(
+    await Promise.all(
+      rows.map(async ({ mediaId, tag }) => ({
+        tiles: [{ image: await readAll(media, mediaId), label: tag }],
+        height: PLATE_HEIGHT,
+      })),
+    ),
+  );
   const others = candidates.filter((one) => !shown.includes(one)).map(({ number }) => number);
   return {
     contentType: 'image/jpeg',

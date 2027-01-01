@@ -508,8 +508,10 @@ test('agent：报价、提一份、主人批准才出；对照着看；主人说
   expect(machine.drawn[0]?.prompt).toContain('Also: 衣服不要反光');
 
   const seen = await agent.use('view_candidates', { sceneId: story.scene.id, numbers: [1, 2] });
-  expect(seen.text).toContain('第 1 行是镜头 1：站位图、第 1 张');
   expect(seen.data.openings).toHaveLength(2);
+  expect(seen.text).toContain(
+    `从上到下：镜头 1，从左到右：站位图、第 1 张（jobId ${seen.data.openings[0].candidates[0].jobId}）`,
+  );
   expect((await sharp(seen.image ?? Buffer.alloc(0)).metadata()).width).toBeGreaterThan(400);
   const [own] = seen.data.openings;
   const { jobId, number } = own.candidates[0];
@@ -575,12 +577,15 @@ test('选了这一场自己的空景：送去的只有它和人的定稿，地�
   const all = await agent.use('view_candidates', { sceneId });
   expect(all.text).toContain('空景的候选不在这张图里，再填 plate（front）看');
   const seen = await agent.use('view_candidates', { sceneId, plate: 'front' });
-  expect(seen.text).toContain('第 1 行是地点的定稿图；第 2 行是第 1 张；第 3 行是第 2 张');
+  const ids = seen.data.plates[0].candidates.map((own: { jobId: string }) => own.jobId);
+  expect(seen.text).toContain(
+    `从上到下：地点的定稿图（照着它画的）；第 1 张（jobId ${ids[0]}）；第 2 张（jobId ${ids[1]}）`,
+  );
   expect(seen.data.plates).toMatchObject([{ side: 'front', using: '地点的定稿图' }]);
   const { height } = await sharp(seen.image ?? Buffer.alloc(0)).metadata();
   expect(height).toBeGreaterThan(3 * 360);
   const one = await agent.use('view_candidates', { sceneId, plate: 'front', numbers: [2] });
-  expect(one.text).toContain('第 2 行是第 2 张。还有第 1 张，numbers 写它们再看');
+  expect(one.text).toMatch(/；第 2 张（jobId [^）]+）。.*还有第 1 张，numbers 写它们再看/);
   for (const wrong of [
     { sceneId, plate: 'front', numbers: [9] },
     { sceneId, plate: 'back' },
@@ -614,6 +619,45 @@ test('选了这一场自己的空景：送去的只有它和人的定稿，地�
   await draw(story, { plate: 'back' });
   await settled(story);
   expect(machine.drawn[0]?.prompt).not.toContain('阴天');
+});
+
+test('看得到的都选得了：空景出了 8 张，指名看最前面两张，也给 jobId；开场图和空景都照编号从小到大排', async () => {
+  const story = await tell();
+  const sceneId = story.scene.id;
+  await connect();
+  await start();
+  for (let round = 0; round < 2; round += 1) {
+    await draw(story, { plate: 'front', count: 4 });
+    await settled(story);
+  }
+  const agent = await connectAgent(studio);
+  const numbersOf = (list: { number: number }[]) => list.map(({ number }) => number);
+  const seen = await agent.use('view_candidates', { sceneId, plate: 'front', numbers: [2, 1] });
+  const plates = seen.data.plates[0].candidates;
+  expect(numbersOf(plates)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+  expect(seen.text).toMatch(
+    new RegExp(`第 1 张（jobId ${plates[0].jobId}）；第 2 张（jobId ${plates[1].jobId}）`),
+  );
+  expect(seen.text).toContain('以每一格上面写着的为准');
+  await agent.use('choose_candidate', {
+    pictures: [{ sceneId, plate: 'front', jobId: plates[0].jobId, number: 1 }],
+    owner_words: '用第一张',
+  });
+  // 没有指名时，选中的旧的那张也在图里，所以数据里也有。
+  const usual = await agent.use('view_candidates', { sceneId, plate: 'front' });
+  expect(usual.text).toContain(`第 1 张（jobId ${plates[0].jobId}，选中的）；第 6 张`);
+  expect(numbersOf(usual.data.plates[0].candidates)).toEqual([1, 3, 4, 5, 6, 7, 8]);
+
+  await draw(story, { shots: [0], count: 4 });
+  await settled(story);
+  const opened = await agent.use('view_candidates', { sceneId, numbers: [1] });
+  const own = opened.data.openings[0].candidates;
+  expect(numbersOf(own)).toEqual([1, 2, 3, 4]);
+  expect(opened.text).toMatch(
+    new RegExp(`从左到右：站位图、第 2 张（jobId ${own[1].jobId}）、第 3 张.*、第 4 张`),
+  );
+  expect(opened.text).toContain('镜头 1 还有第 1 张没有放进来');
+  await agent.leave();
 });
 
 test('没有接上机器时，agent 得到同样的说明；写错编号、两样一起写的都不做', async () => {

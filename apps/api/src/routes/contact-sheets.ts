@@ -1,5 +1,11 @@
 import type { Database } from '@green-fruit/db';
-import { composeSheet, createThumbnails, type MediaStore, type SheetRow } from '@green-fruit/media';
+import {
+  composeSheet,
+  createThumbnails,
+  type MediaStore,
+  type SheetRow,
+  type SheetTile,
+} from '@green-fruit/media';
 import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   type Candidate,
@@ -77,20 +83,20 @@ export function contactSheetRoutes(
           .map(({ id, purpose }) => ({
             id,
             label: `${kind === 'look' ? `${characterName}·` : ''}${name} ${IMAGE_PURPOSE_LABELS[purpose]}`,
+            tag: `定稿·${(kind === 'look' ? characterName : name)?.slice(0, 6) ?? ''} ${IMAGE_PURPOSE_LABELS[purpose]}`,
           })),
       )
       .slice(0, REFERENCES_MAX);
     const rows: Row[] = [];
     const references = await readRow(
-      pictures.map(
-        ({ id }) =>
-          () =>
-            frame(id, 'image/png', 0, 320),
-      ),
+      pictures.map(({ id, tag }) => ({
+        label: tag,
+        read: () => frame(id, 'image/png', 0, 320),
+      })),
     );
     if (references) {
       const label = `定稿，从左到右：${pictures.map((one) => one.label).join('、')}`;
-      rows.push({ images: references, height: REFERENCE_HEIGHT, label });
+      rows.push({ tiles: references, height: REFERENCE_HEIGHT, label });
     } else if (pictures.length > 0) notes.push('定稿的图读不出来，没有放进来');
     for (const [number, candidate] of chosen) {
       // 说明里有台词的原文，不能放进给 agent 的文字里，所以只说去哪里看。
@@ -99,14 +105,19 @@ export function contactSheetRoutes(
       }
       const times = timesOf(candidate, shot.id);
       const { mediaId, contentType } = candidate.result;
-      const images = await readRow(times.map((at) => () => frame(mediaId, contentType, at, 320)));
-      if (!images) {
+      const tiles = await readRow(
+        times.map((at) => ({
+          label: `候选 ${number} · ${(at / 1000).toFixed(1)} 秒`,
+          read: () => frame(mediaId, contentType, at, 320),
+        })),
+      );
+      if (!tiles) {
         notes.push(unreadable(number));
         continue;
       }
       const seconds = times.map((at) => `${(at / 1000).toFixed(1)} 秒`).join('、');
       rows.push({
-        images,
+        tiles,
         height: FRAME_HEIGHT,
         label: `候选 ${number}（jobId ${candidate.jobId}），从左到右是 ${seconds} 的画面`,
       });
@@ -126,26 +137,26 @@ export function contactSheetRoutes(
       const { chosen, notes } = pick(candidates, numbers);
       const rows: Row[] = [];
       const placed = await readRow(
-        reference.images.map(
-          ({ id }) =>
-            () =>
-              frame(id, 'image/png', 0, 320),
-        ),
+        reference.images.map(({ id, purpose }) => ({
+          label: `现在的·${IMAGE_PURPOSE_LABELS[purpose]}`,
+          read: () => frame(id, 'image/png', 0, 320),
+        })),
       );
       if (placed) {
         const purposes: ImagePurpose[] = reference.images.map(({ purpose }) => purpose);
         const label = `现在用着的图，从左到右：${purposes.map((purpose) => IMAGE_PURPOSE_LABELS[purpose]).join('、')}`;
-        rows.push({ images: placed, height: REFERENCE_HEIGHT, label });
+        rows.push({ tiles: placed, height: REFERENCE_HEIGHT, label });
       } else if (reference.images.length > 0) notes.push('现在用着的图读不出来，没有放进来');
       for (const [number, { image, jobId, target }] of chosen) {
         const what = target === 'sheet' ? '一张三视图：正面、侧面、脸部特写' : '一张';
-        const images = await readRow([() => frame(image.id, image.contentType, 0, 640)]);
-        if (!images) {
+        const read = () => frame(image.id, image.contentType, 0, 640);
+        const tiles = await readRow([{ label: `候选 ${number}`, read }]);
+        if (!tiles) {
           notes.push(unreadable(number));
           continue;
         }
         const label = `候选 ${number}（jobId ${jobId}），${what}`;
-        rows.push({ images, height: IMAGE_HEIGHT, label });
+        rows.push({ tiles, height: IMAGE_HEIGHT, label });
       }
       return toSheet(rows, notes);
     });
@@ -157,18 +168,18 @@ const unreadable = (number: number) => `候选 ${number} 的画面读不出来�
 
 /** 一行里的几张图。有一张读不出来，这一行就不放，免得对错位置。 */
 async function readRow(
-  readers: readonly (() => Promise<Awaited<SheetRow['images'][number]> | null>)[],
-): Promise<SheetRow['images'][number][] | null> {
-  const images: SheetRow['images'][number][] = [];
-  for (const read of readers) {
+  wanted: readonly { label: string; read: () => Promise<SheetTile['image'] | null> }[],
+): Promise<SheetTile[] | null> {
+  const tiles: SheetTile[] = [];
+  for (const { label, read } of wanted) {
     const image = await read();
     if (!image) return null;
-    images.push(image);
+    tiles.push({ image, label });
   }
-  return images.length > 0 ? images : null;
+  return tiles.length > 0 ? tiles : null;
 }
 
-/** 候选都是新的在前，编号按生成的先后，和网页上一样。 */
+/** 挑哪几个来看。编号按生成的先后，放的先后也照它，和网页、给 agent 的数据都一样。 */
 function pick<T extends { jobId: string }>(
   all: readonly T[],
   wanted: readonly number[] | undefined,
@@ -182,12 +193,16 @@ function pick<T extends { jobId: string }>(
         return found;
       })
     : list.slice(0, CANDIDATES_MAX);
-  const others = list.filter((one) => !chosen.includes(one)).map(([number]) => number);
+  const others = list
+    .filter((one) => !chosen.includes(one))
+    .map(([number]) => number)
+    .toReversed();
   const notes =
     others.length > 0
       ? [`还有 ${others.length} 个没有放进来：候选 ${others.slice(0, 20).join('、')}`]
       : [];
-  return { chosen, notes };
+  // 同一个写了两遍的只放一次。
+  return { chosen: [...new Set(chosen)].sort(([a], [b]) => a - b), notes };
 }
 
 /** 这个镜头在视频里的那一截，头尾各让开一点，平均取几帧。 */
