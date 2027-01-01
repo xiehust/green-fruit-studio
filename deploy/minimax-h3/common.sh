@@ -12,7 +12,7 @@ pair)  # two 96 GB cards: images and fast video, or full video
   NAME=green-fruit-h3 REGION=ca-central-1 INSTANCE_TYPE=g7e.12xlarge MAX_PRICE=8 MODE=draft
   MODELS="FastH3-VAE FastH3-Omni H3-Image H3" CACHES=hfcache.tar ;;
 video) # eight 141 GB cards: several video servers behind one port
-  NAME=green-fruit-h3-video REGION=ap-northeast-1 INSTANCE_TYPE=p5en.48xlarge MAX_PRICE=40 MODE="${H3_MODE:-full2:4}"
+  NAME=green-fruit-h3-video REGION=ap-northeast-1 INSTANCE_TYPE=p5en.48xlarge MAX_PRICE=40 MODE="${H3_MODE:-full4:2}"
   MODELS=H3 CACHES= ;;
 image) # one 96 GB card: images only
   NAME=green-fruit-h3-image REGION=ca-central-1 INSTANCE_TYPE=g7e.4xlarge MAX_PRICE=4 MODE=image
@@ -61,14 +61,16 @@ assert_licensed() {
     echo "the H3 license does not cover $REGION" >&2; exit 1 ;;
   esac
 }
-# "full2:3 fast:2" and so on; what each means is in serve.sh
+# "full2:3 fast:2", "full4:2 lora" and so on; what each means is in serve.sh
 assert_mode() {
   local one cards=0
   for one in $1; do
-    [[ $one =~ ^(full4|full4tp|full2|fast):([0-9])$ ]] || { echo "not understood: $one; write for example full2:4, full4:2 or 'full2:3 fast:2'" >&2; exit 1; }
+    [ "$one" != lora ] || continue
+    [[ $one =~ ^(full4|full4tp|full2|fast):([0-9])$ ]] || { echo "not understood: $one; write for example full4:2, full2:4 or 'full2:3 fast:2'" >&2; exit 1; }
     case "${BASH_REMATCH[1]}" in fast) cards=$((cards + BASH_REMATCH[2]));; full2) cards=$((cards + 2 * BASH_REMATCH[2]));; *) cards=$((cards + 4 * BASH_REMATCH[2]));; esac
   done
   [ $cards -ge 1 ] && [ $cards -le 8 ] || { echo "'$1' needs $cards cards; there are 8" >&2; exit 1; }
+  [[ " $1 " != *" lora "* || $1 =~ full[24a-z]*:[1-9] ]] || { echo "lora is for full H3 only" >&2; exit 1; }
 }
 # What the machine may do in the bucket: read its own scripts, read and first store the models it uses.
 role_policy() {

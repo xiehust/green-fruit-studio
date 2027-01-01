@@ -7,8 +7,10 @@
 #   full4:N    N servers of full H3, 4 cards each, attention sequence split 4 ways
 #   full4tp:N  N servers of full H3, 4 cards each, weights split 2 ways and sequence 2 ways
 #   fast:N     N servers of FastH3 Omni, 1 card each
+# "lora" after final or pool starts full H3 ready for the lora field of a request. Nothing is loaded
+# until a request names a file under /m, which is $D/m here. See the README.
 D=/opt/dlami/nvme
-extra=()
+extra=() lora=()
 run() {
   name=$1 cards=$2; shift 2
   docker run -d --name "$name" --gpus "\"device=$cards\"" --network host --shm-size=32g --ulimit memlock=-1:-1 \
@@ -21,18 +23,20 @@ image() { run h3-image 0 /m/H3-Image --omni --num-gpus 1 --diffusion-offload-con
 full() {
   run "$1" "$2" /m/H3/Ref2VA --omni --trust-remote-code --num-gpus "$4" --tensor-parallel-size "$5" --usp "$6" --ring 1 \
     --text-encoder-tp-size "$4" --vae-patch-parallel-size "$4" --vae-parallel-mode tile --vae-use-tiling \
-    --diffusion-attention-backend CUDNN_ATTN --host 127.0.0.1 --port "$3"
+    --diffusion-attention-backend CUDNN_ATTN "${lora[@]}" --host 127.0.0.1 --port "$3"
 }
 
 # pool full4:1 full2:1 fast:2
 pool() {
   local full4=0 full4tp=0 full2=0 fast=0 one total cards card=0 number=0
   for one in "$@"; do
+    if [ "$one" = lora ]; then lora=(--lora-backend peft); continue; fi
     [[ $one =~ ^(full4|full4tp|full2|fast):([0-9])$ ]] || { echo "not understood: $one" >&2; return 1; }
     printf -v "${BASH_REMATCH[1]}" %s "${BASH_REMATCH[2]}"
   done
   total=$((4 * (full4 + full4tp) + 2 * full2 + fast)); cards=$(nvidia-smi -L | wc -l)
   [ $total -ge 1 ] && [ $total -le "$cards" ] || { echo "needs $total cards, this machine has $cards" >&2; return 1; }
+  [ ${#lora[@]} = 0 ] || [ $((full4 + full4tp + full2)) -gt 0 ] || { echo "lora is for full H3 only" >&2; return 1; }
   # fetched while the old servers still run, and only when it is not here yet
   if [ $fast -gt 0 ]; then
     # shellcheck source-path=SCRIPTDIR source=fetch.sh
@@ -68,13 +72,15 @@ pool() {
     /usr/bin/python3 -I /opt/h3/dispatch.py --port 8002 "${servers[@]}"
 }
 
-case ${1:-} in draft|final|image|pool|stop) ;; *) echo "usage: serve.sh draft|final|image|stop, or serve.sh pool full2:4" >&2; exit 1;; esac
+case ${1:-} in draft|final|image|pool|stop) ;; *) echo "usage: serve.sh draft|final [lora]|image|stop, or serve.sh pool full4:2 [lora]" >&2; exit 1;; esac
 if [ "$1" = pool ]; then shift; pool "$@"; exit; fi
 docker rm -f h3-image h3-video >/dev/null 2>&1
 case $1 in
 draft)
   image
   run h3-video 1 /m/FastH3-Omni --omni --config /cfg/fast.yaml --host 127.0.0.1 --port 8002 ;;
-final) full h3-video 0,1 8002 2 2 1 ;;
+final)
+  [ "${2:-}" != lora ] || lora=(--lora-backend peft)
+  full h3-video 0,1 8002 2 2 1 ;;
 image) image ;;
 esac
