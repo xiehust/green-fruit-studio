@@ -12,15 +12,14 @@ tell whether a song is good.
 """
 
 import argparse
-import difflib
 import importlib.util
 import json
-import re
 import shutil
 from pathlib import Path
 
+from ears import RATE, Ears, characters, differences, lines_of, tempo
+
 HERE = Path(__file__).resolve().parent
-RATE = 48000
 
 
 def music_check():
@@ -29,58 +28,6 @@ def music_check():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
-
-
-# --- words
-
-
-def lines_of(lyrics):
-    """[(section, line)]"""
-    section, found = "", []
-    for line in map(str.strip, lyrics.splitlines()):
-        if tag := re.fullmatch(r"\[([^\]]*)\]", line):
-            section = tag.group(1)
-        elif line:
-            found.append((section, line))
-    return found
-
-
-def characters(text):
-    return re.findall(r"[\u4e00-\u9fff]|[A-Za-z']+", text)
-
-
-def sounds(text_characters):
-    """Written differently but pronounced the same counts as the same; so do pairs the programs mix up in singing."""
-    from pypinyin import lazy_pinyin
-
-    plain = []
-    for one in text_characters:
-        sound = lazy_pinyin(one)[0].lower()
-        sound = re.sub(r"^(zh|ch|sh)", lambda m: m.group()[0], sound)
-        plain.append(re.sub(r"ng$", "n", sound))
-    return plain
-
-
-def differences(wanted, heard):
-    """[{kind, at, wanted, heard}]; at counts the characters of the lyrics."""
-    found = []
-    for kind, a, b, c, d in difflib.SequenceMatcher(None, sounds(wanted), sounds(heard), autojunk=False).get_opcodes():
-        if kind != "equal":
-            found.append({"kind": {"delete": "漏", "insert": "多", "replace": "不同"}[kind], "at": a, "wanted": "".join(wanted[a:b]), "heard": "".join(heard[c:d])})
-    return found
-
-
-def spelled(letters):
-    """Pinyin as the aligner would hear it: it does not tell z, zh, c, ch, s, sh, q, j and x apart in singing, nor n and ng."""
-    return re.sub(r"(?<=[aeiou])(ng|n)", "n", re.sub(r"zh|ch|sh|[zcsqjx]", "s", letters))
-
-
-def clearness(text, letters):
-    """0 to 1: how much of a line can be read from the sound alone, without guessing from what would make sense."""
-    from pypinyin import lazy_pinyin
-
-    wanted = spelled("".join(lazy_pinyin("".join(characters(text)))).lower())
-    return round(difflib.SequenceMatcher(None, wanted, spelled(letters), autojunk=False).ratio(), 2)
 
 
 # --- judging
@@ -112,108 +59,7 @@ def judge(one):
     return notes
 
 
-def tempo(beats):
-    """(BPM, how uneven the beats are in ms)"""
-    import numpy as np
-
-    steps = np.diff(beats)
-    middle = float(np.median(steps))
-    steady = steps[np.abs(steps - middle) < 0.2 * middle]
-    return round(60 / float(steady.mean()), 1), round(float(steady.std()) * 1000)
-
-
 # --- measuring
-
-
-class Ears:
-    """Loads every model once. They are kept where Hugging Face and torch keep theirs."""
-
-    def __init__(self, threads):
-        import torch
-        from beat_this.inference import Audio2Beats
-        from demucs.pretrained import get_model
-        from qwen_asr import Qwen3ASRModel
-        from torchaudio.pipelines import MMS_FA
-
-        torch.set_num_threads(threads)
-        self.torch = torch
-        # four models, each best at one part; only the one for the voice is needed
-        everything = get_model("htdemucs_ft")
-        self.demucs = everything.models[everything.sources.index("vocals")].eval()
-        self.qwen = Qwen3ASRModel.from_pretrained("Qwen/Qwen3-ASR-1.7B", dtype=torch.float32, device_map="cpu", max_new_tokens=1024)
-        self.aligner = MMS_FA.get_model(with_star=False).eval()
-        self.letters = MMS_FA.get_dict(star=None)
-        self.beats = Audio2Beats(checkpoint_path="final0", device="cpu", dbn=False)
-
-    def split(self, sound):
-        """The voice, and the song without it; the two add up to the song exactly."""
-        import numpy as np
-        import soxr
-        from demucs.apply import apply_model
-
-        rate = self.demucs.samplerate
-        mix = self.torch.from_numpy(soxr.resample(sound, RATE, rate).T.copy()).float()
-        middle, scale = mix.mean(), mix.std() + 1e-8
-        with self.torch.inference_mode():
-            stems = apply_model(self.demucs, ((mix - middle) / scale)[None], shifts=1, split=True, overlap=0.25, device="cpu")[0]
-        voice = soxr.resample((stems[self.demucs.sources.index("vocals")] * scale).T.numpy(), rate, RATE)
-        voice = np.pad(voice, ((0, max(0, len(sound) - len(voice))), (0, 0)))[: len(sound)].astype("f4")
-        return voice, sound - voice
-
-    def words(self, voice16):
-        return self.qwen.transcribe((voice16, 16000), language="Chinese")[0].text
-
-    def align(self, voice16, wanted):
-        """((start, end) of every character, what the sound spells from one time to another, heard twice). The text is given, so
-        this finds a place even for what is not sung."""
-        import numpy as np
-        from pypinyin import lazy_pinyin
-        from torchaudio.functional import forced_align, merge_tokens
-
-        words = [[self.letters[letter] for letter in lazy_pinyin(one)[0].lower() if letter in self.letters] for one in wanted]
-        # The model goes deaf for whole lines when it gets a song at once, and sometimes at the edges of a piece: so 20
-        # seconds at a time with 2 more around them, and once more with the pieces starting 10 seconds later.
-        frame, size, around = 320, 1000, 100
-        count = len(voice16) // frame
-
-        def listen(offset):
-            pieces = []
-            for at in [0, *range(offset or size, count, size)]:
-                end = min(count, offset if at < offset else at + size)
-                first = max(0, at - around)
-                piece = voice16[first * frame : (end + around) * frame + 80]
-                with self.torch.inference_mode():
-                    part = self.aligner(self.torch.from_numpy(np.pad(piece, (0, max(0, 400 - len(piece)))))[None])[0][0]
-                pieces.append(part[at - first : end - first])
-            return self.torch.log_softmax(self.torch.cat(pieces), -1)
-
-        both = [listen(0), listen(size // 2)]
-        length = min(map(len, both))
-        emission = self.torch.stack([one[:length] for one in both]).exp().mean(0).log()[None]
-        path, scores = forced_align(emission, self.torch.tensor([sum(words, [])]), blank=0)
-        spans = merge_tokens(path[0], scores[0].exp())
-        step = frame / 16000
-        found, i = [], 0
-        for word in words:
-            part = spans[i : i + len(word)]
-            found.append([part[0].start * step, part[-1].end * step])
-            i += len(word)
-        # Only the start of a vowel is found, so a held note goes on until the next one or until the voice is gone.
-        level = np.sqrt((voice16[: len(voice16) // frame * frame].reshape(-1, frame) ** 2).mean(1))
-        silent = level < 0.05 * np.percentile(level, 95)
-        for one, after in zip(found, [*found[1:], [len(voice16) / 16000] * 2]):
-            at = int(one[1] * 50)
-            while at < len(silent) and at / 50 < after[0] and not silent[at : at + 3].all():
-                at += 1
-            one[1] = max(one[1], min(at / 50, after[0]))
-        letters = {number: letter for letter, number in self.letters.items()}
-        best = [one.argmax(-1).tolist() for one in both]
-
-        def spell(start, end):
-            parts = [one[max(0, round(start / step) - 4) : round(end / step)] for one in best]
-            return ["".join(letters[one] for i, one in enumerate(part) if one and (i == 0 or part[i - 1] != one)) for part in parts]
-
-        return [(round(start, 3), round(end, 3)) for start, end in found], spell
 
 
 def pitch_of(voice16):
@@ -297,13 +143,7 @@ def measure(file, lyrics, ears, folder):
     wanted_lines = lines_of(lyrics)
     wanted = characters("".join(line for _, line in wanted_lines))
     heard = ears.words(voice16)
-    times, spell = ears.align(voice16, wanted)
-    lines, i = [], 0
-    for section, text in wanted_lines:
-        count = len(characters(text))
-        part = times[i : i + count]
-        lines.append({"section": section, "text": text, "start": part[0][0], "end": part[-1][1], "clear": max(clearness(text, one) for one in spell(part[0][0], part[-1][1])), "characters": [{"text": c, "start": s, "end": e} for c, (s, e) in zip(characters(text), part)]})
-        i += count
+    lines = ears.lines(voice16, lyrics)
     beats, downbeats = ears.beats(sound.mean(1), RATE)
     bpm, uneven = tempo(beats)
     midi = pitch_of(voice16)
