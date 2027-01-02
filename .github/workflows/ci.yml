@@ -129,6 +129,7 @@ jobs:
       # 用假的 aws、docker 和视频服务，不连 AWS。
       - run: python3 -m unittest discover -s deploy/minimax-h3/test
       - run: python3 -m unittest discover -s deploy/music/test
+      - run: python3 -m unittest discover -s deploy/yue2/test
 
   agents:
     name: 真的 Claude Code 和 Codex（假的模型）

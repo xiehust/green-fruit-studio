@@ -1,0 +1,12 @@
+# For check.py on this computer, Python 3.12: uv pip install --torch-backend cpu -r requirements-check.txt
+beat-this==1.1.0
+demucs==4.1.0
+einops==0.8.2
+librosa==1.0.1
+pypinyin==0.56.0
+qwen-asr==0.0.6
+rotary-embedding-torch==0.9.2
+soundfile==0.14.0
+soxr==1.2.0
+torch==2.10.0
+torchaudio==2.10.0
