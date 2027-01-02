@@ -30,6 +30,7 @@ import { APPROVAL_LOOKS } from '../ApprovalBadge.tsx';
 import { cutPath, episodeShotsPath, musicPath, previzPath, scriptPath } from '../links.ts';
 import { Picture } from '../MediaPlayer.tsx';
 import { STATE_TONES } from '../preview/words.ts';
+import { usePlace } from '../shell/place.tsx';
 import { lookOfShot } from '../stages.ts';
 import { Badge } from '../ui/Badge.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -234,6 +235,8 @@ const ShotCard = memo(function ShotCard({
   const { id, number, size, durationMs, action } = shot;
   const look = progress && lookOfShot(progress);
   const marks = progress && marksOf(progress);
+  /** MV 唱的是歌，没有配音。 */
+  const isMv = usePlace().summary?.work.kind === 'mv';
   const videoId = progress?.videoId;
   const { isHovering, ...hover } = useHover();
   const sizeLabel = size && SHOT_SIZE_LABELS[size];
@@ -296,7 +299,9 @@ const ShotCard = memo(function ShotCard({
         <span className="canvas-shot-action">{action || '还没有填写动作'}</span>
         {marks && (
           <span className="canvas-shot-marks">
-            <MarkIcon icon={Mic} mark={marks.speech ?? { tone: undefined, text: '没有台词' }} />
+            {!isMv && (
+              <MarkIcon icon={Mic} mark={marks.speech ?? { tone: undefined, text: '没有台词' }} />
+            )}
             <MarkIcon icon={Video} mark={marks.video} />
             <MarkIcon icon={CircleCheck} mark={marks.selection} />
           </span>

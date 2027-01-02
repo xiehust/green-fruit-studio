@@ -9,6 +9,7 @@ import type {
   SongCut,
   SongCutSaved,
 } from '@green-fruit/shared';
+import { removedFrom } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
 import { violatesForeignKey } from '../database-errors.ts';
 import { ApiError } from '../errors.ts';
@@ -402,6 +403,7 @@ async function undoCut(
   }
   await call('POST', `${url}/song-cut`, {
     ...{ version, saveId: beforeSaveId, shots: before.shots },
+    removes: removedFrom(now.shots, before.shots),
     musicId: before.musicId ?? now.song?.musicId,
   });
 }

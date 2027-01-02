@@ -446,6 +446,8 @@ export type TimelinePicture =
       videoMs: number;
       /** 在别处做好、导进来的。 */
       isUploaded?: true;
+      /** MV 里唱的镜头，开头挪到了视频开始之前多少毫秒：裁掉的开头要还回来这么多，嘴才对得上歌。没有挪早的不写。 */
+      earlyMs?: number;
     } & Cut)
   /** 还没有视频：地点定稿的图，缓慢推近。 */
   | { kind: 'still'; imageId: string; location: string }

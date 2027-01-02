@@ -446,7 +446,7 @@ export async function restoreRows(
 
 const toJson = (rows: readonly object[]) => sql`${JSON.stringify(rows)}::jsonb`;
 /** 只写存下来时就有的列。后来加的，重新加回来的行用默认的，还在的行不动。 */
-function insertRows(table: string, rows: readonly object[]) {
+export function insertRows(table: string, rows: readonly object[]) {
   const columns = sql.join(Object.keys(rows[0] ?? { id: '' }).map((column) => sql.ref(column)));
   return sql`
     insert into ${sql.table(table)} (${columns})

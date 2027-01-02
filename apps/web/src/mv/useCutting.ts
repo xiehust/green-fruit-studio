@@ -1,6 +1,8 @@
 import {
+  type CutShot,
   type CutShotInput,
   type NewShotContent,
+  removedFrom,
   type SongCut,
   type SongCutSaved,
   spansOf,
@@ -19,11 +21,20 @@ export interface CutRow extends CutShotInput {
   isBusy: boolean;
 }
 
-interface Attempt {
+/** 改成哪一版，和改的时候页面上看到的是哪一版。 */
+interface Change {
   shots: CutShotInput[];
-  saveId: string;
-  version: number;
-  musicId: string;
+  seen: SongCut;
+  isUndo: boolean;
+}
+interface Attempt {
+  body: {
+    shots: CutShotInput[];
+    removes: { id: string; seen: string }[];
+    saveId: string;
+    version: number;
+    musicId: string;
+  };
   isUndo: boolean;
 }
 
@@ -35,30 +46,35 @@ const NUDGE_MS = 450;
 
 /**
  * 改切点：先在页面上改好，再把整版发给服务器，一次发一版，途中又改了的接着发。没收到回答的，用同一个编号再发，不会做两次。
- * 撤销只撤这个页面里做的，别处改过之后就不能再撤。
+ *
+ * 发的时候带着改之前看到的那一版的版本号，不带现在最新的：改到一半、确认框开着的时候，别处加了镜头，服务器要认得出来，不能
+ * 照旧的整版把它盖掉。撤销只撤这个页面里做的，别处改过之后就不能再撤。
  */
 export function useCutting(latest: SongCut, accept: (cut: SongCut) => void) {
   const url = `/api/episodes/${latest.episodeId}/song-cut`;
-  /** 还没有存好的整版。null 是和服务器上的一样。 */
-  const [draft, setDraft] = useState<CutShotInput[] | null>(null);
+  /** 还没有存好的整版，和它是照哪一版改的。null 是和服务器上的一样。 */
+  const [draft, setDraft] = useState<Pick<Change, 'shots' | 'seen'> | null>(null);
   const [problem, setProblem] = useState('');
   const [unsure, setUnsure] = useState<Attempt | null>(null);
   const [isSaving, setSaving] = useState(false);
-  const [undone, setUndone] = useState<SongCutSaved['before'][]>([]);
-  /** 等着发的，和它是不是撤销。 */
-  const waiting = useRef<{ shots: CutShotInput[]; isUndo: boolean } | null>(null);
+  /** 能撤销的几步：改之前是什么样，和改完那一刻是什么样。 */
+  const [undone, setUndone] = useState<{ before: SongCutSaved['before']; after: SongCut }[]>([]);
+  /** 等着发的。 */
+  const waiting = useRef<Change | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  /** 服务器上现在的那一版。收到回答和画面更新之间还要接着发，所以不只看 latest。 */
-  const known = useRef(latest);
-  if (latest.version > known.current.version) known.current = latest;
   const sending = useRef(false);
-  /** 自己存出来的那几版。看到别的版本，就是别处改过。 */
-  const own = useRef(new Set([latest.version]));
+  /** 自己从哪一版存成了哪一版。看到不在里面的版本，就是别处改过。 */
+  const own = useRef(new Map<number, number>());
+  const started = useRef(latest.version);
   useEffect(() => {
-    if (own.current.has(latest.version)) return;
-    own.current = new Set([latest.version]);
+    const isOwn = [...own.current.values()].includes(latest.version);
+    if (isOwn || latest.version === started.current) return;
+    started.current = latest.version;
+    own.current = new Map();
     setUndone([]);
   }, [latest.version]);
+  /** 自己最近存出来的那一版。 */
+  const stored = useRef<SongCut | null>(null);
 
   /** 一份一份地发，直到没有等着的。retried 是没收到回答、原样再发的那一份。 */
   const run = useCallback(
@@ -70,18 +86,30 @@ export function useCutting(latest: SongCut, accept: (cut: SongCut) => void) {
       const next = (): Attempt | null => {
         const one = waiting.current;
         waiting.current = null;
-        const { song, version } = known.current;
-        if (!one || !song) return null;
-        return { ...one, saveId: crypto.randomUUID(), version, musicId: song.musicId };
+        if (!one?.seen.song) return null;
+        let { version } = one.seen;
+        let base = one.seen;
+        // 改的时候前一次还没有存好的，接在自己存出来的那一版后面。
+        for (let to = own.current.get(version); to !== undefined; to = own.current.get(version)) {
+          version = to;
+          if (stored.current) base = stored.current;
+        }
+        return {
+          isUndo: one.isUndo,
+          body: {
+            ...{ shots: one.shots, removes: removedFrom(base.shots, one.shots) },
+            ...{ saveId: crypto.randomUUID(), version, musicId: one.seen.song.musicId },
+          },
+        };
       };
       try {
         for (let attempt = retried ?? next(); attempt; attempt = next()) {
-          const { isUndo, ...body } = attempt;
+          const { isUndo, body } = attempt;
           try {
             const { before, ...saved } = await api<SongCutSaved>('POST', url, { body });
-            known.current = saved;
-            own.current.add(saved.version);
-            if (!isUndo) setUndone((now) => [...now, before]);
+            own.current.set(body.version, saved.version);
+            stored.current = saved;
+            if (!isUndo) setUndone((now) => [...now, { before, after: saved }]);
             accept(saved);
             setProblem('');
           } catch (error) {
@@ -94,10 +122,7 @@ export function useCutting(latest: SongCut, accept: (cut: SongCut) => void) {
             // 别处先改过的，换成最新的；这里没有存上的那一下不再留着，不然看到的和存着的不一样。
             waiting.current = null;
             setProblem(error.message);
-            if (error.latest) {
-              known.current = error.latest as SongCut;
-              accept(error.latest as SongCut);
-            }
+            if (error.latest) accept(error.latest as SongCut);
           }
         }
         setDraft(null);
@@ -116,55 +141,73 @@ export function useCutting(latest: SongCut, accept: (cut: SongCut) => void) {
     },
     [run],
   );
+  const isPending = isSaving || draft !== null || unsure !== null;
+  // 关掉或者刷新时，没有存上的就没有了，由浏览器先问。不用 useUnsaved：换选中的镜头也会换地址，那时不该问。
+  useEffect(() => {
+    if (!isPending) return;
+    const ask = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', ask);
+    return () => window.removeEventListener('beforeunload', ask);
+  }, [isPending]);
 
+  /** 现在页面上的是照哪一版改的。下面的 change 记着它：打开确认框之后别处又改过的，发的还是打开时的版本。 */
+  const seen = draft?.seen ?? latest;
   /** 改成这一版。soft 是还会接着改的，例如按着方向键，停下来再存。 */
-  const change = useCallback(
-    (shots: CutShotInput[], { soft = false, isUndo = false } = {}) => {
-      setProblem('');
-      setDraft(shots);
-      waiting.current = { shots, isUndo };
-      clearTimeout(timer.current);
-      if (soft) timer.current = setTimeout(() => void run(), NUDGE_MS);
-      else void run();
-    },
-    [run],
-  );
+  const change = (shots: CutShotInput[], { soft = false, isUndo = false } = {}) => {
+    setProblem('');
+    setDraft({ shots, seen });
+    waiting.current = { shots, seen, isUndo };
+    clearTimeout(timer.current);
+    if (soft) timer.current = setTimeout(() => void run(), NUDGE_MS);
+    else void run();
+  };
 
-  const now = draft ?? toInput(latest);
+  /** 见过的每一个镜头。撤销放回来的，存好之前先照原来的写。 */
+  const known = useRef(new Map<string, CutShot>());
+  for (const shot of latest.shots) known.current.set(shot.id, shot);
+  const now = draft?.shots ?? toInput(latest);
   const durationMs = latest.song?.durationMs ?? 0;
   const spans = spansOf(
     now.map(({ startMs }) => startMs),
     durationMs,
   );
   const rows = now.map((one, index): CutRow => {
-    const saved = latest.shots.find(({ id }) => id === one.id);
+    const saved = known.current.get(one.id);
     return {
       ...one,
       endMs: spans[index]?.endMs ?? durationMs,
-      number: saved?.number ?? one.content?.number ?? null,
+      number: saved?.number ?? null,
       size: saved ? saved.size : (one.content?.size ?? null),
       action: saved?.action ?? one.content?.action ?? '',
       videos: saved?.videos ?? 0,
       isBusy: saved?.isBusy ?? false,
     };
   });
+  const last = undone.at(-1);
   return {
     rows,
     /** 发给服务器的那一份，在它上面改。 */
     list: now,
     change,
     /** 拖着的时候只在页面上动，放开才存。 */
-    preview: setDraft,
+    preview: (shots: CutShotInput[] | null) => setDraft(shots && { shots, seen }),
     isSaving: isSaving || draft !== null,
     problem,
     unsure: unsure !== null,
     retry: () => unsure && void run(unsure),
-    canUndo: undone.length > 0 && !isSaving && !unsure,
+    canUndo: last !== undefined && !isSaving && !unsure,
+    /** 撤销会去掉的镜头里，改完之后又写过、拍过的那几个，先问。 */
+    touched: last
+      ? removedFrom(latest.shots, last.before.shots).flatMap(({ id, seen: mark }) => {
+          const then = last.after.shots.find((shot) => shot.id === id);
+          const shot = known.current.get(id);
+          return shot && then?.seen !== mark ? [shot.number] : [];
+        })
+      : [],
     undo: () => {
-      const last = undone.at(-1);
       if (!last) return;
       setUndone((all) => all.slice(0, -1));
-      change(last.shots, { isUndo: true });
+      change(last.before.shots, { isUndo: true });
     },
   };
 }

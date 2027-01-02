@@ -170,11 +170,9 @@ const shotFields = {
     .refine((lines) => isUnique(lines.map((line) => line.id)), '台词的编号重复'),
 };
 export const shotChangesSchema = changesOf(shotFields);
-/** 照歌切时新加的镜头。时长照切点，词在歌里，所以这两样不写。number 是撤销时把删掉的放回来用的原来的编号。 */
+/** 照歌切时新加的镜头。时长照切点，词在歌里，所以这两样不写。 */
 const { durationMs: _, lines: __, ...newShotFields } = shotFields;
-export const newShotContentSchema = z
-  .strictObject({ ...newShotFields, number: z.int().positive(), time: sceneFields.time })
-  .partial();
+export const newShotContentSchema = z.strictObject(newShotFields).partial();
 export type NewShotContent = z.input<typeof newShotContentSchema>;
 
 export const segmentChangesSchema = changesOf({

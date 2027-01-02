@@ -240,6 +240,10 @@ test('拆开、合起来、写画面、换谁在唱；别处先改过的写明�
   await saved(page);
   await expect(cells(page)).toHaveCount(count + 2);
   await page.unroute('**/song-cut');
+  // 撤销的还是第一次之前的那一版。
+  await button(page, '撤销').click();
+  await expect(cells(page)).toHaveCount(count + 1);
+  await saved(page);
 
   // 别处刚改过，这里还照着旧的：不盖掉，说一声。
   const api = `${MV.url}/api/episodes/${/episodes\/([\w-]+)/.exec(page.url())?.[1]}/song-cut`;
@@ -251,7 +255,11 @@ test('拆开、合起来、写画面、换谁在唱；别处先改过的写明�
   const shots = now.shots.slice(0, 3).map((one: Record<string, unknown>) => ({
     ...{ id: one.id, startMs: one.startMs, singerId: one.singerId, locationId: one.locationId },
   }));
-  const other = { version: now.version, saveId: crypto.randomUUID(), musicId: now.song.musicId };
+  const removes = now.shots.slice(3).map(({ id, seen }: Record<string, unknown>) => ({ id, seen }));
+  const other = {
+    ...{ version: now.version, saveId: crypto.randomUUID(), musicId: now.song.musicId },
+    removes,
+  };
   const written = await page.request.post(api, {
     headers: { origin: MV.url },
     data: { ...other, shots },
@@ -262,6 +270,76 @@ test('拆开、合起来、写画面、换谁在唱；别处先改过的写明�
   await expect(page.getByText('切点刚在别处改过')).toBeVisible();
   await expect(cells(page)).toHaveCount(3);
   await expect(button(page, '撤销')).toBeDisabled();
+});
+
+test('正改着的时候别处加了镜头：不悄悄盖掉；撤销会去掉别处写过的镜头时先问', async ({ page }) => {
+  test.slow();
+  await newMv(page, '一起改', '上传现成的');
+  await uploadSong(page);
+  await firstCut(page);
+  const url = `${MV.url}/api/episodes/${/episodes\/([\w-]+)/.exec(page.url())?.[1]}/song-cut`;
+  const read = async () => (await page.request.get(url)).json();
+  /** agent 在最后加一个写好画面的镜头。 */
+  const addElsewhere = async (action: string) => {
+    const now = await read();
+    const last = now.shots.at(-1);
+    const shots = now.shots.map((one: Record<string, unknown>) => ({
+      ...{ id: one.id, startMs: one.startMs, singerId: one.singerId, locationId: one.locationId },
+    }));
+    const startMs = Math.round((last.startMs + last.endMs) / 2);
+    const added = { id: crypto.randomUUID(), startMs, singerId: null, locationId: null };
+    const response = await page.request.post(url, {
+      headers: { origin: MV.url },
+      data: {
+        ...{ version: now.version, saveId: crypto.randomUUID(), musicId: now.song.musicId },
+        ...{ shots: [...shots, { ...added, content: { action } }], removes: [] },
+      },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+  };
+  const actions = async () =>
+    (await read()).shots.map(({ action }: { action: string }) => action).join();
+  const count = await cells(page).count();
+
+  // 按着方向键，还没有停下来存。页面自己已经读到了别处加的那一个。
+  await cells(page).nth(1).click();
+  await line(page, 2, 3).focus();
+  await page.keyboard.press('ArrowRight');
+  const pressing = setInterval(() => void page.keyboard.press('ArrowRight').catch(() => {}), 150);
+  await addElsewhere('灯塔亮了');
+  await page.waitForTimeout(1500);
+  clearInterval(pressing);
+  await expect(page.getByText('切点刚在别处改过')).toBeVisible();
+  await expect(cells(page)).toHaveCount(count + 1);
+  expect(await actions()).toContain('灯塔亮了');
+
+  // 确认框开着的时候。
+  await button(page, '重新切一版…').click();
+  await addElsewhere('海鸥飞过');
+  await page.waitForTimeout(1000);
+  await answer(page, '重新切一版？', '重新切');
+  await expect(page.getByText('切点刚在别处改过')).toBeVisible();
+  await expect(cells(page)).toHaveCount(count + 2);
+  expect(await actions()).toContain('海鸥飞过');
+
+  // 拆出来的镜头在别处写了画面，撤销会去掉它，先问。
+  await cells(page).nth(0).click();
+  await button(page, '从中间拆开').click();
+  await expect(cells(page)).toHaveCount(count + 3);
+  await saved(page);
+  const split = (await read()).shots[1];
+  await page.request.patch(`${MV.url}/api/shots/${split.id}`, {
+    headers: { origin: MV.url },
+    data: { version: split.version, saveId: crypto.randomUUID(), action: '另一个窗口写的' },
+  });
+  await cells(page).nth(1).click();
+  await expect(page.getByRole('region', { name: '选中的镜头' })).toContainText('另一个窗口写的');
+  await button(page, '撤销').click();
+  await answer(page, '撤销这一步？', '取消');
+  await expect(cells(page)).toHaveCount(count + 3);
+  await button(page, '撤销').click();
+  await answer(page, '撤销这一步？', '仍然撤销');
+  await expect(cells(page)).toHaveCount(count + 2);
 });
 
 test('整支预演跟着歌放：没有拍也听得到歌，唱到哪句出哪句字幕；换一首歌先问，切点跟着挪', async ({
@@ -285,12 +363,19 @@ test('整支预演跟着歌放：没有拍也听得到歌，唱到哪句出哪�
     ...{ name: '第二版.wav', mimeType: 'audio/wav', buffer: machine.state.song },
   });
   await button(page, '用这首拍').click(SLOW);
-  await answer(page, '切点会照歌词挪到新歌上', '取消');
+  // 新传的还没有对过歌词，写明会差多少。
+  await answer(page, '这一首还没有对过歌词', '取消');
   await expect(page.getByRole('region', { name: '这支 MV 的歌' })).toContainText('海风电台');
   await button(page, '用这首拍').click();
-  await answer(page, '切点会照歌词挪到新歌上', '换歌');
+  await answer(page, '这一首还没有对过歌词', '换歌');
   const song = page.getByRole('region', { name: '这支 MV 的歌' });
   await expect(song).toContainText('第二版');
+  await expect(song).toContainText('还没有对歌词');
+  // 选错了能换回去，再换过来也不用从头来。
+  await expect(song).toContainText('只按长短挪的');
+  await song.getByRole('button', { name: '换回“海风电台”' }).click();
+  await expect(song).toContainText('每句的时间对好了');
+  await song.getByRole('button', { name: '换回“第二版”' }).click();
   await expect(song).toContainText('还没有对歌词');
   // 成片页不能换歌，说得出去哪里。
   await page.getByRole('link', { name: '成片' }).click();

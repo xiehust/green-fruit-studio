@@ -195,7 +195,7 @@ export function ShotList() {
       </div>
       {episode && progress && !onlyTodo && (
         <p className="shot-list-end muted">
-          {describeShots(progress.spending)}。不含出图、拆剧本和已经删除的镜头。
+          {describeShots(progress.spending, isMv)}。不含出图{!isMv && '、拆剧本'}和已经删除的镜头。
           <Link to={`/works/${episode.work.id}/jobs`}>看生成记录</Link>
         </p>
       )}

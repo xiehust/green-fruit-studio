@@ -41,6 +41,7 @@ import { type Kysely, sql } from 'kysely';
 import type { z } from 'zod';
 import { anyOf } from './any-of.ts';
 import { compareCandidates } from './candidates.ts';
+import { readSectionOf } from './episodes.ts';
 import { ApiError } from './errors.ts';
 import { fingerprintOf } from './freshness.ts';
 import {
@@ -184,8 +185,10 @@ export async function readScope(
     .selectFrom('shots')
     .innerJoin('scenes', 'scenes.id', 'shots.scene_id')
     .innerJoin('locations', 'locations.id', 'scenes.location_id')
+    .innerJoin('works', 'works.id', 'shots.work_id')
     .select(['shots.id', 'shots.number', 'shots.segment_id', 'shots.scene_id', 'shots.work_id'])
-    .select(['scenes.time', 'locations.name as location'])
+    .select(['scenes.time', 'locations.name as location', 'works.work_kind'])
+    .select('scenes.episode_id')
     .select(
       sql<number>`(
         select count(*)::int from scenes as earlier
@@ -205,6 +208,9 @@ export async function readScope(
     .orderBy('scenes.position')
     .orderBy('shots.position')
     .execute();
+  const [one] = rows;
+  // MV 的一个镜头独占一场，按歌的段落分组，不说第几场。
+  const groups = one?.work_kind === 'mv' ? await readSectionOf(db, one.episode_id) : null;
   const segments = [...Map.groupBy(rows, (row) => row.segment_id)].map(
     ([segmentId, own]): ScopeSegment => {
       const [first] = own as [(typeof own)[number]];
@@ -212,6 +218,7 @@ export async function readScope(
         segmentId,
         sceneId: first.scene_id,
         sceneLabel: sceneLabel(first.scene_order, first.location, first.time),
+        ...groups?.get(first.scene_id),
         shots: own.map(({ id, number }) => ({ id, number })),
       };
     },

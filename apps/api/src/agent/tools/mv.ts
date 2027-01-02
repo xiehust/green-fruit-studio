@@ -5,6 +5,7 @@ import {
   describeSpan,
   draftStarts,
   newShotContentSchema,
+  removedFrom,
   SHOT_SIZES,
   type SongCut,
   type SongCutSaved,
@@ -63,22 +64,23 @@ export const mvTools: Tool[] = [
       const filmed = gone.filter(({ videos, isBusy }) => videos > 0 || isBusy);
       if (filmed.length > 0 && !quote.trim()) {
         const numbers = filmed.map(({ number }) => number).join('、');
-        const message = `镜头 ${numbers} 已经拍过，这一版里没有它，会删掉，撤销也接不回视频。留着就写上 number；真的不要，先问主人，再把他的原话填进 owner_words`;
+        const message = `镜头 ${numbers} 已经拍过，这一版里没有它，会去掉。留着就写上 number；真的不要，先问主人，再把他的原话填进 owner_words`;
         throw new ApiError(403, 'forbidden', message);
       }
       const saved = await call<SongCutSaved>('POST', url, {
         ...{ version, saveId: crypto.randomUUID(), musicId: now.song.musicId, shots: wanted },
+        removes: removedFrom(now.shots, wanted),
       });
       const { text, data } = describe(saved);
       const count = saved.shots.length;
       return {
-        text: `切好了，一共 ${count} 个镜头。${text}`,
+        text: `切好了，一共 ${count} 个镜头。${describeGone(gone)}${text}`,
         data,
         activity: {
           workId: saved.work.id,
           episodeId,
           summary: shots
-            ? `照歌切了一版：${count} 个镜头，${count - gone.length < now.shots.length ? `去掉了 ${gone.length} 个` : '接得上'}`
+            ? `照歌切了一版：${count} 个镜头${gone.length > 0 ? `，去掉了原来的镜头 ${gone.map(({ number }) => number).join('、')}` : ''}`
             : `挪了 ${moves?.length} 个镜头的切点`,
           target: { page: 'cut', episodeId },
           undo: [undoOf(now, saved)],
@@ -87,6 +89,14 @@ export const mvTools: Tool[] = [
     },
   }),
 ];
+
+/** 去掉了原来的哪几个，写过画面的另外说：他可能自己写的，要知道。 */
+function describeGone(gone: readonly CutShot[]): string {
+  if (gone.length === 0) return '';
+  const numbers = (list: readonly CutShot[]) => list.map(({ number }) => number).join('、');
+  const written = gone.filter(({ action }) => action !== '');
+  return `去掉了原来的镜头 ${numbers(gone)}${written.length > 0 ? `，其中镜头 ${numbers(written)} 写过画面，告诉主人，他能在活动记录里改回去` : ''}。`;
+}
 
 const invalid = (message: string) => new ApiError(400, 'invalid_input', message);
 const NO_SONG = '还没有选歌。先用 make_music 出几首，主人选了再切；上传的由主人在网页上选';

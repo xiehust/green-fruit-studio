@@ -7,6 +7,7 @@ import {
   describeSpan,
   draftStarts,
   groupBySection,
+  importedMismatch,
   placeOfCut,
   sectionsOf,
   singingProblem,
@@ -108,7 +109,8 @@ test('先切一版、换一首歌，随便什么歌都切得对：每个至少�
         at,
         at + length,
       ]);
-      at += length + random(12_000);
+      // 有的一句紧接着一句，小节线就落在字里。
+      at += length + (random(2) ? random(12_000) : random(120));
     }
     return timingOf({ durationMs: at + random(15_000), lines });
   };
@@ -116,6 +118,7 @@ test('先切一版、换一首歌，随便什么歌都切得对：每个至少�
     const [one, other] = [make(), make()];
     const starts = draftStarts(one);
     expect(cutProblem(starts, one.durationMs)).toBeNull();
+    expect(starts.filter((atMs) => placeOfCut(atMs, one).kind === 'letter')).toEqual([]);
     const moved = carryStarts(
       starts,
       { durationMs: one.durationMs, timing: one },
@@ -144,7 +147,7 @@ test('同一份词换一首：每个切点跟着它那一句走，再对到新�
 });
 
 test('拍好的视频放哪一截：在里面的照歌对上；唱的差一点都不行；不唱的能往前后挪；整个不够长的要重拍', () => {
-  const filmed = { startMs: 10_000, endMs: 15_000, leadMs: 300 };
+  const filmed = { startMs: 10_000, endMs: 15_000, leadMs: 300, songId: '歌' };
   expect(cutInVideo(span(10_000, 15_000, 'a'), filmed, 6000)).toEqual({ fromMs: 300, toMs: 5300 });
   expect(cutInVideo(span(9800, 14_000, 'a'), filmed, 6000)).toEqual({ fromMs: 100, toMs: 4300 });
   expect(cutInVideo(span(9000, 13_000, 'a'), filmed, 6000)).toBeNull();
@@ -188,4 +191,32 @@ test('按段落分组：一个镜头算它中间落在的那一段，同一段�
     { label: '主歌', indexes: [0, 1] },
     { label: '副歌', indexes: [2] },
   ]);
+});
+
+test('导进来的还对不对得上歌：挪早了的看裁掉的开头够不够还，当时就不够长的不提，换了歌的都不行', () => {
+  const filmed = { startMs: 10_000, endMs: 15_000, leadMs: 0, songId: '歌' };
+  const why = (
+    [startMs, endMs, singerId = 'a']: [number, number, (string | null)?],
+    { songId = '歌', headMs = 0, videoMs = 6000 } = {},
+  ) => importedMismatch({ startMs, endMs, singerId, songId }, filmed, { videoMs, headMs });
+  expect(why([10_000, 15_000])).toBeNull();
+  expect(why([10_500, 15_500])).toBeNull();
+  expect(why([9000, 14_000])).toBe('start');
+  expect(why([9700, 14_000], { headMs: 400 })).toBeNull();
+  expect(why([10_000, 16_500])).toBe('end');
+  expect(why([10_000, 16_500], { videoMs: 4000 })).toBeNull();
+  expect(why([10_000, 15_000], { songId: '二号' })).toBe('song');
+  expect(why([9000, 14_000, null], { songId: '二号' })).toBeNull();
+  expect(why([9000, 17_000, null])).toBe('end');
+});
+
+test('歌短得每个都不到一秒时，没有变得更短的照样收', () => {
+  const starts = [0, 500, 1000];
+  expect(cutProblem(starts, 1500)).toContain('至少要 1 秒');
+  expect(cutProblem(starts, 1500, undefined, () => 500)).toBeNull();
+  expect(cutProblem([0, 400, 1000], 1500, undefined, () => 500)).toContain('第 1 个镜头');
+  // 新加的没有原来的长短，照平常的算。
+  expect(cutProblem(starts, 1500, undefined, (at) => (at === 2 ? undefined : 500))).toContain(
+    '第 3',
+  );
 });

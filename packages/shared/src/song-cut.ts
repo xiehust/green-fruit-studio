@@ -36,16 +36,23 @@ export interface SongSpan extends TimeSpan {
 export const spansOf = (starts: readonly number[], durationMs: number): TimeSpan[] =>
   starts.map((startMs, index) => ({ startMs, endMs: starts[index + 1] ?? durationMs }));
 
-/** 这一版切得对不对：从头到尾接得上，每个都够长。对的时候为 null。names 是每个镜头怎样称呼。 */
+/**
+ * 这一版切得对不对：从头到尾接得上，每个都够长。对的时候为 null。names 是每个镜头怎样称呼。wasMs 是它原来有多长，新的没有：换到
+ * 一首很短的歌上，每个都不到一秒，这时只要没有变得更短就收，不然一处都改不了。
+ */
 export function cutProblem(
   starts: readonly number[],
   durationMs: number,
   nameOf: (index: number) => string = (index) => `第 ${index + 1} 个镜头`,
+  wasMs: (index: number) => number | undefined = () => undefined,
 ): string | null {
   if (starts.length === 0) return '至少要有一个镜头';
   if (starts[0] !== 0) return `${nameOf(0)}要从 0 秒开始，不然歌的开头没有画面`;
   const spans = spansOf(starts, durationMs);
-  const wrong = spans.findIndex(({ startMs, endMs }) => endMs - startMs < SPAN_MIN_MS);
+  const wrong = spans.findIndex(
+    ({ startMs, endMs }, index) =>
+      endMs - startMs < Math.max(1, Math.min(SPAN_MIN_MS, wasMs(index) ?? SPAN_MIN_MS)),
+  );
   if (wrong === -1) return null;
   const { startMs, endMs } = spans[wrong] as TimeSpan;
   if (startMs >= durationMs)
@@ -226,12 +233,25 @@ export function draftStarts(
   song: Pick<SongTiming, 'lines' | 'downbeats' | 'durationMs'>,
 ): number[] {
   const { lines, downbeats, durationMs } = song;
+  const isInLetter = (atMs: number) => placeOfCut(atMs, song).kind === 'letter';
+  const letters = lines.flatMap(({ characters }) => characters);
+  /** 落在字的中间时，挪到那个字的头上或者尾上，哪边近就哪边。 */
+  const clear = (atMs: number): number => {
+    const letter = letters.find(({ startMs, endMs }) => startMs < atMs && atMs < endMs);
+    if (!letter || !isInLetter(atMs)) return atMs;
+    return atMs - letter.startMs < letter.endMs - atMs ? letter.startMs : letter.endMs;
+  };
+  /** 一句开口之前的小节线。句子挨得近时，那里可能是上一句的最后一个字，就换一处。 */
   const toBar = (atMs: number) => {
     const bar = downbeats.findLast((one) => one <= atMs + 80);
-    return bar !== undefined && atMs - bar <= 1000 ? bar : Math.max(0, atMs - 150);
+    const choices = [
+      ...(bar !== undefined && atMs - bar <= 1000 ? [bar] : []),
+      ...[Math.max(0, atMs - 150), atMs],
+    ];
+    return choices.find((one) => !isInLetter(one)) ?? clear(atMs);
   };
   const wanted = [
-    ...sectionsOf(song).map(({ startMs }) => startMs),
+    ...sectionsOf(song).map(({ startMs }) => clear(startMs)),
     ...lines.map(({ startMs }) => toBar(startMs)),
   ]
     .map(Math.round)
@@ -248,7 +268,7 @@ export function draftStarts(
     const parts = [startMs];
     for (let index = 1; index < count; index += 1) {
       const wantedMs = startMs + ((endMs - startMs) * index) / count;
-      const atMs = Math.round(closest(points, wantedMs, 1500) ?? wantedMs);
+      const atMs = Math.round(closest(points, wantedMs, 1500) ?? clear(wantedMs));
       if (atMs - (parts.at(-1) ?? 0) >= SPAN_MIN_MS && endMs - atMs >= SPAN_MIN_MS) {
         parts.push(atMs);
       }
@@ -315,6 +335,8 @@ function spread(starts: readonly number[], durationMs: number): number[] {
 /** 拍好的视频照着歌的哪一截拍的：视频的开头，是歌里的 startMs 减去 leadMs。 */
 export interface FilmedSpan extends TimeSpan {
   leadMs: number;
+  /** 哪一首歌的文件。换了歌，时间碰巧一样，唱的也不是它了。 */
+  songId: string;
 }
 
 /**
@@ -334,6 +356,26 @@ export function cutInVideo(
   const fromMs = Math.max(0, Math.min(inSong, videoMs - lengthMs));
   return { fromMs, toMs: Math.min(videoMs, fromMs + lengthMs) };
 }
+/**
+ * 导进来的视频还对不对得上歌。导的时候，视频（连同裁掉的开头 headMs）从镜头的开头放起，所以从那时的切点算得出它对着歌的哪一秒。
+ * song：换了歌；start：开头挪到了视频开始之前；end：视频不够长。当时就不够长的，后来也不提。没有人唱的只看够不够长。
+ */
+export function importedMismatch(
+  now: SongSpan & { songId: string },
+  filmed: FilmedSpan,
+  { videoMs, headMs }: { videoMs: number; headMs: number },
+): 'song' | 'start' | 'end' | null {
+  const wasShort = headMs + filmed.endMs - filmed.startMs > videoMs + COVERED_WITHIN_MS;
+  const lengthMs = now.endMs - now.startMs;
+  if (now.singerId === null) {
+    return wasShort || lengthMs <= videoMs + COVERED_WITHIN_MS ? null : 'end';
+  }
+  if (now.songId !== filmed.songId) return 'song';
+  const fromMs = now.startMs - filmed.startMs + filmed.leadMs + headMs;
+  if (fromMs < -COVERED_WITHIN_MS) return 'start';
+  return wasShort || fromMs + lengthMs <= videoMs + COVERED_WITHIN_MS ? null : 'end';
+}
+
 /** 差这么一点看不出来：文件常常比要的短一两帧，这时停在最后一帧。 */
 const COVERED_WITHIN_MS = 100;
 
@@ -404,12 +446,15 @@ function pictureInSong(
 ): TimelinePicture {
   if (picture.kind !== 'video') return picture;
   const lengthMs = span.endMs - span.startMs;
-  const cut = cutInVideo(span, filmed.get(picture.jobId) ?? null, picture.ownToMs) ?? {
+  const part = filmed.get(picture.jobId) ?? null;
+  const cut = cutInVideo(span, part, picture.ownToMs) ?? {
     // 盖不住的照样先放着，放完停在最后一帧，旁边写明要重拍。
     fromMs: 0,
     toMs: Math.min(picture.ownToMs, lengthMs),
   };
-  return { ...picture, ...cut, soundId: null };
+  // 唱的开头挪早了：视频的开头裁掉过一点的，少裁一点就对得上，由 applyCuts 算。
+  const earlyMs = part && span.singerId ? part.startMs - part.leadMs - span.startMs : 0;
+  return { ...picture, ...cut, soundId: null, ...(earlyMs > 0 ? { earlyMs } : {}) };
 }
 
 /** 每一句歌词是哪个镜头的：算在它开口的那个镜头上，整句出字幕，可以跨到下一个镜头。先后和 spans 一样。 */
@@ -478,6 +523,11 @@ export const songCutInputSchema = z.strictObject({
   musicId: z.uuid(),
   /** 空的是全部去掉，从头切。 */
   shots: z.array(cutShotSchema).max(CUT_SHOTS_MAX, `一支 MV 最多切 ${CUT_SHOTS_MAX} 个镜头`),
+  /**
+   * 要去掉哪几个，和看到的是什么样（CutShot.seen）。没有写、或者之后又写过拍过的，一个都不去掉：主人做过的内容不能没有提示
+   * 就没了。
+   */
+  removes: z.array(z.strictObject({ id: z.uuid(), seen: z.string().max(100) })).max(CUT_SHOTS_MAX),
 });
 export type SongCutInput = z.input<typeof songCutInputSchema>;
 
@@ -486,6 +536,8 @@ export const songChoiceSchema = z.strictObject({
   musicId: z.uuid(),
   saveId: saveIdSchema,
   replaces: z.uuid().nullable(),
+  /** 换的时候还没有对过歌词，切点只按长短挪了。对好之后，照每句歌词重新挪一次。musicId 就是现在这一首。 */
+  realigns: z.boolean().default(false),
 });
 export type SongChoice = z.input<typeof songChoiceSchema>;
 
@@ -501,7 +553,21 @@ export interface CutShot extends SongSpan {
   /** 正在做的。 */
   isBusy: boolean;
   version: number;
+  /** 写过什么、拍过什么、选用了哪个的指纹，变了就是又做过，见 songCutInputSchema 的 removes。 */
+  seen: string;
+  /** 选了谁在唱，他才自动加进画面的。拆成两个时，新的那个照样自动加。 */
+  isCastAdded: boolean;
 }
+
+/** 从 from 这一版换成 shots，会去掉哪几个。 */
+export const removedFrom = (
+  from: readonly Pick<CutShot, 'id' | 'seen'>[],
+  shots: readonly { id: string }[],
+): { id: string; seen: string }[] => {
+  const kept = new Set(shots.map(({ id }) => id));
+  return from.flatMap(({ id, seen }) => (kept.has(id) ? [] : { id, seen }));
+};
+
 /** 照歌切那一页要的全部内容。 */
 export interface SongCut {
   episodeId: string;
@@ -528,7 +594,7 @@ export interface SongCut {
   locations: { id: string; name: string; imageId: string | null }[];
 }
 
-/** 写好之后的样子。before 交回去就是写之前的那一版，被删掉的镜头也放得回来，撤销用它。 */
+/** 写好之后的样子。before 交回去就是写之前的那一版，去掉的镜头照原来的编号写，就连同拍过的、选用的一起放回来。 */
 export interface SongCutSaved extends SongCut {
   before: { musicId: string | null; shots: CutShotInput[] };
 }

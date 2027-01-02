@@ -31,6 +31,7 @@ import { anyOf } from './any-of.ts';
 import { createOnce } from './create-once.ts';
 import { ApiError, archivedError } from './errors.ts';
 import { readMusics } from './final-cuts.ts';
+import { readCarried } from './song-cut.ts';
 
 /*
  * 在 studio 里做音乐，见 ADR 0040：出歌、出配乐，选用，给歌对歌词、分人声。都不属于哪个镜头，只属于作品。
@@ -125,7 +126,7 @@ async function readMv(db: Db, workId: string): Promise<MusicStudio['mv']> {
     )
     .where('work_id', '=', workId)
     .executeTakeFirst();
-  return row ? { episodeId: row.id, shots: row.shots } : null;
+  return row ? { episodeId: row.id, shots: row.shots, ...(await readCarried(db, row.id)) } : null;
 }
 
 async function readDetails(db: Db, workId: string) {

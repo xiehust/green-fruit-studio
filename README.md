@@ -127,7 +127,7 @@ codex plugin add green-fruit@green-fruit
 
 ## 接下来
 
-**MV 模式**：照着一首歌切镜头、对口型。[设计](docs/mv.md)定了，还没有做。
+**MV 模式**：新建、选歌、照着歌切镜头已经能用，唱的镜头对口型和成片接着做。[设计](docs/mv.md)。
 
 ## 许可
 

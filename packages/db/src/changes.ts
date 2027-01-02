@@ -10,5 +10,6 @@ export const NOT_WATCHED: Readonly<Record<string, string>> = {
   simulated_requests: '模拟供应商自己的记录',
   vendor_assets: '上传给供应商的素材，只是缓存',
   deleted_costs: '和删掉作品在同一个事务里写，works 那边已经发过',
+  song_cut_removed: '照歌切时去掉的镜头，撤销才用，song_spans 那边已经发过',
   files_to_remove: '还没有删完的文件，网页上看不到',
 };

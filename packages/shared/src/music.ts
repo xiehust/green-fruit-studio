@@ -350,7 +350,14 @@ export interface MusicStudio {
   workId: string;
   workName: string;
   /** 这是 MV 时，是它的哪一集、切过镜头没有，见 ADR 0039。漫剧为 null。 */
-  mv: { episodeId: string; shots: number } | null;
+  mv: {
+    episodeId: string;
+    shots: number;
+    /** 换歌时还没有对过歌词，切点只按长短挪了；现在对好了，能照歌词重新挪一次。 */
+    canRealign: boolean;
+    /** 刚换过歌，上一首是哪一首，换回去切点原样回来。自己挪过切点之后为 null。 */
+    previousMusicId: string | null;
+  } | null;
   models: MusicModelOption[];
   /** 新的一批在前，一批里照编号。 */
   pieces: MusicPiece[];

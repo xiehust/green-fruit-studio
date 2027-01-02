@@ -1,5 +1,6 @@
 import type { Database } from '@green-fruit/db';
 import type { MediaStore } from '@green-fruit/media';
+import { findVideoModel } from '@green-fruit/models';
 import { FPS, type Side, TRACK_CONTENT_TYPE } from '@green-fruit/previz';
 import {
   type Made,
@@ -24,6 +25,7 @@ import type { Kysely, Selectable, Transaction } from 'kysely';
 import type { z } from 'zod';
 import { ApiError } from './errors.ts';
 import { whyNoSegment } from './segments.ts';
+import { filmedIn, readSpans } from './song-cut.ts';
 
 /** 视频模型一次最多 30 秒，更长的用不上，也要画很久。 */
 const MAX_MS = 30_000;
@@ -51,6 +53,7 @@ async function readPlace(db: Kysely<Database>, segmentId: string) {
     .selectFrom('segments')
     .innerJoin('works', 'works.id', 'segments.work_id')
     .select(['segments.work_id as workId', 'works.aspect_ratio as aspectRatio'])
+    .select((eb) => eb.fn.coalesce('segments.video_model', 'works.video_model').as('model'))
     .where('segments.id', '=', segmentId)
     .where('segments.retired_shots', 'is', null)
     .executeTakeFirst();
@@ -61,11 +64,18 @@ async function readPlace(db: Kysely<Database>, segmentId: string) {
     .where('segment_id', '=', segmentId)
     .orderBy('position')
     .execute();
-  const shots = toPrevizShots(rows).map((shot, index) => ({
+  const { model, ...rest } = place;
+  const spans = await readSpans(db, { shotIds: rows.map(({ id }) => id) });
+  // MV 的镜头不是整数秒，拍的时候往上凑，白模要和拍的一样长。
+  const filmed = rows.map(({ durationMs, ...row }) => {
+    const span = spans.get(row.id);
+    return { ...row, durationMs: span ? filmedIn(span, findVideoModel(model)) : durationMs };
+  });
+  const shots = toPrevizShots(filmed).map((shot, index) => ({
     ...shot,
     number: rows[index]?.number ?? 0,
   }));
-  return { ...place, shots };
+  return { ...rest, shots };
 }
 
 export async function readSegmentPreviz(

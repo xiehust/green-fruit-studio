@@ -154,8 +154,27 @@ test('拍过的镜头不能悄悄去掉，要主人说过；不能在 MV 里加�
   const keep = { episodeId, version: made.version, shots: [{ at: 0, number: 1 }] };
   const refused = await agent.tryUse('cut_song', keep);
   expect([refused.isError, refused.text]).toEqual([true, expect.stringMatching(/镜头 2 已经拍过/)]);
-  await agent.use('cut_song', { ...keep, owner_words: '第二个不要了' });
-  expect((await cut.read()).shots).toHaveLength(1);
+  const dropped = await agent.use('cut_song', { ...keep, owner_words: '第二个不要了' });
+  expect(dropped.text).toContain('去掉了原来的镜头 2');
+  const last = await cut.read();
+  expect(last.shots).toHaveLength(1);
+
+  // 主人写过画面的，换成全新的一版时要说一声，记录里也写明。
+  const written = (await owner.send('GET', `/api/shots/${one.id}`)).json<Shot>();
+  await owner.send('PATCH', `/api/shots/${one.id}`, {
+    body: { version: written.version, saveId: crypto.randomUUID(), action: '主人写的画面' },
+  });
+  const whole = await agent.use('cut_song', {
+    ...{ episodeId, version: last.version },
+    shots: [{ at: 0 }, { at: 20 }, { at: 40 }],
+  });
+  expect(whole.text).toMatch(/去掉了原来的镜头 1，其中镜头 1 写过画面，告诉主人/);
+  const { activities } = (await owner.send('GET', `/api/agent?workId=${workId}`)).json<{
+    activities: { summary: string }[];
+  }>();
+  expect(activities[0]?.summary).toBe('照歌切了一版：3 个镜头，去掉了原来的镜头 1');
+  expect((await undoLast(workId)).statusCode).toBe(200);
+  expect((await cut.read()).shots).toMatchObject([{ number: 1, action: '主人写的画面' }]);
 
   const scene = { do: 'add_scene', episodeId, locationId: made.locations[0]?.id, time: '' };
   const added = await agent.tryUse('arrange_shots', { actions: [scene] });

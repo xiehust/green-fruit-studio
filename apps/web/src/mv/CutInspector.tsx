@@ -38,6 +38,7 @@ export function CutInspector({
   row,
   splitMs,
   canJoin,
+  isOff,
   onChange,
   onSplit,
   onJoin,
@@ -49,6 +50,8 @@ export function CutInspector({
   /** 从哪里拆开，isHere 是播放头正好在里面。太短、拆不了的为 null。 */
   splitMs: { startMs: number; isHere: boolean } | null;
   canJoin: boolean;
+  /** 现在用的视频对不上这里了。 */
+  isOff: boolean;
   onChange: (changes: { singerId?: string | null; locationId?: string }) => void;
   onSplit: () => void;
   onJoin: () => void;
@@ -129,6 +132,14 @@ export function CutInspector({
       <Notice tone={note.tone === 'ok' ? 'success' : note.tone}>
         <p>{note.text}</p>
       </Notice>
+      {isOff && number !== null && (
+        <Notice tone="warning">
+          <p>
+            拍好的视频和现在的切点或者歌对不上了。
+            <Link to={shotPagePath(row.id)}>去看哪里不对</Link>
+          </p>
+        </Notice>
+      )}
       <p className="cut-tip muted">
         <MoveHorizontal size={15} aria-hidden />
         <span>

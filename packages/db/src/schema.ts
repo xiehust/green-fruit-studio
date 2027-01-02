@@ -587,7 +587,19 @@ export interface SongCutsTable {
   work_id: Fixed<string>;
   version: number;
   save_id: string;
+  /** 这一次写之前的那一版。 */
+  before: unknown;
+  /** 换歌之前的切点。之后又挪过的为 null。 */
+  carried: unknown;
   updated_at: Generated<Date>;
+}
+/** 照歌切时去掉的镜头，原样留着，撤销时放回来。 */
+export interface SongCutRemovedTable {
+  shot_id: Fixed<string>;
+  work_id: Fixed<string>;
+  episode_id: Fixed<string>;
+  rows: unknown;
+  removed_at: Generated<Date>;
 }
 
 /** 一个镜头从歌里的第几毫秒到第几毫秒，谁在唱。总是整支一起写，所以首尾相接。 */
@@ -598,6 +610,8 @@ export interface SongSpansTable {
   start_ms: number;
   end_ms: number;
   singer_id: string | null;
+  /** 选他在唱时自动加进画面的造型。主人自己加的为 null。 */
+  added_look_id: string | null;
 }
 
 /** 导出过的成片，和正在做的。 */
@@ -993,6 +1007,7 @@ export interface Database {
   final_cuts: FinalCutsTable;
   song_cuts: SongCutsTable;
   song_spans: SongSpansTable;
+  song_cut_removed: SongCutRemovedTable;
   exports: ExportsTable;
   export_files: ExportFilesTable;
   selections: SelectionsTable;

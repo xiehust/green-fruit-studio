@@ -117,7 +117,7 @@ export function Overview({
           ))}
         </div>
         <p>
-          {describeShots(progress.spending)}
+          {describeShots(progress.spending, isMv)}
           <span className="muted">
             。出图{!isMv && '、拆剧本'}和已删除镜头的花费在作品的“生成记录”里
           </span>

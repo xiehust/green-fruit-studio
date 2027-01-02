@@ -75,6 +75,19 @@ export async function findEpisode(db: Kysely<Database>, id: string): Promise<Epi
   };
 }
 
+/** MV 的每一场在歌的哪一段，写成一组的样子：同一段的共用第一场的编号。 */
+export async function readSectionOf(
+  db: Kysely<Database>,
+  episodeId: string,
+): Promise<Map<string, { sceneId: string; sceneLabel: string }>> {
+  const { sections = [] } = await findEpisode(db, episodeId);
+  return new Map(
+    sections.flatMap(({ label: sceneLabel, sceneIds }) =>
+      sceneIds.map((id) => [id, { sceneId: sceneIds[0] ?? id, sceneLabel }] as const),
+    ),
+  );
+}
+
 const lengthIn = (spans: ReadonlyMap<string, SongSpan> | null, shotId: string) => {
   const span = spans?.get(shotId);
   return span && span.endMs - span.startMs;

@@ -1,5 +1,5 @@
 import type { Music, SongCut, SongTiming, Work, WorkSummary } from '@green-fruit/shared';
-import { sungCharacters } from '@green-fruit/shared';
+import { removedFrom, sungCharacters } from '@green-fruit/shared';
 import { call } from './image-settings.ts';
 import { makeRecording } from './recordings.ts';
 import type { Studio } from './studio.ts';
@@ -188,7 +188,8 @@ export function cutClient(client: Client, episodeId: string) {
       client.send('POST', `${url}/song-cut`, {
         body: {
           ...{ version: now.version, saveId: crypto.randomUUID(), musicId: now.song?.musicId },
-          shots,
+          // 和页面一样：now 里有、这一版里没有的，写明是看着它去掉的。
+          ...{ shots, removes: removedFrom(now.shots, shots as { id: string }[]) },
           ...changes,
         },
       }),

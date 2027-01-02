@@ -44,7 +44,7 @@ function Studio({ loaded, url }: { loaded: MusicStudio; url: string }) {
     <Page title={isMv ? '歌' : workName}>
       <WorkTabs workId={workId} />
       <RefreshProblem problem={problem} refresh={refresh} />
-      <MvSong studio={latest} />
+      <MvSong studio={latest} onUse={useSong} onChanged={refresh} />
       <div className="music-page">
         <MakeMusic {...{ url, models, pieces, read }} onlySong={isMv} />
         <div className="music-results">

@@ -1,18 +1,25 @@
-import type {
-  Character,
-  EpisodeProgress,
-  EpisodeTimeline,
-  FinalView,
-  Home,
-  Reference,
-  Shot,
-  SongCutSaved,
-  WorkSummary,
+import {
+  type Character,
+  describeGaps,
+  type EpisodeProgress,
+  type EpisodeTimeline,
+  type FinalView,
+  type Home,
+  type MusicStudio,
+  planFinal,
+  type Reference,
+  type SegmentPreviz,
+  type Shot,
+  type SongCut,
+  type SongCutSaved,
+  type VideoModelOption,
+  type WorkSummary,
 } from '@green-fruit/shared';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
-import { addSong, cutClient, MV_SONG, newCut, newMv } from '../../../test/support/mv.ts';
+import { addSong, cutClient, MV_SONG, newCut, newMv, timingOf } from '../../../test/support/mv.ts';
 import { overlap, slowly } from '../../../test/support/overlap.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
+import { makeVideo } from '../../../test/support/videos.ts';
 import { completeJobs, settingsClient } from './support.ts';
 
 /** MV：一首歌、一集，镜头照歌切，见 ADR 0039。 */
@@ -179,7 +186,7 @@ test('挪一条线只动左右两个；合起来再撤销，编号、画面、�
     await cut.write(await cut.read(), [
       newCut(0),
       newCut(11_429, { singerId: person.id }),
-      newCut(20_000, { content: { action: '天台上的风', size: 'medium', time: '黄昏' } }),
+      newCut(20_000, { content: { action: '天台上的风', size: 'medium' } }),
     ]),
   );
   // 在唱的人自动出场。
@@ -188,6 +195,9 @@ test('挪一条线只动左右两个；合起来再撤销，编号、画面、�
     [look.id],
     [],
   ]);
+  const scene = (await shotOf(first.shots[2]?.id)).scene.id;
+  const dusk = { version: 1, saveId: crypto.randomUUID(), time: '黄昏' };
+  expect((await owner.send('PATCH', `/api/scenes/${scene}`, { body: dusk })).statusCode).toBe(200);
   const before = await shotOf(first.shots[2]?.id);
   const moved = saved(
     await cut.write(
@@ -234,6 +244,302 @@ test('挪一条线只动左右两个；合起来再撤销，编号、画面、�
   const once = saved(await cut.write(undone, list, { saveId }));
   const again = saved(await cut.write(undone, list, { saveId }));
   expect(again.version).toBe(once.version);
+});
+
+test('没收到回答又来一次的，拿到的还是写之前的那一版，撤销放得回去', async () => {
+  const { cut, music, work } = await start();
+  const three = saved(
+    await cut.write(await cut.read(), [newCut(0), newCut(20_000), newCut(40_000)]),
+  );
+  const saveId = crypto.randomUUID();
+  const list = three.before.shots.length === 0 ? three.shots.slice(0, 2).map(toInput) : [];
+  const once = saved(await cut.write(three, list, { saveId }));
+  const again = saved(await cut.write(three, list, { saveId }));
+  expect(again.before).toEqual(once.before);
+  expect(again.before.shots).toHaveLength(3);
+  const undone = saved(await cut.write(again, again.before.shots));
+  expect(undone.shots.map(({ action }) => action)).toEqual(three.shots.map(({ action }) => action));
+  // 换歌也一样。
+  const other = await addSong(studio, owner, work.id, { name: '二号' });
+  const choiceId = crypto.randomUUID();
+  const first = saved(await cut.choose(other.id, music.id, choiceId));
+  const second = saved(await cut.choose(other.id, music.id, choiceId));
+  expect(second.before).toEqual(first.before);
+  expect(second.before).toMatchObject({ musicId: music.id, shots: [{}, {}, {}] });
+});
+const toInput = ({ id, startMs, singerId, locationId }: SongCut['shots'][number]) => ({
+  ...{ id, startMs, singerId, locationId },
+});
+
+test('去掉镜头要写明看到的是什么样：别处刚加的、刚写过的、刚拍过的，一个都不悄悄去掉', async () => {
+  const { cut } = await start();
+  const seen = saved(await cut.write(await cut.read(), [newCut(0), newCut(20_000)]));
+  const [a, b] = seen.shots.map(toInput) as [object, object];
+  const removes = seen.shots.slice(1).map(({ id, seen: mark }) => ({ id, seen: mark }));
+  // 别处加了一个。版本号是新的，可是没有写明要去掉它。
+  const c = newCut(40_000);
+  const now = saved(await cut.write(seen, [a, b, c]));
+  const blind = await cut.write(now, [a, b], { removes: [] });
+  expect([blind.statusCode, blind.json().message]).toEqual([
+    409,
+    expect.stringMatching(/镜头 3 .*没有改/),
+  ]);
+  expect(blind.json().latest.shots).toHaveLength(3);
+  // 看过之后又写了画面，切点的版本没有变。
+  const shot = await shotOf(seen.shots[1]?.id);
+  const written = { version: shot.version, saveId: crypto.randomUUID(), lens: '长焦' };
+  await owner.send('PATCH', `/api/shots/${shot.id}`, { body: written });
+  const late = await cut.write(now, [a, c], { removes });
+  expect(late.json().message).toMatch(/镜头 2 /);
+  const fresh = await cut.read();
+  // 只挪切点不影响。
+  expect(saved(await cut.write(fresh, [a, c])).shots).toHaveLength(2);
+});
+
+test('撤销原样放回：站位、另选的模型、白模、拍过的和选用的都在，接着能用', async () => {
+  const { work, episodeId } = await newMv(owner, { name: '放回来' });
+  const cut = cutClient(owner, episodeId);
+  await cut.choose((await addSong(studio, owner, work.id)).id);
+  const place = await me.approve(await me.upload(await me.newLocation(work.id, '海边'), 'wide'));
+  const made = saved(
+    await cut.write(await cut.read(), [
+      newCut(0, { locationId: place.id }),
+      newCut(4200, { locationId: place.id }),
+      newCut(8400, { locationId: place.id }),
+    ]),
+  );
+  const shot = await shotOf(made.shots[1]?.id);
+  const url = `/api/segments/${shot.segment.id}`;
+  const stand = { version: 1, saveId: crypto.randomUUID(), blocking: '她站在左边，朝右' };
+  expect((await owner.send('PATCH', url, { body: stand })).statusCode).toBe(200);
+  const models = await get<VideoModelOption[]>('/api/video-models');
+  const videoModel = models.filter(({ simulated }) => simulated).at(-1)?.id;
+  const picked = { videoModel, replaces: null };
+  expect((await owner.send('POST', `${url}/video-model`, { body: picked })).statusCode).toBe(200);
+  const previz = {
+    ...{ requestId: crypto.randomUUID(), replaces: null },
+    code: "person('路人').walk([0, 2], [1, 0])\ncamera(1, { look: [0, 1, 0] })",
+  };
+  expect((await owner.send('POST', `${url}/previz`, { body: previz })).statusCode).toBeLessThan(
+    300,
+  );
+  await me.submitVideo(shot);
+  await completeJobs(studio);
+  const { candidates } = await me.shotJobs(shot.id);
+  const selection = { jobId: candidates[0]?.jobId, replaces: null };
+  await owner.send('POST', `${url}/selection`, { body: selection });
+  const before = await shotOf(shot.id);
+
+  const now = await cut.read();
+  const joined = saved(
+    await cut.write(
+      now,
+      [0, 2].map((at) => toInput(now.shots[at] as never)),
+    ),
+  );
+  expect(joined.shots).toHaveLength(2);
+  const undone = saved(await cut.write(joined, joined.before.shots));
+  expect(undone.shots.map(({ id, videos }) => [id, videos])).toEqual(
+    now.shots.map(({ id, videos }) => [id, videos]),
+  );
+  const after = await shotOf(shot.id);
+  expect(after).toEqual(before);
+  expect(after.segment).toMatchObject({ blocking: '她站在左边，朝右', videoModel });
+  const jobs = await me.shotJobs(shot.id);
+  expect(jobs.selection?.jobId).toBe(candidates[0]?.jobId);
+  expect(jobs.candidates).toHaveLength(1);
+  const kept = await get<SegmentPreviz>(`${url}/previz`);
+  expect(kept.current?.number).toBe(1);
+});
+
+test('换唱的人：自动加进画面的一起换掉，主人自己加的不动', async () => {
+  const { cut, work } = await start();
+  const people = await Promise.all(
+    ['甲', '乙'].map(async (name) => {
+      const person = await me.newCharacter(work.id, name);
+      return { id: person.id, lookId: (await me.newLook(person.id, '便装')).id };
+    }),
+  );
+  const [one, two] = people as [(typeof people)[0], (typeof people)[0]];
+  let now: SongCut = saved(await cut.write(await cut.read(), [newCut(0), newCut(20_000)]));
+  const sing = async (singerId: string | null) => {
+    now = saved(
+      await cut.write(
+        now,
+        now.shots.map((shot, at) => ({ ...toInput(shot), ...(at === 1 ? { singerId } : {}) })),
+      ),
+    );
+    return now.shots[1]?.cast.map(({ characterId }) => characterId);
+  };
+  expect(await sing(one.id)).toEqual([one.id]);
+  expect(await sing(two.id)).toEqual([two.id]);
+  expect(await sing(null)).toEqual([]);
+  const shot = await shotOf(now.shots[1]?.id);
+  const cast = [{ characterId: one.id, lookId: one.lookId }];
+  await owner.send('PATCH', `/api/shots/${shot.id}`, {
+    body: { version: shot.version, saveId: crypto.randomUUID(), cast },
+  });
+  now = await cut.read();
+  expect(await sing(one.id)).toEqual([one.id]);
+  expect(await sing(two.id)).toEqual([one.id, two.id]);
+  expect(await sing(null)).toEqual([one.id]);
+});
+
+test('导进来的唱的镜头：挪了还对得上的跟着对上，裁掉的开头能还回来；对不上、换了歌的写明要重拍', async () => {
+  const { cut, work, music, episodeId } = await start();
+  const person = await me.newCharacter(work.id, '夏禾');
+  await me.newLook(person.id, '白裙');
+  const made = saved(
+    await cut.write(await cut.read(), [
+      newCut(0),
+      newCut(10_000, { singerId: person.id }),
+      newCut(15_000),
+    ]),
+  );
+  const shotId = made.shots[1]?.id ?? '';
+  const query = new URLSearchParams({ requestId: crypto.randomUUID(), name: '唱的.mp4' });
+  const imported = await owner.send('POST', `/api/shots/${shotId}/videos?${query}`, {
+    body: await makeVideo({ seconds: 6 }),
+    headers: { 'content-type': 'application/octet-stream' },
+  });
+  expect(imported.statusCode, imported.body).toBe(201);
+  const state = async () => {
+    const view = await get<FinalView>(`/api/episodes/${episodeId}/final`);
+    const { timeline } = planFinal(view.timeline, view.cut, view.musics);
+    const picture = timeline.shots[1]?.picture;
+    if (picture?.kind !== 'video') throw new Error('没有视频');
+    return [picture.fromMs, picture.expired];
+  };
+  const moveTo = async (startMs: number, endMs = 15_000) => {
+    const now = await cut.read();
+    const list = now.shots.map((shot, at) => ({
+      ...toInput(shot),
+      startMs: [0, startMs, endMs][at],
+    }));
+    saved(await cut.write(now, list));
+  };
+  const whatOf = async () =>
+    (await me.shotJobs(shotId)).candidates[0]?.changes.map(({ what }) => what).join() ?? '';
+  expect(await state()).toEqual([0, false]);
+  await moveTo(10_500);
+  expect(await state()).toEqual([500, false]);
+  await moveTo(9000, 14_000);
+  expect(await state()).toEqual([0, true]);
+  expect(await whatOf()).toMatch(/切点挪早了.*要重拍或者重新导入/);
+
+  // 在别处拍的时候前面多留了 0.4 秒，开头裁掉它：挪早 0.3 秒，少裁一点就对上了。
+  await moveTo(10_000);
+  const { candidates } = await me.shotJobs(shotId);
+  const view = await get<FinalView>(`/api/episodes/${episodeId}/final`);
+  const trim = { shotId, jobId: candidates[0]?.jobId, headMs: 400, tailMs: 0, ownSound: null };
+  await owner.send('PATCH', `/api/episodes/${episodeId}/final-cut`, {
+    body: { version: view.cut.version, saveId: crypto.randomUUID(), shots: [trim] },
+  });
+  expect(await state()).toEqual([400, false]);
+  await moveTo(9700, 14_700);
+  expect(await state()).toEqual([100, false]);
+  await moveTo(9000, 14_000);
+  expect(await state()).toEqual([0, true]);
+  await moveTo(10_000, 17_000);
+  expect(await whatOf()).toContain('不够长');
+
+  await moveTo(10_000);
+  expect(await whatOf()).toBe('');
+  const other = await addSong(studio, owner, work.id, { name: '二号' });
+  await cut.choose(other.id, music.id);
+  expect(await whatOf()).toMatch(/换了一首歌.*要重拍或者重新导入/);
+  const gaps = await get<FinalView>(`/api/episodes/${episodeId}/final`);
+  expect(
+    describeGaps(gaps.timeline.shots, gaps.cut, planFinal(gaps.timeline, gaps.cut, gaps.musics)),
+  ).toContain('可能过期');
+  // 不唱的镜头只看够不够长，换歌不要紧。
+  const now = await cut.read();
+  saved(
+    await cut.write(
+      now,
+      now.shots.map((shot) => ({ ...toInput(shot), singerId: null })),
+    ),
+  );
+  expect(await whatOf()).toBe('');
+});
+
+test('换过去再换回来，切点和音量原样；自己挪过之后才重新算；没对过歌词就换的，对好之后能重新挪', async () => {
+  const { cut, work, music, episodeId } = await start();
+  const made = saved(
+    await cut.write(await cut.read(), [newCut(0), newCut(20_123), newCut(41_777), newCut(55_001)]),
+  );
+  const view = await get<FinalView>(`/api/episodes/${episodeId}/final`);
+  await owner.send('PATCH', `/api/episodes/${episodeId}/final-cut`, {
+    body: {
+      ...{ version: view.cut.version, saveId: crypto.randomUUID() },
+      music: { ...view.cut.music, volume: 60 },
+    },
+  });
+  const short = { durationMs: 9000, lines: [['Verse', '很短', 1000, 3000]] } as never;
+  const wrong = await addSong(studio, owner, work.id, { name: '选错的', song: short });
+  const second = await addSong(studio, owner, work.id, { name: '二号' });
+  await cut.choose(wrong.id, music.id);
+  await cut.choose(second.id, wrong.id);
+  const back = saved(await cut.choose(music.id, second.id));
+  expect(starts(back)).toEqual(starts(made));
+  const after = await get<FinalView>(`/api/episodes/${episodeId}/final`);
+  expect(after.cut.music).toMatchObject({ musicId: music.id, volume: 60, role: 'song' });
+
+  // 太短的歌里每个都不到一秒，照样能合起来、改谁在唱。
+  const many = saved(
+    await cut.write(
+      back,
+      [
+        ...back.shots.map(toInput),
+        ...[3000, 6000, 9000, 12_000, 15_000, 24_000, 28_000, 33_000].map((at) => newCut(at)),
+      ].sort((one, other) => one.startMs - other.startMs),
+    ),
+  );
+  const squeezed = saved(await cut.choose(wrong.id, music.id));
+  expect(squeezed.shots.every(({ startMs, endMs }) => endMs - startMs < 1000)).toBe(true);
+  const joined = saved(await cut.write(squeezed, squeezed.shots.slice(0, -1).map(toInput)));
+  expect(joined.shots).toHaveLength(many.shots.length - 1);
+  const shorter = joined.shots.map((shot, at) => ({
+    ...toInput(shot),
+    startMs: shot.startMs + (at === 1 ? 100 : 0),
+  }));
+  expect((await cut.write(joined, shorter)).json().message).toContain('至少要');
+
+  // 第二版前奏长 12 秒，换的时候还没有对过歌词。
+  const other = await start();
+  const first = saved(
+    await other.cut.write(await other.cut.read(), [newCut(0), newCut(21_000), newCut(42_100)]),
+  );
+  const late = {
+    durationMs: 76_300,
+    lines: MV_SONG.lines.map(([section, text, from, to]) => [
+      ...[section, text, from + 12_000, to + 12_000],
+    ]),
+  } as unknown as typeof MV_SONG;
+  const untimed = await addSong(studio, owner, other.work.id, { song: late, isTimed: false });
+  const rough = saved(await other.cut.choose(untimed.id, other.music.id));
+  const mv = async () => (await get<MusicStudio>(`/api/works/${other.work.id}/music`)).mv;
+  expect(await mv()).toMatchObject({ canRealign: true, previousMusicId: other.music.id });
+  const realign = () =>
+    owner.send('POST', `${other.cut.url}/song`, {
+      body: {
+        ...{ musicId: untimed.id, replaces: untimed.id, realigns: true },
+        saveId: crypto.randomUUID(),
+      },
+    });
+  expect((await realign()).statusCode).toBe(409);
+  await studio.db
+    .insertInto('song_details')
+    .values({
+      ...{ media_id: untimed.mediaId, work_id: other.work.id, lyrics: '词' },
+      timing: JSON.stringify(timingOf(late)),
+    })
+    .execute();
+  const exact = saved(await realign());
+  expect(Math.abs((rough.shots[1]?.startMs ?? 0) - 33_000)).toBeGreaterThan(3000);
+  expect(Math.abs((exact.shots[1]?.startMs ?? 0) - 33_000)).toBeLessThan(450);
+  expect(await mv()).toMatchObject({ canRealign: false });
+  expect(starts(saved(await other.cut.choose(other.music.id, untimed.id)))).toEqual(starts(first));
 });
 
 test('两个人同时挪：真的一先一后，只有一个写得进去', async () => {

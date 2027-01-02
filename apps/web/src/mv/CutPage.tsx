@@ -10,6 +10,7 @@ import {
   SPAN_MIN_MS,
   snapPointsOf,
   sungIn,
+  type TimelineShot,
 } from '@green-fruit/shared';
 import {
   ArrowRight,
@@ -82,6 +83,9 @@ function Cut({ loaded, url }: { loaded: SongCut; url: string }) {
     />
   );
 }
+
+const isOff = (picture: TimelineShot['picture'] | undefined) =>
+  picture?.kind === 'video' && picture.expired;
 
 /** 还不能切：没有选歌，或者歌还没有对过歌词。 */
 function NotYet({ cut: { work, song } }: { cut: SongCut }) {
@@ -180,10 +184,8 @@ function Ready({
     const isSure = await confirm({
       title: '重新切一版？',
       body: `现在的 ${rows.length} 个镜头都会去掉，换成程序照歌词切的一版，写过的画面也没有了。${
-        made.length > 0
-          ? `其中 ${made.length} 个拍过，视频还在“生成记录”里，撤销也接不回来。`
-          : '不满意可以撤销。'
-      }`,
+        made.length > 0 ? `其中 ${made.length} 个拍过。` : ''
+      }不满意可以撤销，写过的和拍过的都会一起回来。`,
       confirm: '重新切',
       danger: true,
     });
@@ -211,7 +213,13 @@ function Ready({
     const shot = cut.shots.find(({ id }) => id === selected.id);
     const added = {
       ...{ id: crypto.randomUUID(), startMs: splitMs.startMs, singerId, locationId },
-      content: { action: selected.action, size: selected.size, cast: shot?.cast ?? [] },
+      // 自动加进画面的那个人不抄：新的这一半也会自动加，换人时才能一起换掉。
+      content: {
+        ...{ action: selected.action, size: selected.size },
+        cast: (shot?.cast ?? []).filter(
+          ({ characterId }) => !shot?.isCastAdded || characterId !== shot.singerId,
+        ),
+      },
     };
     change([...list.slice(0, index + 1), added, ...list.slice(index + 1)]);
     select(added.id);
@@ -225,7 +233,7 @@ function Ready({
     if (hasVideo(gone)) {
       const isSure = await confirm({
         title: `把镜头 ${selected.number} 和 ${next.number} 合起来？`,
-        body: `镜头 ${gone.number} 拍过，合起来之后它的视频只留在“生成记录”里，撤销也接不回来。`,
+        body: `镜头 ${gone.number} 拍过，合起来之后只用镜头 ${kept.number} 的。撤销的话，它和视频都会回来。`,
         confirm: '合起来',
         danger: true,
       });
@@ -239,12 +247,27 @@ function Ready({
     select(kept.id);
   }
 
+  /** 改完之后，要去掉的镜头又写过、拍过的先问：撤销之后就没有了。 */
+  async function undo() {
+    const { touched } = cutting;
+    if (touched.length > 0) {
+      const isSure = await confirm({
+        title: '撤销这一步？',
+        body: `撤销会去掉镜头 ${touched.join('、')}，它之后又写过或者拍过，去掉之后找不回来。`,
+        confirm: '仍然撤销',
+        danger: true,
+      });
+      if (!isSure) return;
+    }
+    cutting.undo();
+  }
+
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const target = event.target as HTMLElement;
     if (event.defaultPrevented || target.closest('input, textarea, [role="dialog"]')) return;
     if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'z') {
       event.preventDefault();
-      if (cutting.canUndo) cutting.undo();
+      if (cutting.canUndo) void undo();
     } else if (event.key === ' ' && target.closest('.cut-track')) {
       event.preventDefault();
       player?.toggle();
@@ -287,6 +310,7 @@ function Ready({
               row={selected}
               splitMs={splitMs}
               canJoin={index < rows.length - 1}
+              isOff={isOff(pictures.get(selected.id))}
               onChange={(changes) =>
                 change(list.map((one) => (one.id === selected.id ? { ...one, ...changes } : one)))
               }
@@ -367,7 +391,7 @@ function Ready({
                   size="small"
                   icon={Undo2}
                   disabled={!cutting.canUndo}
-                  onClick={cutting.undo}
+                  onClick={() => void undo()}
                 >
                   撤销
                 </Button>
