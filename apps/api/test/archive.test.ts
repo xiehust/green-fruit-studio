@@ -202,7 +202,7 @@ test('状态不明的，归档之后也能结清，不会再花钱', async () =>
 test('归档超过一天才取回来：没交出去的取消，额度收回，都说明白', async () => {
   const { work, shot } = await me.newReadyShot();
   await me.post(`/api/works/${work.id}/allowance`, {
-    terms: { cents: 1000, expiresAt: null, includesFree: false },
+    terms: { cents: 1000, expiresAt: null },
     seen: null,
   });
   const id = await submitReal(shot);
@@ -221,7 +221,7 @@ test('等批准的归档之后不能批，也不作废；取回来还能批。�
   const { work, shot } = await me.newReadyShot();
   const id = await propose(shot);
   await me.post(`/api/works/${work.id}/allowance`, {
-    terms: { cents: 1000, expiresAt: null, includesFree: false },
+    terms: { cents: 1000, expiresAt: null },
     seen: null,
   });
   await archive(work.id);

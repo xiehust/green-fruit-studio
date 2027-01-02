@@ -4,8 +4,8 @@ import {
   describeBasis,
   editPrompt,
   findImageModel,
+  freeImageModelOf,
   imageConsoleOf,
-  isFreeImage,
   joinPrompt,
   markPictures,
   promptProblems,
@@ -121,6 +121,6 @@ test('自己部署的 H3-Image：图写成 <Picture 1>，只换真的有的几�
   expect(official && markPictures(official, text, 3)).toBe(text);
   expect(own).toMatchObject({ free: true, simulated: false, consoleUrl: null });
   expect(official?.free).toBe(false);
-  expect(isFreeImage({ model: 'self-hosted-h3-image', simulated: false })).toBe(true);
-  expect(isFreeImage({ model: 'MiniMax-H3-Image', simulated: false })).toBe(false);
+  expect(freeImageModelOf({ model: 'self-hosted-h3-image', simulated: false })?.free).toBe(true);
+  expect(freeImageModelOf({ model: 'MiniMax-H3-Image', simulated: false })).toBeUndefined();
 });

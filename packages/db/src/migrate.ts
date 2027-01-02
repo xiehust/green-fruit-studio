@@ -41,6 +41,7 @@ import * as stages from './migrations/0038_stages.ts';
 import * as openings from './migrations/0039_openings.ts';
 import * as firstFrame from './migrations/0040_first_frame.ts';
 import * as animated3d from './migrations/0041_animated_3d.ts';
+import * as ownMachine from './migrations/0042_own_machine.ts';
 import type { Database } from './schema.ts';
 
 // 只能追加。已经合并的迁移不要改，要调整就写新的一条。几个分支同时在做时，编号先分好，合并的先后不一定
@@ -87,6 +88,7 @@ const migrations: Record<string, Migration> = {
   '0039_openings': openings,
   '0040_first_frame': firstFrame,
   '0041_animated_3d': animated3d,
+  '0042_own_machine': ownMachine,
 };
 
 /**

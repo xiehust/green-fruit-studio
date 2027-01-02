@@ -122,7 +122,9 @@ export function CharacterVoices({
               '这部作品现在照配音拍，不定也能拍；只有在成片页“照角色的声音重说”时才用得上。'}
           </p>
           <PriceHold offer={paying.offer}>
-            {paying.isBudgetMissing && <BudgetMissing workId={work.id} onSaved={read} />}
+            {paying.isBudgetMissing && (
+              <BudgetMissing workId={work.id} paid="真的音色的试听" onSaved={read} />
+            )}
             {(making.length > 0 || listening.length > 0 || unpicked.length > 0 || all) && (
               <div className="actions speakers-all">
                 {making.length > 0 && (

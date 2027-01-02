@@ -13,7 +13,6 @@ import {
 import { Check, ImagePlus, PencilLine } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { Link, useLocation } from 'react-router';
-import { BudgetMissing } from '../BudgetSummary.tsx';
 import { MachineStatus } from '../generate/MachineStatus.tsx';
 import { modelSettingsPath } from '../links.ts';
 import { Picture as Thumbnail } from '../MediaPlayer.tsx';
@@ -30,7 +29,7 @@ import { Panel } from '../ui/Panel.tsx';
 import { Select } from '../ui/Select.tsx';
 import { isOf, type PictureKey, type Pictures, slotOf } from './usePictures.ts';
 
-/** 没有接上图片机器、没有读到、没有预算，和上次没有收到回答，在一处说一遍。 */
+/** 没有接上图片机器、没有读到，和上次没有收到回答，在一处说一遍。用自己的机器不收费，不用预算。 */
 export function PictureProblems({ pictures }: { pictures: Pictures }) {
   const { data, problem, failure, submission } = pictures;
   const { pathname } = useLocation();
@@ -48,9 +47,6 @@ export function PictureProblems({ pictures }: { pictures: Pictures }) {
             {isAdmin && <Link to={modelSettingsPath('image', pathname)}>去“模型”页处理</Link>}
           </p>
         </Notice>
-      )}
-      {data && !data.problem && data.budget.limitCents === null && (
-        <BudgetMissing workId={data.workId} />
       )}
       {data?.model && <MachineStatus model={data.model.id} />}
     </>
@@ -96,7 +92,7 @@ export function PicturePanel({
   const figures = 'people' in slot ? slot.people.length : null;
   const peopleCount = readPeople(people);
   const wrongPeople = figures === null ? '' : explainPeople(people, { figures, note });
-  const isBlocked = pictures.busy || pictures.submission.blocked || data.budget.limitCents === null;
+  const isBlocked = pictures.busy || pictures.submission.blocked;
   return (
     <Panel title={title} aria-label={title}>
       <div className="stand-about muted">{about}</div>

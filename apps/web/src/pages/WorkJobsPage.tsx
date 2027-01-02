@@ -46,7 +46,7 @@ function Jobs({ loaded, url }: { loaded: WorkJobs; url: string }) {
       <WorkTabs workId={work.id} />
       <RefreshProblem problem={problem} refresh={refresh} />
       <Panel title="预算">
-        <BudgetSummary budget={budget} workId={work.id} onSaved={refresh} />
+        <BudgetSummary budget={budget} />
       </Panel>
       <HeldJobsPanel workId={work.id} held={held} onChanged={refresh} />
       {waiting.length > 0 && (

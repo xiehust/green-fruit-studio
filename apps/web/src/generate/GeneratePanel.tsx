@@ -14,7 +14,7 @@ import {
 import { RotateCw, Sparkles, Wallet } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { BudgetSummary } from '../BudgetSummary.tsx';
+import { BudgetMissing, BudgetSummary } from '../BudgetSummary.tsx';
 import { JumpButton } from '../JumpButton.tsx';
 import { FREE_NOTE, formatPrice, formatYuan } from '../money.ts';
 import { PausedJobs } from '../PausedJobs.tsx';
@@ -117,8 +117,9 @@ export function GeneratePanel({
       ? `${model.label}${isFree ? '' : `（${VIDEO_MODE_LABELS[mode]}）`}，${formatPrice(offer.cents, model.simulated, isFree)}`
       : null;
   const isQuoting = quoted === null;
-  const disabled =
-    busy || blocked || unsaved || stale !== '' || !offer || isQuoting || budget.limitCents === null;
+  /** 只有收费的才要有预算上限。 */
+  const needsBudget = isPaid && budget.limitCents === null;
+  const disabled = busy || blocked || unsaved || stale !== '' || !offer || isQuoting || needsBudget;
 
   async function generate() {
     if (!offer || !what) return;
@@ -232,8 +233,10 @@ export function GeneratePanel({
         </Notice>
       )}
       <div id="generate-budget" tabIndex={-1}>
-        {(!isFree || budget.limitCents === null) && (
-          <BudgetSummary budget={budget} workId={workId} real={isReal} />
+        {needsBudget ? (
+          <BudgetMissing workId={workId} paid={`${model.label} `} />
+        ) : (
+          !isFree && budget.limitCents !== null && <BudgetSummary budget={budget} real={isReal} />
         )}
       </div>
       <Problem text={problem} />

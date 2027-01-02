@@ -557,7 +557,7 @@ test('停下、收回之后写明还有几个照常扣费，能一起取消；�
   const { workId, propose } = await readyToPropose(page, '停下之后');
   const agent = connect();
   const headers = { origin: new URL(page.url()).origin };
-  const terms = { cents: 100, expiresAt: '2099-12-31T12:00:00.000Z', includesFree: true };
+  const terms = { cents: 100, expiresAt: '2099-12-31T12:00:00.000Z' };
   const given = await page.request.post(`/api/works/${workId}/allowance`, {
     headers,
     data: { terms, seen: null },

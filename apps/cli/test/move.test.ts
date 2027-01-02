@@ -74,8 +74,8 @@ test.concurrent('搬到新电脑：每一行、每个文件都一样，密钥解
          values ('claude-code', '1', now()) returning id),
        step as (insert into agent_activities (id, session_id, tool, status, summary, quote, answer)
          select uuidv7(), id, 'generate', 'done', '提了一份', '', '' from session returning id),
-       given as (insert into agent_allowances (work_id, limit_cents, includes_free, granted_by)
-         select work.id, 500, false, users.id from work, (select id from users limit 1) users)
+       given as (insert into agent_allowances (work_id, limit_cents, granted_by)
+         select work.id, 500, users.id from work, (select id from users limit 1) users)
      insert into agent_approvals (work_id, activity_id, kind, requests, targets, items, details, cents, fingerprint)
        select work.id, step.id, 'submit', '[]', '{segment:1}', '[]', '[]', 150, 'x' from work, step`,
   );

@@ -4,16 +4,20 @@ import {
   ACTIVE_STATUSES,
   type Allowance,
   type Approval,
+  type ApprovalList,
   activityOf,
   BATCH_CANDIDATES_MAX,
   type BatchProgress,
   type BatchQuote,
   type BatchTotal,
   batchScopeSchema,
+  describePaidItems,
   describeStall,
   IMAGE_TARGET_LABELS,
   IMAGES_AT_ONCE_MAX,
   type ImageGeneration,
+  isPaidBatch,
+  isPaidModel,
   isPaused,
   type Job,
   jobStatusLabel,
@@ -35,7 +39,13 @@ import { z } from 'zod';
 import { ApiError } from '../../errors.ts';
 import { describePreviz, describeStart } from '../approval-items.ts';
 import type { Call } from '../call.ts';
-import { NO_OPENINGS, type PictureQuote, quotePictures, skippedOpening } from './pictures.ts';
+import {
+  NO_OPENINGS,
+  type PictureQuote,
+  quotePictures,
+  skippedOpening,
+  submitPictures,
+} from './pictures.ts';
 import {
   type Activity,
   cut,
@@ -142,7 +152,7 @@ export const generateTools: Tool[] = [
         );
         const { items, next } = pageOf(sorted.map(describeSound), 1);
         return {
-          text: `${describeSounds(sounds)}${next === null ? '' : `只列了 ${items.length} 条，还有 ${sounds.items.length - items.length} 条没有列，scope 填 scene 一场一场地看。`}${sounds.fingerprint ? NEXT_REAL : ''}`,
+          text: `${describeSounds(sounds)}${next === null ? '' : `只列了 ${items.length} 条，还有 ${sounds.items.length - items.length} 条没有列，scope 填 scene 一场一场地看。`}${sounds.fingerprint ? (sounds.free ? NEXT_FREE : NEXT_PAID) : ''}`,
           data: { items },
         };
       }
@@ -156,22 +166,28 @@ export const generateTools: Tool[] = [
             : state.model.simulated
               ? `${name}的 ${count} 张图是模拟的，不花钱。`
               : state.model.free
-                ? `${name}的 ${count} 张图用主人自己的机器画，不收钱，但要主人批准${describeBase(state, target)}。`
+                ? `${name}的 ${count} 张图用主人自己的机器画，不收钱${describeBase(state, target)}。`
                 : `${name}的 ${count} 张图会真的花钱，每张 ${yuan(target.cents)}${describeBase(state, target)}。`,
         ),
         ...(pictures.length > 0 || options.fromOpenings ? [`${NO_OPENINGS}。`] : []),
-        ...pictures.map(({ name, problem, proposal }) =>
+        ...pictures.map(({ name, problem, proposal, isPaid }) =>
           problem
             ? `${name}现在不能出：${problem}。`
-            : `${name}，每样 ${proposal.count} 张，用主人自己的机器画，不收钱，但要主人批准。`,
+            : `${name}，每样 ${proposal.count} 张，${isPaid ? '会真的花钱' : '用主人自己的机器画，不收钱'}。`,
         ),
       ];
       const isReal =
         (shots?.real.jobs ?? 0) > 0 ||
         images.some(({ state }) => !state.model.simulated) ||
         pictures.some(({ problem }) => !problem);
+      const paid = describePaid({ shots, images, pictures });
+      const next = paid
+        ? `${describeNoBudget(paid, { shots, images })}${NEXT_PAID}`
+        : isReal
+          ? NEXT_FREE
+          : NEXT_SIMULATED;
       return {
-        text: `${texts.join('')}${isReal ? NEXT_REAL : NEXT_SIMULATED}`,
+        text: `${texts.join('')}${next}`,
         data: {
           ...(shots ? summarize(shots) : {}),
           ...(images.length > 0
@@ -197,7 +213,7 @@ export const generateTools: Tool[] = [
     name: 'generate',
     title: '提交生成',
     description:
-      '提交配音、视频和图片，参数和 quote 时一样，先看过报价再用。模拟的直接提交。里面有真实的（花钱的，或者用主人自己机器的）时，主人给过额度、够付整笔的，直接从额度里花，回答写还剩多少；不然整份变成“等主人批准”：什么都还没有提交，你得到一个网址和金额，原样告诉主人，等他在网页上点。所以真实的尽量一次提全，让主人只批准一次。',
+      '提交配音、视频和图片，参数和 quote 时一样，先看过报价再用。全部不收费的（模拟的、用主人自己机器的）直接提交，不用预算、额度和批准。有一个收费的，整份都照收费的来：主人给过额度、够付整笔的，直接从额度里花，回答写还剩多少；不然变成“等主人批准”：什么都没有提交，把网址和金额原样告诉主人，等他在网页上点。收费的尽量一次提全，不收费的分开提。',
     input: z.strictObject(sameFields),
     // 每一项怎样填，quote 里写过了。
     shown: { scope: SHOWN_SCOPE, images: { type: 'array', items: { type: 'object' } } },
@@ -206,19 +222,23 @@ export const generateTools: Tool[] = [
       if (sounds) {
         if (!sounds.fingerprint) throw new ApiError(409, 'not_ready', describeSounds(sounds));
         requireWords(words);
-        return propose(call, { kind: 'submit', sounds: toSoundOptions(options) });
+        return sounds.free
+          ? submitSounds(call, options, sounds)
+          : propose(call, { kind: 'submit', sounds: toSoundOptions(options) });
       }
-      const { shots, images, pictures } = await readQuotes(call, options);
-      const isReal =
-        (shots?.real.jobs ?? 0) > 0 ||
-        images.some(({ state }) => !state.model.simulated) ||
-        pictures.length > 0;
+      const quotes = await readQuotes(call, options);
+      const { shots, images, pictures } = quotes;
       const stopped = [...images, ...pictures].find(({ problem }) => problem);
       if (stopped) {
         throw new ApiError(409, 'not_ready', `${stopped.name}现在不能出图：${stopped.problem}`);
       }
-      if (isReal) {
-        requireWords(words);
+      const isReal =
+        (shots?.real.jobs ?? 0) > 0 ||
+        images.some(({ state }) => !state.model.simulated) ||
+        pictures.length > 0;
+      if (isReal) requireWords(words);
+      // 有一个收费的，整份都要主人批准。真的收不收费，由 submitJobs 照建出来的任务再认一遍。
+      if (describePaid(quotes)) {
         const { images: wanted, sound, ...own } = toBatch(options);
         const proposed = await propose(call, {
           kind: 'submit',
@@ -228,36 +248,47 @@ export const generateTools: Tool[] = [
         });
         return { ...proposed, text: `${describeSkipped(shots)}${proposed.text}` };
       }
-      if (shots && (!shots.fingerprint || shots.simulated.jobs === 0)) {
+      if (shots && (!shots.fingerprint || shots.simulated.jobs + shots.real.jobs === 0)) {
         throw new ApiError(409, 'not_ready', `没有能做的。${describeBlocked(shots)}`);
       }
-      const batch = shots && (await submitShots(call, options, shots));
-      const jobIds: string[] = [];
-      let workId = batch?.workId ?? null;
-      for (const image of images) {
-        const jobs = await submitImage(call, image);
-        jobIds.push(...jobs.map(({ id }) => id));
-        workId ??= jobs[0]?.workId ?? null;
-      }
+      const { made, outdated } = await withOutdated(call, async () => {
+        const batch = shots && (await submitShots(call, options, shots));
+        const jobs: Job[] = [];
+        for (const image of images) jobs.push(...(await submitImage(call, image)));
+        for (const own of pictures) jobs.push(...(await submitPictures(call, own)));
+        return { batch, jobs };
+      });
+      const { batch, jobs } = made;
+      const workId = batch?.workId ?? jobs[0]?.workId ?? null;
       const what = [
         batch && batch.speech > 0 && `${batch.speech} 句配音`,
         batch && batch.video > 0 && `${batch.video} 个视频`,
-        jobIds.length > 0 && `${jobIds.length} 张图`,
+        jobs.length > 0 && `${jobs.length} 张图`,
       ].filter(Boolean);
       const later = shots?.items.filter((item) => item.included && item.videoLater).length ?? 0;
       const [only] = images;
+      const onOwn = (shots?.real.jobs ?? 0) + jobs.filter(({ simulated }) => !simulated).length;
+      const isMixed = onOwn > 0 && onOwn < jobs.length + (batch?.jobs ?? 0);
       return {
-        text: `提交了${what.join('、')}，都是模拟的。用 check_jobs 等结果。${
-          later > 0 ? `有 ${later} 段这次只做配音，配音好了之后再提交一次，才会做视频。` : ''
-        }`,
+        text: [
+          describeSkipped(shots),
+          `提交了${what.join('、')}，`,
+          onOwn === 0
+            ? '都是模拟的。'
+            : `${isMixed ? `${onOwn} 个用主人自己的机器，别的是模拟的` : '用主人自己的机器'}，都不收费，不用批准。`,
+          '用 check_jobs 等结果。',
+          later > 0 ? `有 ${later} 段这次只做配音，配音好了之后再提交一次，才会做视频。` : '',
+          tellOutdated(outdated),
+        ].join(''),
         data: {
           ...(batch ? { batchId: batch.requestId, jobs: batch.jobs } : {}),
-          ...(jobIds.length > 0 ? { jobIds } : {}),
+          ...(jobs.length > 0 ? { jobIds: jobs.map(({ id }) => id) } : {}),
+          ...listOutdated(outdated),
         },
         activity: {
           workId,
-          summary: `提交了${what.join('、')}（模拟，没有花钱）`,
-          ...(only && !batch
+          summary: `提交了${what.join('、')}（${onOwn === 0 ? '模拟，没有花钱' : isMixed ? '自己的机器和模拟的，没有花钱' : '用自己的机器，没有花钱'}）${noteOutdated(outdated)}`,
+          ...(only && !batch && pictures.length === 0
             ? { target: { page: only.kind, id: only.id } }
             : workId
               ? { target: { page: 'jobs' as const, workId } }
@@ -271,7 +302,7 @@ export const generateTools: Tool[] = [
     name: 'change_jobs',
     title: '取消任务，或者接着交',
     description:
-      '取消还没有开始的，或者让余额不足停下、又变了的接着交。模拟的直接取消；真实的都会变成“等主人批准”，和 generate 一样。写着“状态不明”的，只能由主人在网页上处理。',
+      '取消还没有做完的，或者让余额不足停下、又变了的接着交。不收费的直接取消；里面有收费的，整份变成“等主人批准”。写着“状态不明”的，只能由主人在网页上处理。',
     input: z.strictObject({
       do: z.enum(['cancel', 'resume']).describe('cancel 填 jobIds 或 batchId；resume 填 workId'),
       jobIds: z.array(z.uuid()).max(100).default([]),
@@ -285,20 +316,12 @@ export const generateTools: Tool[] = [
         return propose(call, { kind: 'resume', workId });
       }
       const jobs = await findJobs(call, { jobIds, batchId });
-      if (jobs.some(({ simulated }) => !simulated)) {
-        requireWords(words);
+      if (jobs.some(({ simulated }) => !simulated)) requireWords(words);
+      // 收不收费，取消的接口自己再认一遍。
+      if (jobs.some(isPaidModel)) {
         return propose(call, { kind: action, jobIds: jobs.map(({ id }) => id) });
       }
-      for (const { id } of jobs) await call<Job>('POST', `/api/jobs/${id}/cancel`);
-      const own = jobs[0]?.workId ?? null;
-      return {
-        text: `取消了 ${jobs.length} 个模拟的任务。`,
-        activity: {
-          workId: own,
-          summary: `取消了 ${jobs.length} 个还没有做完的模拟任务`,
-          ...(own ? { target: { page: 'jobs' as const, workId: own } } : {}),
-        },
-      };
+      return cancelFree(call, jobs);
     },
   }),
 
@@ -392,8 +415,9 @@ const describeSound = (item: SoundItem) => ({
   ...(item.details ? { heard: item.details.map((one) => cut(one, 200)) } : {}),
 });
 /** 地点的名称是作品里的内容，所以只写个数，哪几条在 data 里。 */
-function describeSounds({ items, problem, modelLabel }: SoundQuote): string {
+function describeSounds({ items, problem, modelLabel, free: isFree }: SoundQuote): string {
   if (problem) return `现在不能补声音：${problem}。`;
+  const cost = isFree ? '不收钱' : '会真的花钱';
   const count = (kind: SoundItem['kind']) =>
     items.filter((item) => item.kind === kind && item.included).length;
   const what = [
@@ -409,9 +433,9 @@ function describeSounds({ items, problem, modelLabel }: SoundQuote): string {
   const stuck = items.filter((item) => item.state === 'blocked').length;
   return [
     what.length > 0
-      ? `能补${what.join('、')}，用${modelLabel}，每条比拍一段快一些，不收钱，但要主人批准。`
+      ? `能补${what.join('、')}，用${modelLabel}，每条比拍一段快一些，${cost}。`
       : voices > 0
-        ? `能把 ${voices} 段的台词照角色的标准音重说，用${modelLabel}，一段里几个人说话就做几条，每条和拍一段差不多久，不收钱，但要主人批准。`
+        ? `能把 ${voices} 段的台词照角色的标准音重说，用${modelLabel}，一段里几个人说话就做几条，每条和拍一段差不多久，${cost}。`
         : isSpeech
           ? '没有要重说的。'
           : '没有要补的。',
@@ -428,10 +452,12 @@ function describeSounds({ items, problem, modelLabel }: SoundQuote): string {
 }
 
 const NEXT_SIMULATED = '参数不变，用 generate 提交。';
-const NEXT_REAL =
-  '里面有真实的：把模型和金额告诉主人，他说要做，再用 generate（参数不变）。额度够的直接提交，不够的由他在网页上批准。';
+const NEXT_FREE =
+  '都不收费，不用预算、额度，也不用主人在网页上批准。告诉他要做几个、用他的哪台机器，他说要做，再用 generate（参数不变），直接就提交。';
+const NEXT_PAID =
+  '里面有收费的，整份都要主人同意：把模型和金额告诉他，他说要做，再用 generate（参数不变）。额度够的直接提交，不够的由他在网页上批准。不收费的现在就分开提，不用跟着等；混着提了再单独提，原来那一份就不能批准了。';
 const NEEDS_WORDS =
-  '真实的要主人先说要做。把模型和金额告诉他，等他说了，把原话填进 owner_words 再来。没有提交，也没有花钱';
+  '真的生成或者取消，要主人先说过。把要做几个、用什么模型和金额告诉他，等他说了，把原话填进 owner_words 再来。这一次什么都没有做，也没有花钱';
 function requireWords(words: string) {
   if (!/[\p{L}\p{N}]/u.test(words)) throw new ApiError(400, 'invalid_input', NEEDS_WORDS);
 }
@@ -588,7 +614,88 @@ function describeApproval(approval: Approval): ToolAnswer {
   };
 }
 
+/**
+ * 直接提交的这几个，等主人批准的里面可能也有：提交之后那一份就对不上了，主人点了也没有用。提交前还好好的、提交后变
+ * 了的就是，要当场说清楚，不能等主人点了才发现。
+ */
+async function withOutdated<T>(
+  call: Call,
+  submit: () => Promise<T>,
+): Promise<{ made: T; outdated: Approval[] }> {
+  const { pending } = await call<ApprovalList>('GET', '/api/approvals');
+  const read = async (ids: readonly string[]) => {
+    const all: Approval[] = [];
+    for (const id of ids) all.push(await call<Approval>('GET', `/api/approvals/${id}`));
+    return all;
+  };
+  const usable = (await read(pending.map(({ id }) => id))).filter(
+    ({ changes }) => changes.length === 0,
+  );
+  const made = await submit();
+  const now = await read(usable.map(({ id }) => id));
+  return { made, outdated: now.filter(({ changes }) => changes.length > 0) };
+}
+const namesOf = (approvals: readonly Approval[]) =>
+  approvals.map(({ what }) => `“${what}”`).join('、');
+const tellOutdated = (outdated: readonly Approval[]): string =>
+  outdated.length > 0
+    ? `注意：等主人批准的${namesOf(outdated)}里也有这几个，现在对不上了，他已经不能批准。把这个告诉主人；里面别的还要做，就重新报价再提一份，不要了用 withdraw_approval 撤回。`
+    : '';
+const listOutdated = (outdated: readonly Approval[]) =>
+  outdated.length > 0 ? { outdatedApprovals: outdated.map(({ id }) => id) } : {};
+/** 写给主人看的。 */
+const noteOutdated = (outdated: readonly Approval[]): string =>
+  outdated.length > 0 ? `。等你批准的${namesOf(outdated)}里也有这几个，不能再批准了，要重新提` : '';
+
+/** 补声音用主人自己的机器，不收费，直接提交。 */
+async function submitSounds(
+  call: Call,
+  options: Options,
+  { fingerprint }: SoundQuote,
+): Promise<ToolAnswer & { activity: Activity }> {
+  const { made: batch, outdated } = await withOutdated(call, () =>
+    call<BatchProgress>('POST', '/api/sounds', {
+      ...toSoundOptions(options),
+      ...{ requestId: crypto.randomUUID(), fingerprint },
+    }),
+  );
+  const what = `${batch.jobs} 条声音`;
+  return {
+    text: `提交了 ${what}，用主人自己的机器，不收费，不用批准。用 check_jobs 等结果。${tellOutdated(outdated)}`,
+    data: { batchId: batch.requestId, jobs: batch.jobs, ...listOutdated(outdated) },
+    activity: {
+      workId: batch.workId,
+      summary: `提交了 ${what}（用自己的机器，没有花钱）${noteOutdated(outdated)}`,
+      target: { page: 'jobs', workId: batch.workId },
+    },
+  };
+}
+
 // ---- 报价 ----
+
+interface Quotes {
+  shots: BatchQuote | null;
+  images: ImageQuote[];
+  pictures: PictureQuote[];
+}
+/** 收费的是哪几样，照服务器给的报价认。都不收费时为空。 */
+const describePaid = ({ shots, images, pictures }: Quotes): string =>
+  [
+    shots && isPaidBatch(shots) && describePaidItems(shots),
+    ...images.map(
+      ({ name, state }) => isPaidModel(state.model) && `${name}的图（${state.model.label}）`,
+    ),
+    ...pictures.map(({ name, isPaid, problem }) => isPaid && !problem && name),
+  ]
+    .filter(Boolean)
+    .join('，');
+/** 有收费的，又没有预算上限。 */
+function describeNoBudget(paid: string, { shots, images }: Omit<Quotes, 'pictures'>): string {
+  const budget = shots?.budget ?? images[0]?.state.budget;
+  return budget?.limitCents === null
+    ? `${paid}是收费的，这部作品还没有预算上限，所以整份都不能提交。要做收费的，用 show_owner 带主人去作品设置填；或者换成不收费的。`
+    : '';
+}
 
 interface ImageQuote {
   kind: 'look' | 'location';
@@ -601,10 +708,7 @@ interface ImageQuote {
   problem: string | null;
 }
 
-async function readQuotes(
-  call: Call,
-  { images: wanted, ...options }: Options,
-): Promise<{ shots: BatchQuote | null; images: ImageQuote[]; pictures: PictureQuote[] }> {
+async function readQuotes(call: Call, { images: wanted, ...options }: Options): Promise<Quotes> {
   if (!options.scope && wanted.length === 0) {
     throw new ApiError(400, 'invalid_input', '给镜头做要填 scope，出图要填 images');
   }
@@ -671,7 +775,12 @@ function describeShots(quote: BatchQuote): string {
   const { real, simulated, items } = quote;
   if (real.jobs + simulated.jobs === 0) return `镜头没有能做的。${describeBlocked(quote)}`;
   const isShort = [real, simulated].some(
-    ({ jobs, leftCents }) => jobs > 0 && leftCents !== null && leftCents < 0,
+    ({ cents, leftCents }) => cents > 0 && leftCents !== null && leftCents < 0,
+  );
+  const onOwn = items.reduce(
+    (sum, { included, video }) =>
+      included && video?.free && !video.simulated ? sum + video.candidates : sum,
+    0,
   );
   const later = items.filter((item) => item.included && item.videoLater).length;
   const previzCents = items.reduce(
@@ -680,17 +789,13 @@ function describeShots(quote: BatchQuote): string {
     0,
   );
   return [
-    real.jobs > 0 &&
-      (real.cents > 0
-        ? `${real.jobs} 个会真的花钱，共 ${yuan(real.cents)}。`
-        : `${real.jobs} 个用主人自己的机器做，不另外收费。`),
+    real.jobs > onOwn && `${real.jobs - onOwn} 个会真的花钱，共 ${yuan(real.cents)}。`,
+    onOwn > 0 && `${onOwn} 个用主人自己的机器做，不收费。`,
     previzCents > 0 && `里面有 ${yuan(previzCents)}是为带着的白模另收的，告诉主人。`,
     simulated.jobs > 0 && `${simulated.jobs} 个是模拟的，不花钱。`,
     real.jobs > 0 &&
       later > 0 &&
-      `有 ${later} 段要先配音：先用 video: false 单独提交配音，做好之后再一起提视频，主人只用批准一次。`,
-    quote.budget.limitCents === null &&
-      '还没有预算上限，不能提交，用 show_owner 带主人去作品设置填。',
+      `有 ${later} 段要先配音：先用 video: false 单独提交配音，做好之后再一起提视频${isPaidBatch(quote) ? '，主人只用批准一次' : ''}。`,
     isShort && '超过了作品的预算上限，请主人改上限，或者少做几个。',
   ]
     .filter(Boolean)
@@ -761,6 +866,49 @@ function summarize(quote: BatchQuote) {
 }
 
 // ---- 取消 ----
+
+/** 不收费的直接取消。刚好做完、状态不明的取消不了，别的照样取消，都写明白。 */
+async function cancelFree(
+  call: Call,
+  jobs: readonly Job[],
+): Promise<ToolAnswer & { activity: Activity }> {
+  const done: Job[] = [];
+  const stuck: string[] = [];
+  for (const { id, status } of jobs) {
+    if (status === 'unknown') {
+      stuck.push('“状态不明”的只能由主人在网页上处理');
+      continue;
+    }
+    try {
+      done.push(await call<Job>('POST', `/api/jobs/${id}/cancel`));
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status >= 500) throw error;
+      stuck.push(error.message);
+    }
+  }
+  const reasons = [...new Set(stuck)].join('；');
+  // 已经在机器上的，要等机器答应。
+  const asked = done.filter(({ status }) => status !== 'cancelled').length;
+  const isSimulated = jobs.every(({ simulated }) => simulated);
+  // 几部作品的一起取消时，每一部里都要看得到是谁取消的。
+  const byWork = [...Map.groupBy(done, ({ workId }) => workId)];
+  const [own, ...others] = byWork.map(([workId, cancelled]) => ({
+    workId,
+    summary: `取消了 ${cancelled.length} 个还没有做完的${cancelled.every(({ simulated }) => simulated) ? '模拟' : '不收费的'}任务`,
+    target: { page: 'jobs' as const, workId },
+  }));
+  if (!own) throw new ApiError(409, 'not_ready', `一个都没有取消到：${reasons}`);
+  return {
+    text: [
+      `取消了 ${done.length} 个${isSimulated ? '模拟的' : '不收费的'}任务${byWork.length > 1 ? `，分在 ${byWork.length} 部作品里` : ''}。`,
+      asked > 0 && `其中 ${asked} 个已经交给机器，正在请它停下。`,
+      stuck.length > 0 && `有 ${stuck.length} 个没有取消到：${reasons}。`,
+    ]
+      .filter(Boolean)
+      .join(''),
+    activity: { ...own, others },
+  };
+}
 
 /** 要动的几个任务。填 batchId 时，是那一次里还能动的全部。 */
 async function findJobs(

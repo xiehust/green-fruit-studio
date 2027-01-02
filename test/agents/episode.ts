@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import type { AgentOverview, EpisodeExports, ShotJobs, Work } from '@green-fruit/shared';
+import type { AgentOverview, EpisodeExports, ShotJobs } from '@green-fruit/shared';
 import type { browserOf } from '../support/gfs.ts';
 import type { openClient } from './clients.ts';
 import type { Turn } from './fake-model.ts';
@@ -92,13 +92,8 @@ export async function makeEpisode(
   });
   assert.match(first, /可以确认吗/);
 
-  // 没有预算时，模拟的也不能生成，由主人在网页上填。
+  // 模拟的不收费，不用主人去填预算。
   await owner.signIn();
-  const { version } = (await owner.send('GET', `/api/works/${ids.work}`)).json<Work>();
-  const budget = await owner.send('PATCH', `/api/works/${ids.work}`, {
-    body: { version, saveId: crypto.randomUUID(), budgetLimitCents: 10_000 },
-  });
-  assert.equal(budget.statusCode, 200);
 
   // 下一句话是新的一个进程，studio 一直开着。
   await client.say('可以，确认吧', async ({ use }) => {

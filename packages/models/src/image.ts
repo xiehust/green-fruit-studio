@@ -92,13 +92,14 @@ export const imageConsoleOf = (label: string): string | null =>
     : (EVERY_IMAGE_MODEL.find(({ operations }) =>
         Object.values(operations).some((endpoint) => endpoint?.label === label),
       )?.consoleUrl ?? null);
-/** 是不是用自己部署的图片模型画的。 */
-export const isFreeImage = ({ model, simulated }: VendorIdentity): boolean =>
-  !simulated &&
-  IMAGE_MODELS.some(
-    ({ free, operations }) =>
-      free && Object.values(operations).some((endpoint) => endpoint?.model === model),
-  );
+/** 画这张图的自己部署的图片模型。不是自己部署的没有。 */
+export const freeImageModelOf = ({ model, simulated }: VendorIdentity): ImageModel | undefined =>
+  simulated
+    ? undefined
+    : IMAGE_MODELS.find(
+        ({ free, operations }) =>
+          free && Object.values(operations).some((endpoint) => endpoint?.model === model),
+      );
 
 /** 把提示词里的“图1”换成这个模型的写法。只换真的有的几张，“地图1”之类的不算。 */
 export const markPictures = (

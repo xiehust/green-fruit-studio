@@ -23,6 +23,7 @@ export function NextSteps({
   jobs,
   speaking,
   isOpened,
+  isPaid,
   generating,
   paused,
   unsettled,
@@ -32,6 +33,8 @@ export function NextSteps({
   speaking: SegmentPreview['speaking'];
   /** 从开场图开始拍：台词只能照标准音说，不能让人去配音。 */
   isOpened: boolean;
+  /** 现在选的视频模型收费，要有预算上限。 */
+  isPaid: boolean;
   generating: boolean;
   /** 上一次的停着，等不到结果。 */
   paused: Job | undefined;
@@ -44,7 +47,7 @@ export function NextSteps({
   if (!expired) return null;
   const name = candidateName(candidates, expired);
   const fresh = candidates.find((one) => !one.expired);
-  const noBudget = budget.limitCents === null;
+  const noBudget = isPaid && budget.limitCents === null;
   const isUnspoken = lines.some((line) => !line.take);
   const wantsOwn = speaking !== null && (speaking.own ?? speaking.workDefault) === 'own';
   /** 想照标准音说，还差东西，配音又用不上：先补齐，不是去配音。 */
@@ -98,7 +101,7 @@ export function NextSteps({
             how: generating
               ? '正在生成，好了会多一个候选'
               : noBudget
-                ? '还没有设置预算上限，在“生成视频”那里填好就能生成'
+                ? '现在选的模型是收费的，还没有设置预算上限，在“生成视频”那里填好就能生成'
                 : '按现在的内容再生成一个候选',
             // 正在生成时等着就行。没有预算的，过去当场就能填。
             to: generating ? '' : noBudget ? 'generate-budget' : 'generate',

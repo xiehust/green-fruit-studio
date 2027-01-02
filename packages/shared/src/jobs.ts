@@ -657,8 +657,6 @@ export interface EpisodeProgress {
   shots: ShotProgress[];
   /** 每一场，按先后。 */
   scenes: SceneProgress[];
-  /** 作品的预算上限。没有设置时不能生成，要早点提醒。 */
-  budgetLimitCents: number | null;
   /** 这一集现有镜头的花费。 */
   spending: SpendingByMode;
 }

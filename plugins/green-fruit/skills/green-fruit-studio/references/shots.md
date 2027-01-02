@@ -96,7 +96,7 @@ Medium wide shot. Early evening, warm light from a lamp above the table, dark bl
 
 1. 有台词的镜头也写 `english.sound`：看得见的动作按先后写发出什么声音，再写这个地方一直有的，例如 `boots crunching on gravel, a cloak snapping, steady cold wind`。用 `edit_shot` 只填 `english.sound`、不填 `text`，照配音拍好的视频就不会过期。照标准音直接拍的，声音已经在里面，不用补，改了反而会过期。
 2. 用 `save_location` 给每个地点写 `sound`：没有人的时候听得到什么。只写英文，不写人声、脚步和音乐。
-3. 视频选用之后，`quote` 填 `scope` 和 `sound: missing`，看能补几条、哪些做不了和为什么（没有列完时，`scope` 换成 `scene` 一场一场地看）；再用 `generate`，参数一样。不花钱，但占着主人的机器，每条比拍一段快一些，所以要他批准，整集一次提全。
+3. 视频选用之后，`quote` 填 `scope` 和 `sound: missing`，看能补几条、哪些做不了和为什么（没有列完时，`scope` 换成 `scene` 一场一场地看）；再用 `generate`，参数一样。用主人自己的机器，不收费，他说要做就直接提交，不用批准；每条比拍一段快一些。
 4. 做好了成片里自动用上，不用选。换了候选要再补。`quote` 写着里面像是有人在说话、没有用的，请主人在成片页听那个镜头：他说没有，用 `edit_final` 的 `fieldSound` 打开，不然再补一次；主人听过留下的不会再重做。写着要主人处理、机器没开、等着的，照原因告诉他。写的声音改过、主人不满意的，用 `sound: remake`，`scope` 只填那几段。
 5. 太响太轻用 `edit_final` 的 `fieldSoundVolume` 和 `bedVolume` 调，一个镜头不要就填 `fieldSound: false`。
 6. 导出之前再读一次 `read_final`，把没有声音的、只有人声的镜头连编号告诉主人。
@@ -109,7 +109,7 @@ Medium wide shot. Early evening, warm light from a lamp above the table, dark bl
 
 1. 每个说话的角色都要有定稿的标准音，`read_settings` 填 `characterId` 看 `standardVoice`。你听不到声音，做一段、听过定稿都由主人来：用 `show_owner` 的 `voices` 带他去设定页的“角色的声音”。
 2. 有台词的镜头，用 `edit_shot` 写 `english.tones`：每句一条英文的语气，照剧情和 `tone` 写，例如 `quiet, holding back anger`；`english.sound` 也写上。只写这两样，照配音拍好的视频不会过期；照标准音直接拍的，拍的时候就用了它们，改了会标成可能过期，只是想换语气时，不用重拍画面，照下面重说就行。
-3. `quote` 填 `scope` 和 `sound: revoice`，看能重说几段、哪些做不了和为什么；主人说要做，再用 `generate`，参数一样。先拿一两段给他听，再做整集。不花钱，但一段里几个人说话就做几条，每条和拍一段差不多久，要他批准。
+3. `quote` 填 `scope` 和 `sound: revoice`，看能重说几段、哪些做不了和为什么；主人说要做，再用 `generate`，参数一样。先拿一两段给他听，再做整集。不收费，不用批准，但一段里几个人说话就做几条，每条和拍一段差不多久，先告诉他。
 4. 做好之后程序会听写核对，没有问题的自动放进成片，没有过的自动换种子再做一次。再 `quote` 一次：写着核对没有过、没有核对的，先不放（没有配音的没有别的声音能放，写着“先放着”），`heard` 里是听写出来的字。请主人在成片页听那个镜头：他说对，用 `edit_final` 把 `voice` 填成 `revoiced`，把他的原话填进 `owner_words`；不对就再做一次：核对没有过的用 `sound: revoice`，没有核对的用 `sound: revoice_all`，`scope` 只填那一段。写着他选的是放别的声音的，做好了也不会自动换上，要他说换。
 5. 他还是喜欢原来的，把 `voice` 填成 `files` 或 `video`。标准音换过的写着“照的是以前的标准音”，要不要用 `sound: revoice_all` 重说由他定。
 6. 台词在拍好之后改过的，嘴形对不上，要先重新拍。

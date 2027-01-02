@@ -223,7 +223,7 @@ test('两个窗口各交一次，只有一份；旧的报价都不能再用，�
   expect((await readQuote(scope)).items).toHaveLength(3);
 });
 
-test('超过预算时一个都不提交，写明差多少；没有设上限也不能提交', async () => {
+test('超过预算时一个都不提交，写明差多少；没有设上限时，模拟的照样能提交', async () => {
   const { scope } = await newScene([[], [], ['好。']], 400);
   const quote = await readQuote(scope);
   expect(quote.simulated).toMatchObject({ cents: 501, leftCents: -101 });
@@ -235,8 +235,8 @@ test('超过预算时一个都不提交，写明差多少；没有设上限也�
   const unset = await newScene([[]], null);
   const free = await readQuote(unset.scope);
   expect(free.simulated.leftCents).toBeNull();
-  expect((await trySubmit(unset.scope, free)).json().error).toBe('no_budget');
   expect(await jobCount()).toBe(0);
+  expect((await trySubmit(unset.scope, free)).statusCode).toBe(201);
 });
 
 test('看过报价之后，内容、选项或勾选变了就不提交', async () => {

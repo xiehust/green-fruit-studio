@@ -16,7 +16,6 @@ import {
   createItem,
   createLook,
   dropNextRequest,
-  fillBudget,
   openStep,
   save,
   signIn,
@@ -60,12 +59,10 @@ test('模拟的：点一次就出三视图，整套放进图位，只换一格�
   test.slow();
   await signIn(page);
   await createLook(page, '出图');
-  // 三张是一起出的，所以图位上没有分开的“生成”。没有预算不能出图，写明去哪里设。
+  // 三张是一起出的，所以图位上没有分开的“生成”。模拟的不收费，没有预算也能出。
   await expect(page.getByRole('heading', { name: '生成三张图' })).toBeVisible();
   await expect(button(page, /^生成/)).toHaveCount(0);
-  await expect(button(page, /^出 3 套/)).toBeDisabled();
-  await expect(bar(page)).toContainText('还没有设置预算上限');
-  await fillBudget(bar(page), '100');
+  await expect(bar(page)).not.toContainText('预算');
   await expect(button(page, /^出 3 套/)).toBeEnabled();
 
   await expect(bar(page)).toContainText('现在是模拟的，图只用来走通流程');
@@ -315,9 +312,11 @@ test.describe('用真实的模型', () => {
 
   test('预算在别的窗口设好了，切回来就能出图，不用再填', async ({ page }) => {
     await signIn(page);
+    // 收费的才要预算，所以先接上真的图片模型。
+    await connect(page);
     await createLook(page, '别处设预算');
     const pay = bar(page).getByRole('button', { name: /出 \d 套/ });
-    await expect(bar(page).getByRole('region', { name: '设置预算上限' })).toBeVisible();
+    await expect(bar(page).getByRole('region', { name: '设置预算上限' })).toContainText('是收费的');
     await expect(pay).toBeDisabled();
     const id = new URL(page.url()).pathname;
     const { work } = await (await page.request.get(`/api${id}`)).json();

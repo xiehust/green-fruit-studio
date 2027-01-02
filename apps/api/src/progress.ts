@@ -55,12 +55,6 @@ export async function readEpisodeProgressIn(
   // 补现场声时视频已经有了，不能说成正在生成。
   const unfinished = (await readUnfinished(db, shots)).filter(({ kind }) => kind !== 'sound');
   const segmentOf = new Map(shots.map((shot) => [shot.id, shot.segment_id]));
-  const work = await db
-    .selectFrom('episodes')
-    .innerJoin('works', 'works.id', 'episodes.work_id')
-    .select('works.budget_limit_cents')
-    .where('episodes.id', '=', episodeId)
-    .executeTakeFirst();
 
   // 同一段里的镜头一起生成，进展也相同，每段只算一次。
   const segments = [...new Set(shots.map((shot) => shot.segment_id))];
@@ -79,7 +73,6 @@ export async function readEpisodeProgressIn(
   return {
     scenes: await readSceneProgress(db, episodeId),
     spending,
-    budgetLimitCents: work?.budget_limit_cents ?? null,
     shots: shots.map((shot): ShotProgress => {
       const jobs = unfinished.filter(
         (job) => job.shot_id === shot.id || job.segment_id === shot.segment_id,

@@ -49,12 +49,14 @@ export function useSpeech() {
     unconfirmed,
     blocked: isUnclear,
   } = useSubmission(`/api/shots/${shot.id}/speech`, jobs?.jobs ?? [], read);
-  const noBudget = jobs?.budget.limitCents === null;
   const rows = shot.lines.flatMap((line): SpeechRow[] => {
     const speech = jobs?.lines.find((one) => one.lineId === line.id);
     const name = characters.find((one) => one.id === line.characterId)?.name ?? '';
     return speech ? [{ line, speech, name }] : [];
   });
+  /** 真的配音收费，要有预算上限；模拟的不用。 */
+  const lacksBudget = (chosen: readonly SpeechRow[]) =>
+    isReal(chosen) && jobs?.budget.limitCents === null;
   async function speak(chosen: readonly SpeechRow[]) {
     const { real } = priceOf(chosen);
     const pay = `花 ${formatYuan(real)} 配音`;
@@ -74,11 +76,11 @@ export function useSpeech() {
     rows,
     speak,
     offer: offerOf(rows, busy ? null : speechQuoted),
-    blocked: busy || isUnclear || unsaved || stale !== '' || noBudget,
+    blocked: busy || isUnclear || unsaved || stale !== '',
     busy,
     problem,
     unconfirmed,
-    noBudget,
+    lacksBudget,
     scenario,
     setScenario,
   };
@@ -160,7 +162,7 @@ function SpeechButton({
     <Button
       {...props}
       {...(real ? { variant: 'paid', icon: Wallet } : {})}
-      disabled={speech.blocked}
+      disabled={speech.blocked || speech.lacksBudget(rows)}
       onClick={() => void speech.speak(rows)}
     >
       {real
@@ -174,12 +176,14 @@ function SpeechButton({
 export function SpeechFooter({ speech }: { speech: Speech }) {
   const { shot, preview } = useShot();
   const jobs = useJobs();
-  const { rows, busy, problem, unconfirmed, noBudget } = speech;
+  const { rows, busy, problem, unconfirmed, lacksBudget } = speech;
   // 照标准音说的用不上配音，不请他花这份钱。
   const isOpened = preview?.opening?.isUsed === true;
   const isSpoken = preview?.speaking?.isUsed === true || isOpened;
   const ready = rows.filter((row) => !row.speech.pending && !row.speech.problem);
   const missing = ready.filter((row) => row.speech.takes.length === 0);
+  // 真的有按钮能点的几句。照标准音说、还没有配过的没有，不为它催人填预算。
+  const offered = isSpoken ? ready.filter((row) => row.speech.takes.length > 0) : ready;
   // 过期的在各自的提示里重做。有好几句时，才多给一个一起重做的。
   const outdated = ready.filter(
     (row) => !row.speech.take && !remade(row.speech) && row.speech.takes.length > 0,
@@ -195,7 +199,7 @@ export function SpeechFooter({ speech }: { speech: Speech }) {
           {isOpened ? '“从哪里开始拍”里改成照老办法拍，再换“台词怎么拍”' : '“台词怎么拍”里换'}。
         </p>
       )}
-      {noBudget && <BudgetMissing workId={shot.work.id} />}
+      {lacksBudget(offered) && <BudgetMissing workId={shot.work.id} paid="真的配音" />}
       {settled && rows.some((row) => row.speech.takes.length > 0 && !row.speech.take) && (
         <p>现在的视频不受影响。要重新生成视频时，才需要处理上面过期的配音。</p>
       )}

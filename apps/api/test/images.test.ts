@@ -30,11 +30,8 @@ const SLOTS = [{ purpose: 'front' }, { purpose: 'side' }, { purpose: 'face' }];
 const idsOf = ({ images }: Reference) =>
   Object.fromEntries(images.map(({ purpose, id }) => [purpose, id]));
 
-test('没有预算不能出图；一起提交的合起来不能超过预算；重复提交只算一次', async () => {
-  const { work, images } = await newLook({ budgetCents: null });
-  const refused = await images.tryGenerate();
-  expect([refused.statusCode, refused.json().error]).toEqual([409, 'no_budget']);
-  await me.setBudget(work.id, 50);
+test('一起提交的图合起来不能超过预算；重复提交只算一次', async () => {
+  const { images } = await newLook({ budgetCents: 50 });
   const over = await images.tryGenerate({ count: 3 });
   expect([over.statusCode, over.json().error]).toEqual([409, 'over_budget']);
   expect((await images.read()).jobs).toEqual([]);

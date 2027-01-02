@@ -483,12 +483,7 @@ function Opened({ loaded }: { loaded: Stage }) {
                   size="small"
                   variant="primary"
                   icon={ImagePlus}
-                  disabled={
-                    pictures.busy ||
-                    pictures.submission.blocked ||
-                    editor.changed ||
-                    data?.budget.limitCents === null
-                  }
+                  disabled={pictures.busy || pictures.submission.blocked || editor.changed}
                   title={editor.changed ? '舞台有没保存的修改，先保存再出' : undefined}
                   onClick={() =>
                     drawOpenings(

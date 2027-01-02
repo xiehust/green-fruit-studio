@@ -8,7 +8,6 @@ import {
   createItem,
   createLook,
   dropNextRequest,
-  fillBudget,
   fromShotMenu,
   loseNextResponse,
   newScene,
@@ -85,16 +84,10 @@ test('从建镜头到播放视频：定稿、写台词、配音、看报价、�
   // 缺什么，一样一样说清楚。
   await expect(speechCard(page)).toContainText('阿栀还没有选音色');
   await openTab(page, '生成');
-  await expect(videoCard(page)).toContainText('还没有设置预算上限，不能生成');
   await expect(generate(page)).toBeDisabled();
-  await expect(speechCard(page)).toContainText('还没有设置预算上限，不能生成');
+  // 模拟的不收费，从头到尾都不用填预算，哪里都不催。
+  await expect(page.getByRole('region', { name: '设置预算上限' })).toHaveCount(0);
   const shotPage = page.url();
-
-  // 当场填好，三处的提醒一起收起，人还在原来的地方。
-  await fillBudget(videoCard(page), '10');
-  await expect(videoCard(page)).toContainText('上限 10.00 元');
-  await expect(page.getByText('还没有设置预算上限')).toHaveCount(0);
-  await expect(page).toHaveURL(shotPage);
   await openStep(page, '设定');
   await page.getByRole('link', { name: '阿栀', exact: true }).click();
   await choose(page.getByLabel('音色'), 1);
@@ -115,7 +108,7 @@ test('从建镜头到播放视频：定稿、写台词、配音、看报价、�
   await submit(page);
   const job = records(page).getByRole('article', { name: '视频' });
   await expect(job).toContainText('占用预算 2.50 元（模拟，没有花钱）');
-  await expect(videoCard(page)).toContainText('占用 2.50 元，上限 10.00 元，还能用 7.49 元');
+  await expect(page.getByRole('button', { name: /^预算/ })).toContainText('已花 2.51 元');
   await expect(job).toContainText('供应商处理中');
   await expect(job).toContainText('花费 2.50 元（模拟，没有花钱）', SLOW);
   await expect(job.locator('.badge')).toHaveText('完成', SLOW);

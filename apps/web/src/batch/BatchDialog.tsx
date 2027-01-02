@@ -6,6 +6,7 @@ import {
   type BatchOptions,
   type BatchQuote,
   type BatchScope,
+  describePaidItems,
   FIRST_FRAME_MODEL,
   VIDEO_MODE_LABELS,
   VIDEO_MODES,
@@ -537,8 +538,10 @@ function Footer({
     facts: factsOf(quote, options),
     basis: basisOf(quote),
   };
-  const disabled =
-    busy || blocked || !isCurrent || !fingerprint || isShort || budget.limitCents === null;
+  /** 收费的是哪几个。全部不收费的为空，不用预算。 */
+  const paid = describePaidItems(quote);
+  const needsBudget = paid !== '' && budget.limitCents === null;
+  const disabled = busy || blocked || !isCurrent || !fingerprint || isShort || needsBudget;
 
   async function generate() {
     if (!fingerprint) return;
@@ -567,7 +570,7 @@ function Footer({
 
   return (
     <footer className="batch-footer">
-      {budget.limitCents === null && <BudgetMissing workId={workId} onSaved={read} />}
+      {needsBudget && <BudgetMissing workId={workId} paid={paid} onSaved={read} />}
       <Problem text={problem} />
       <UnconfirmedNotice unconfirmed={unconfirmed} busy={busy} />
       {failure && !blocked && (

@@ -474,7 +474,7 @@ const WRITES: Record<string, (story: Story) => Promise<Attempt> | Attempt> = {
   },
   'POST /api/works/:id/allowance': ({ work }) => ({
     url: `/api/works/${work.id}/allowance`,
-    body: { terms: { cents: 100, expiresAt: null, includesFree: false }, seen: null },
+    body: { terms: { cents: 100, expiresAt: null }, seen: null },
   }),
 
   'POST /api/works/:id/scripts': ({ work }) => ({

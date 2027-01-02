@@ -141,6 +141,8 @@ export interface SoundQuote {
   workId: string;
   items: SoundItem[];
   modelLabel: string;
+  /** 用主人自己的机器，不收钱。 */
+  free: boolean;
   /** 要多久，费用怎么算。 */
   waitNote: string;
   priceNote: string;

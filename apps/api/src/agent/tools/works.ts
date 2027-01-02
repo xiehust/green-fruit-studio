@@ -65,7 +65,7 @@ const WORK_LABELS = {
 const fields = newWorkInputSchema.shape;
 
 const TARGETS =
-  '打开哪里和要填的编号。work（workId）：作品设置，填预算；script（workId、scriptEpisodeId）：剧本页；settings（workId）：角色和地点；voices（workId）：定标准音；character、look、location（id）；episode（episodeId，可加 shotId）：画布；shot（shotId）：分镜页；previz（shotId）：它的白模；stage（id）：一场的舞台；final（episodeId）：成片页；jobs（workId）：生成记录；approval（id）：等他批准的一份';
+  '打开哪里和要填的编号。work（workId）：作品设置；script（workId、scriptEpisodeId）：剧本页；settings（workId）：角色和地点；voices（workId）：定标准音；character、look、location（id）；episode（episodeId，可加 shotId）：画布；shot（shotId）：分镜页；previz（shotId）：它的白模；stage（id）：一场的舞台；final（episodeId）：成片页；jobs（workId）：生成记录；approval（id）：等他批准的一份';
 
 /** 剧本页看的是哪一集剧本，只写在地址里。 */
 function describeViewing(viewing: Viewing | null) {
@@ -177,14 +177,8 @@ export const workTools: Tool[] = [
           episodeId,
         })),
       ];
-      const noBudget =
-        limitCents === null
-          ? '还没有预算上限，不能生成画面；要填时用 show_owner 带主人去作品设置，你不能填。'
-          : '';
       return {
-        text: summary.archived
-          ? describeArchived(summary.archived)
-          : `${nextStepOf(summary)}${noBudget}`,
+        text: summary.archived ? describeArchived(summary.archived) : nextStepOf(summary),
         data: {
           workId,
           ...(summary.archived ? { archivedAt: summary.archived.at } : {}),
@@ -201,7 +195,6 @@ export const workTools: Tool[] = [
           allowance: allowance && {
             left: yuan(allowance.leftCents),
             total: yuan(allowance.limitCents),
-            ownMachine: allowance.includesFree,
             until: allowance.expiresAt,
           },
           approvedReferences: summary.references,
@@ -289,7 +282,7 @@ export const workTools: Tool[] = [
   writeTool({
     name: 'show_owner',
     title: '带主人去看',
-    description: '主人的网页上弹出一条“去看”，他点了才打开。要他看候选、填预算、在网页上确认时用。',
+    description: '主人的网页上弹出一条“去看”，他点了才打开。要他看候选、在网页上确认时用。',
     input: z.strictObject({
       target: agentTargetSchema,
       message: z.string().trim().min(1).max(100).describe('一句话说明请主人看什么'),

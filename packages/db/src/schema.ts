@@ -656,7 +656,6 @@ export interface AgentAllowancesTable {
   id: Generated<string>;
   work_id: Fixed<string>;
   limit_cents: number;
-  includes_free: boolean;
   expires_at: Date | null;
   granted_by: string;
   granted_at: CreatedAt;

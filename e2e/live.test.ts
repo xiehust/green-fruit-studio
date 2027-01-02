@@ -160,7 +160,7 @@ test('首页、设定、造型、作品设置和生成记录也一样', async ({
   await expect(workCard(other, '改过名字了')).toBeVisible({ timeout: 4000 });
 
   await openLive(page, `/works/${look.work.id}/jobs`);
-  await expect(page.getByRole('region', { name: '设置预算上限' })).toBeVisible();
+  await expect(page.getByRole('main')).toContainText('没有设置预算上限');
   await patch(`/api/works/${look.work.id}`, { budgetLimitCents: 12_300 });
   await expect(page.getByRole('main')).toContainText('123.00 元', SOON);
   await other.context().close();

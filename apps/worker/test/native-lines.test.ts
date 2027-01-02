@@ -287,13 +287,10 @@ test('两个人说话：先照话多的那个人的标准音拍，写明另一�
   const input = { scope: { kind: 'segments', ids: [context.shot.segment.id] } };
   const seen = await agent.use('quote', input);
   expect(JSON.stringify(seen.data)).not.toContain('"speechLines":2');
-  const sent = await agent.use('generate', { ...input, owner_words: '拍吧' });
-  const url = `/api/approvals/${sent.data.approvalId}`;
-  const approval = (await me.send('GET', url)).json();
-  expect(approval.items).toHaveLength(1);
-  expect(approval.items[0].warnings.join()).toContain('先照阿栀的');
+  expect(seen.data.canDo).toHaveLength(1);
+  expect(seen.data.canDo[0].warnings.join()).toContain('先照阿栀的');
   await start();
-  await me.post(`${url}/approve`, { fingerprint: approval.fingerprint });
+  await agent.use('generate', { ...input, owner_words: '拍吧' });
   await agent.leave();
   await expect
     .poll(() => lastRequest()?.prompt, { timeout: 20_000 })

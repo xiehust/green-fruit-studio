@@ -21,6 +21,7 @@ import {
 import { type Kysely, sql, type Transaction } from 'kysely';
 import { readSpending } from './budget.ts';
 import { recordEvents } from './events.ts';
+import { findPaid } from './paid.ts';
 import {
   IMAGE_OWNER_COLUMNS,
   type PendingScope,
@@ -103,7 +104,7 @@ export class SubmissionError extends Error {
   }
 }
 
-/** agent 提交的，是它的哪一步。approvalId 是主人批准的那一份，没有就只能提交模拟的。 */
+/** agent 提交的，是它的哪一步。approvalId 是主人批准的那一份，没有就只能提交不收费的。 */
 export interface AgentSource {
   activityId: string;
   approvalId: string | null;
@@ -111,9 +112,33 @@ export interface AgentSource {
 
 const yuan = (cents: number) => `${(cents / 100).toFixed(2)} 元`;
 
+/** 收费的是哪几个，写给人看，例如“镜头 2、5 的视频（MAGI-2）”。模型一样的合在一起，多的只写几种。 */
+function describePaid(paid: readonly NewJob[]): string {
+  const nameOf = (job: NewJob) => `${PAID_LABELS[job.kind]}（${job.model.label}）`;
+  const groups = [...Map.groupBy(paid, nameOf)].map(([name, own]) => {
+    const numbers = own.flatMap((job) => ('shotNumber' in job ? job.shotNumber : []));
+    const shots = [...new Set(numbers)].toSorted((a, b) => a - b);
+    const more = shots.length > 10 ? `等 ${shots.length} 个镜头` : '';
+    return shots.length > 0
+      ? `镜头 ${shots.slice(0, 10).join('、')}${more} 的${name}`
+      : `${own.length} 个${name}`;
+  });
+  return `${groups.slice(0, 5).join('，')}${groups.length > 5 ? ' 等' : ''}`;
+}
+const PAID_LABELS: Record<NewJob['kind'], string> = {
+  video: '视频',
+  speech: '配音',
+  breakdown: '拆剧本',
+  image: '图',
+  voice_sample: '音色试听',
+  sound: '声音',
+};
+
 /**
  * 在一次事务里检查预算、占用预算并保存任务。先锁住作品，所以同时提交时一个一个来，
  * 合起来也不会超过上限。只锁不改，不动作品的 version。同一个请求编号重复提交时什么都不做。
+ *
+ * 里面有一个收费的，整份就要有预算上限，agent 提的还要主人批准；全部不收费的都不用，见 findPaid。
  *
  * 模拟的任务只和模拟的花费一起算，不占用真实预算，反过来也一样。
  */
@@ -163,9 +188,10 @@ export async function submitJobs(
       .where('request_id', '=', requestId)
       .execute();
     if (existing.length > 0) return;
+    const paid = await findPaid(trx, jobs, { isLocked: true });
     // 接口的名单之外再拦一次：不管从哪个接口进来，没有主人的批准，agent 都花不了真钱。
-    if (agent && jobs.some((job) => !job.model.simulated)) {
-      await requireApproval(trx, agent, { workId, requestId });
+    if (agent && paid.length > 0) {
+      await requireApproval(trx, agent, { workId, requestId, paid });
     }
 
     if (pending.length > 0) {
@@ -203,10 +229,12 @@ export async function submitJobs(
       }
     }
     // 拆剧本只花一毛钱左右，没有预算上限也能提交，否则刚导入就卡住。设了上限就照样检查。
-    if (limit === null && jobs.some((job) => job.kind !== 'breakdown')) {
+    const needBudget = paid.filter((job) => job.kind !== 'breakdown');
+    if (limit === null && needBudget.length > 0) {
+      const others = jobs.length > needBudget.length ? '，不收费的也没有提交' : '';
       throw new SubmissionError(
         'no_budget',
-        '这部作品还没有设置预算上限，不能生成。请先在作品设置里填写',
+        `${describePaid(needBudget)}是收费的，这部作品还没有设置预算上限${others}。请先在作品设置里填写，或者换成不收费的`,
       );
     }
     const spending = await readSpending(trx, workId);
@@ -272,7 +300,7 @@ export async function submitJobs(
 async function requireApproval(
   trx: Transaction<Database>,
   { activityId, approvalId }: AgentSource,
-  { workId, requestId }: { workId: string; requestId: string },
+  { workId, requestId, paid }: { workId: string; requestId: string; paid: readonly NewJob[] },
 ) {
   const approval =
     approvalId &&
@@ -288,7 +316,10 @@ async function requireApproval(
       .forUpdate()
       .executeTakeFirst());
   if (!approval) {
-    throw new SubmissionError('forbidden', '真实的模型要主人在网页上批准，才能提交');
+    throw new SubmissionError(
+      'forbidden',
+      `${describePaid(paid)}是收费的，要主人在网页上批准，才能提交`,
+    );
   }
 }
 

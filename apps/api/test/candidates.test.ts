@@ -1385,8 +1385,8 @@ test('一集有很多镜头时，总览也很快', async () => {
   expect(took).toBeLessThan(3000);
 });
 
-test('还没定稿、改了没有重新定稿时，提示里带着去哪里处理；没有预算时总览里看得到', async () => {
-  const { shot, scene, character, look, work, episode } = await newDialogue();
+test('还没定稿、改了没有重新定稿时，提示里带着去哪里处理', async () => {
+  const { shot, scene, character, look, work } = await newDialogue();
   const dress = await me.newLook(character.id, '礼服');
   const roof = await me.newLocation(work.id, '天台');
   await patch(`/api/looks/${look.id}`, { description: '米色毛衣' });
@@ -1399,9 +1399,6 @@ test('还没定稿、改了没有重新定稿时，提示里带着去哪里处�
     { text: '造型“阿栀·礼服”还没有定稿', kind: 'look', id: dress.id },
     { text: '地点“天台”还没有定稿', kind: 'location', id: roof.id },
   ]);
-  expect((await progressOf(episode.id)).budgetLimitCents).toBe(100_000);
-  await patch(`/api/works/${work.id}`, { budgetLimitCents: null });
-  expect((await progressOf(episode.id)).budgetLimitCents).toBeNull();
 });
 
 test('段里加进来的镜头，确认之后内容又改了，也会重新提示', async () => {

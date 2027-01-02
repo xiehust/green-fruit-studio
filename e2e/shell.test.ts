@@ -217,7 +217,7 @@ test('顶栏跟着变：定稿进度、选用了几个、预算；换到别的�
   await expect(steps).toBeHidden();
   await createWork(page, '另一部');
   await expect(steps.getByRole('link', { name: '分镜' })).toHaveText('分镜');
-  await expect(page.getByRole('button', { name: /^预算/ })).toContainText('还没设预算');
+  await expect(page.getByRole('button', { name: /^预算/ })).toContainText('已花 0.00 元');
 });
 
 test('保存遇到冲突，或者不确定有没有成功时，提示就在看得见的地方', async ({ page, context }) => {

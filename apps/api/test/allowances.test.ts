@@ -12,7 +12,7 @@ import {
 } from '@green-fruit/shared';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { type AgentClient, connectAgent } from '../../../test/support/agent.ts';
-import { chooseImages, chooseOwnImages } from '../../../test/support/image-settings.ts';
+import { chooseImages } from '../../../test/support/image-settings.ts';
 import { overlap, slowly } from '../../../test/support/overlap.ts';
 import { type SandAi, startSandAi } from '../../../test/support/sand-ai.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
@@ -45,7 +45,7 @@ beforeEach(async () => {
 afterEach(() => studio.stop());
 
 const terms = (cents: number, changes: Partial<AllowanceTerms> = {}): AllowanceTerms => ({
-  ...{ cents, expiresAt: null, includesFree: false },
+  ...{ cents, expiresAt: null },
   ...changes,
 });
 const current = async (workId: string): Promise<Allowance | null> => {
@@ -295,33 +295,33 @@ test('别处改过的先看新的再改；没收到回答再发一次没有关�
   expect(own.statusCode).toBe(403);
 });
 
-test('自己部署的不收钱，也要在额度里另外放开才不用问', async () => {
+test('一份里有收费的，也有用自己机器的：额度只看收费的那部分，不用另外放开机器', async () => {
   await me.post('/api/providers', {
     ...{ requestId: crypto.randomUUID(), name: '我的机器', protocol: 'self_hosted_magi' },
     ...{ auth: 'none', baseUrl: 'http://127.0.0.1:9' },
   });
-  const { workId, shots } = await newShots(1);
-  const own = { videoModel: 'self-hosted-magi-2', mode: null };
-  await give(workId, terms(600));
-  expect((await generate(shots, own)).text).toContain('没有放开用主人自己的机器');
+  const { workId, shots } = await newShots(4);
+  for (const [index, videoModel] of ['self-hosted-magi-2', 'magi-2'].entries()) {
+    for (const shot of [shots[index], shots[index + 2]]) {
+      await me.post(`/api/segments/${shot?.segment.id}/video-model`, {
+        ...{ videoModel, replaces: null },
+      });
+    }
+  }
+  const asSet = { videoModel: null };
+  await give(workId, terms(EACH + 100));
+  const said = await generate(shots.slice(0, 2), asSet);
+  expect(said.text).toContain('从主人给的额度里花的');
+  const jobs = await realJobs();
+  expect(jobs.map(({ model, cost_cents }) => [model, cost_cents]).toSorted()).toEqual([
+    ['magi-2', EACH],
+    ['self-hosted-magi-2', 0],
+  ]);
+  // 收费的那一个不够付，整份都要批准，自己机器的也不先做。
+  const asked = await generate(shots.slice(2), asSet);
+  expect(asked.text).toContain('不够付这一整笔');
+  expect(await realJobs()).toHaveLength(2);
   expect((await trySet(workId, terms(0))).statusCode).toBe(400);
-  await give(workId, terms(0, { includesFree: true }));
-  expect((await generate(shots, own)).text).toContain('用自己的机器，不另外收费');
-  expect(await realJobs()).toMatchObject([{ model: 'self-hosted-magi-2', cost_cents: 0 }]);
-});
-
-test('用自己的机器出图也一样：没有放开就要批准，放开了就不用问，都不收钱', async () => {
-  await chooseOwnImages(me, 'http://127.0.0.1:9');
-  const { work, look } = await me.newReadyShot();
-  const draw = () => agent.use('generate', { images: [{ lookId: look.id }], ...WORDS });
-  const quote = await agent.use('quote', { images: [{ lookId: look.id }] });
-  expect(quote.text).toContain('用主人自己的机器画，不收钱，但要主人批准');
-  const asked = await draw();
-  const approval = await read(asked.data.approvalId);
-  expect(approval).toMatchObject({ free: true, cents: 0 });
-  expect(approval.items[0]).toMatchObject({ free: true, simulated: false, consoleUrl: null });
-  await give(work.id, terms(0, { includesFree: true }));
-  expect((await draw()).text).toContain('用自己的机器，不另外收费');
 });
 
 test('恢复备份之后额度全部收回；取消和再试不能从额度里花', async () => {
@@ -416,11 +416,11 @@ test('一起取消时正好在交的图，也记下要取消，不写成已经�
 test('顺手再加一笔：期限照页面上写的来；加之前别处改过、收回了，就不批准也不加', async () => {
   const { workId, shots } = await newShots(2);
   const expiresAt = new Date(Date.now() + 5 * 24 * 60 * 60_000).toISOString();
-  const seen = await give(workId, terms(100, { expiresAt, includesFree: true }));
+  const seen = await give(workId, terms(100, { expiresAt }));
   const { data: first } = await generate(shots.slice(0, 1));
-  const same = terms(500, { expiresAt, includesFree: true });
+  const same = terms(500, { expiresAt });
   expect((await approve(first.approvalId, same)).statusCode).toBe(200);
-  expect(await current(workId)).toMatchObject({ limitCents: 600, expiresAt, includesFree: true });
+  expect(await current(workId)).toMatchObject({ limitCents: 600, expiresAt });
 
   await give(workId, terms(100));
   const { data: second } = await generate(shots.slice(1));

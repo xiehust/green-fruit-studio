@@ -30,7 +30,7 @@ export async function readAllowances(db: Kysely<Database>, workId?: string): Pro
     .innerJoin('works', 'works.id', 'allowance.work_id')
     .innerJoin('users', 'users.id', 'allowance.granted_by')
     .select(['allowance.id', 'allowance.work_id', 'allowance.limit_cents', 'works.name'])
-    .select(['allowance.includes_free', 'allowance.expires_at', 'allowance.granted_at'])
+    .select(['allowance.expires_at', 'allowance.granted_at'])
     .select(['works.budget_limit_cents', 'users.username'])
     .select(
       sql<number>`(
@@ -65,7 +65,6 @@ export async function readAllowances(db: Kysely<Database>, workId?: string): Pro
       leftCents: Math.min(own, inBudget),
       isCappedByBudget: inBudget < own,
       busyJobs: row.busy,
-      includesFree: row.includes_free,
       expiresAt: row.expires_at?.toISOString() ?? null,
       grantedBy: row.username,
       grantedAt: row.granted_at.toISOString(),
@@ -152,9 +151,8 @@ function requireSeen(now: Allowance | null, seen: AllowanceInput['seen']) {
   throw new ApiError(409, 'version_conflict', message, { latest: now });
 }
 
-const isSame = (now: Allowance, { cents, expiresAt, includesFree }: AllowanceTerms) =>
+const isSame = (now: Allowance, { cents, expiresAt }: AllowanceTerms) =>
   now.limitCents === cents &&
-  now.includesFree === includesFree &&
   (now.expiresAt === null
     ? expiresAt === null
     : expiresAt !== null && Date.parse(now.expiresAt) === Date.parse(expiresAt));
@@ -171,7 +169,7 @@ async function write(
   db: Kysely<Database>,
   workId: string,
   user: CurrentUser,
-  { cents, expiresAt, includesFree }: AllowanceTerms,
+  { cents, expiresAt }: AllowanceTerms,
   now: Allowance | null,
 ): Promise<void> {
   const { budget_limit_cents: limit } = await db
@@ -193,7 +191,6 @@ async function write(
   const terms = {
     limit_cents: cents,
     expires_at: expiresAt === null ? null : new Date(expiresAt),
-    includes_free: includesFree,
     granted_by: user.id,
   };
   if (now) {
@@ -210,7 +207,7 @@ async function write(
 
 /** 这一份能不能整笔从额度里花。不能时说明为什么，整笔都等主人批准，不拆开花一部分。 */
 export function whyNotCovered(
-  { leftCents, isCappedByBudget, includesFree, busyJobs }: Allowance,
+  { leftCents, isCappedByBudget, busyJobs }: Allowance,
   items: readonly ApprovalItem[],
   cents: number,
 ): string | null {
@@ -219,9 +216,6 @@ export function whyNotCovered(
   }
   if (busyJobs > 0) {
     return `里面有 ${busyJobs} 张图因为供应商太忙停着，可能扣过费，按最坏的占着，处理好之前不再从额度里花`;
-  }
-  if (!includesFree && items.some(({ free }) => free)) {
-    return '额度里没有放开用主人自己的机器';
   }
   if (cents > leftCents) {
     return isCappedByBudget

@@ -16,14 +16,17 @@ import { useUnsaved } from './unsaved.tsx';
 import { useAction } from './useAction.ts';
 
 /**
- * 没有预算就不能生成。在作品、集和镜头里都提醒，不要做到最后才发现。能改的人当场就能填，存好之后原来的按钮直接
- * 能用，不用离开页面。
+ * 要做的里面有收费的，又没有预算上限。只放在这样的地方：用自己的机器和模拟的不收费，不用填，不能拿它去拦。能改的人
+ * 当场就能填，存好之后原来的按钮直接能用，不用离开页面。
  */
 export function BudgetMissing({
   workId,
+  paid,
   onSaved,
 }: {
   workId: string;
+  /** 收费的是哪几个，例如“镜头 2 的视频（MAGI-2）”，后面接“是收费的”。 */
+  paid: string;
   /** 存好之后重新读取。页面自己会在写过之后刷新的，不用写。 */
   onSaved?: (() => unknown) | undefined;
 }) {
@@ -31,22 +34,28 @@ export function BudgetMissing({
   // 作品归档了，反正不能生成。
   const isLocked = useLocked(false);
   if (isLocked) return null;
-  if (isAdmin) return <BudgetField workId={workId} onSaved={onSaved} />;
+  if (isAdmin) return <BudgetField workId={workId} paid={paid} onSaved={onSaved} />;
   return (
     <Notice tone="warning">
       <p>
-        这部作品还没有设置预算上限，不能生成。<Link to={`/works/${workId}`}>去作品设置里填写</Link>
+        {describeMissing(paid)}
+        <Link to={`/works/${workId}`}>去作品设置里填写</Link>
       </p>
     </Notice>
   );
 }
 
+const describeMissing = (paid: string) =>
+  `${paid}是收费的，要先设置这部作品的预算上限才能提交。用自己的机器和模拟的不收费，不用设。`;
+
 /** 不用 form：有的地方外面已经是一个表单，表单里不能再放表单。 */
 function BudgetField({
   workId,
+  paid,
   onSaved,
 }: {
   workId: string;
+  paid: string;
   onSaved: (() => unknown) | undefined;
 }) {
   const [yuan, setYuan] = useState('');
@@ -73,7 +82,7 @@ function BudgetField({
   }
   return (
     <Notice tone="warning" label="设置预算上限">
-      <p>这部作品还没有设置预算上限，不能生成。</p>
+      <p>{describeMissing(paid)}</p>
       <div className="budget-field">
         <TextField
           label="预算上限（元）"
@@ -117,22 +126,16 @@ async function setMissingBudget(workId: string, budgetLimitCents: number): Promi
   return work.budgetLimitCents;
 }
 
-/** 预算用了多少、还剩多少。模拟和真实分开显示，互不占用。 */
+/** 预算用了多少、还剩多少。模拟和真实分开显示，互不占用。没有设上限的，只写花过多少。 */
 export function BudgetSummary({
   budget,
-  workId,
   real: isReal,
-  onSaved,
 }: {
   budget: Budget;
-  workId: string;
   /** 接下来花的是真实的还是模拟的，只写那一种。不填就写花过的。 */
   real?: boolean;
-  /** 见 BudgetMissing。 */
-  onSaved?: () => unknown;
 }) {
   const { limitCents, spending } = budget;
-  if (limitCents === null) return <BudgetMissing workId={workId} onSaved={onSaved} />;
   const { simulated, real } = spending;
   const showReal = isReal ?? spentCents(real) > 0;
   const rows = [
@@ -143,6 +146,13 @@ export function BudgetSummary({
     <div className="budget">
       {rows.map(({ label, spent }) => {
         const used = spentCents(spent);
+        if (limitCents === null) {
+          return (
+            <p key={label}>
+              {label}：已花 {formatYuan(spent.settledCents)}，占用 {formatYuan(spent.reservedCents)}
+            </p>
+          );
+        }
         const left = formatYuan(Math.max(0, limitCents - used));
         return (
           <div key={label} className="budget-row">
@@ -160,6 +170,11 @@ export function BudgetSummary({
           </div>
         );
       })}
+      {limitCents === null && (
+        <p className="muted">
+          没有设置预算上限。用自己的机器和模拟的不收费，不用设；要用收费的模型，先在作品设置里填。
+        </p>
+      )}
     </div>
   );
 }

@@ -62,7 +62,7 @@ export function WorkFields({
       />
       {isAdmin ? (
         <TextField
-          label="预算上限（元，可以暂不设置，但设置后才能出图、配音和生成视频）"
+          label="预算上限（元，可以不填；只有用收费的模型才要）"
           value={form.budgetYuan}
           onChange={(budgetYuan) => set({ budgetYuan })}
           inputMode="decimal"
