@@ -105,10 +105,10 @@ export const shotTools: Tool[] = [
     name: 'read_episode',
     title: '看一集',
     description:
-      '按先后列出一集的场和镜头：编号、动作、出场的人、做到哪一步、为什么还不能生成。主人说的“镜头 3”是 number，调用别的工具要用 shotId。',
+      '列出一集的场和镜头：编号、动作、出场的人、做到哪一步、为什么还不能生成。主人说的“镜头 3”是 number，别的工具要用 shotId。',
     input: z.strictObject({
       episodeId: z.uuid(),
-      withLines: z.boolean().default(false).describe('改成只列台词：谁说、原文、语气、现在怎么念'),
+      withLines: z.boolean().default(false).describe('只列台词：谁说、原文、语气、怎么念'),
       from: fromSchema,
     }),
     run: async ({ call }, { episodeId, withLines, from }) => {
@@ -177,7 +177,7 @@ export const shotTools: Tool[] = [
     name: 'read_shot',
     title: '看一个镜头',
     description:
-      '看一个镜头的全部内容和 version、每句台词的配音、有哪些候选和它们过期没有、现在会发出去的提示词，不能生成的原因 problems，和生成之前要留意的 notes。改镜头和选候选之前先读。',
+      '看一个镜头的全部内容和 version、配音、候选和过期没有、会发出去的提示词、不能生成的原因 problems、要留意的 notes。改镜头和选候选之前先读。',
     input: z.strictObject({ shotId: z.uuid() }),
     run: async ({ call }, { shotId }) => {
       const shot = await call<Shot>('GET', `/api/shots/${shotId}`);
@@ -290,7 +290,7 @@ export const shotTools: Tool[] = [
   writeTool({
     name: 'edit_shot',
     title: '改一个镜头',
-    description: `改画面、出场的人、台词和站位，只填要改的，没有填的不变。动作写看得见的，用角色的称呼。改台词的字、加台词要主人说过，并填 owner_words；已经有配音的台词不能去掉，请主人在网页上删。运镜里 pan、tilt 是原地摇，truck、pedestal 是整个平移、升降，arc 是环绕。`,
+    description: `改画面、出场的人、台词和站位，只填要改的。动作写看得见的，用角色的称呼。改台词的字、加台词要主人说过，并填 owner_words；已经有配音的台词不能去掉，请主人在网页上删。pan、tilt 原地摇，truck、pedestal 平移、升降，arc 环绕。`,
     input: z.strictObject({
       shotId: z.uuid(),
       version: versionSchema.optional().describe('read_shot 读到的，改下面这些时必填'),
@@ -315,7 +315,7 @@ export const shotTools: Tool[] = [
         .nullable()
         .optional()
         .describe(
-          '给自部署 H3 看的英文，先写好中文再写。text 写全动作（几秒做什么，从这个镜头开头算）、站位、光线、景别和镜头怎样动（写了就只照它，size 和 cameraMove 不再加），sound 写要有的声音，tones 写每句的语气，照标准音拍、重说台词时用；只写这两样就不填 text。提到的人要在 cast 里，或者这个镜头有他的画外音；只有称呼能用中文，不要引号和对白。整段没有台词、每个镜头都有，才拍得出声音；中文改了要重写',
+          '给自部署 H3 看的英文，中文写好再写，中文改了要重写。text 写全动作（几秒做什么，从镜头开头算）、站位、光线、景别和运镜（只照它，size 和 cameraMove 不再加）；sound 要有的声音；tones 每句的语气，照标准音拍、重说时用；只写后两样就不填 text。提到的人要在 cast 里或者有画外音；只有称呼能用中文，不要引号和对白。整段没有台词、每个镜头都有才拍得出声音',
         ),
       cast: fields.cast.describe('完整的一份'),
       lines: z
@@ -331,7 +331,7 @@ export const shotTools: Tool[] = [
               .min(0)
               .max(SPEECH_PAUSE_MAX_MS / 1000)
               .optional()
-              .describe('说之前停几秒，一位小数。平常 0.3，要等一拍的写长一点。不填的不变'),
+              .describe('说之前停几秒，一位小数，平常 0.3。不填的不变'),
           }),
         )
         .optional()
@@ -339,9 +339,7 @@ export const shotTools: Tool[] = [
       blocking: z
         .strictObject({ version: versionSchema.describe('segment 里的 version'), text: z.string() })
         .optional()
-        .describe(
-          '这一段开头谁在左、谁在右、朝向和间距。写了 english 的不用填，填了 english 要重写',
-        ),
+        .describe('这一段开头谁在左、谁在右、朝向和间距。写了 english 的不用填'),
     }),
     destructive: true,
     run: async ({ call, quote }, { shotId, version, blocking, lines, english, ...rest }) => {
@@ -469,7 +467,7 @@ export const shotTools: Tool[] = [
     name: 'set_delivery',
     title: '定台词怎么念',
     description:
-      '一次给很多句台词定怎么念，只影响真的配音。speed 语速、volume 音量是平常的几倍，pitch 音高是高低几档。写到的每一句整份换掉，没有填的是自动。先用 read_episode 的 withLines 读。',
+      '给台词定怎么念，只影响真的配音。speed 语速、volume 音量是平常的几倍，pitch 是音高。写到的每一句整份换掉，没有填的是自动。先用 read_episode 的 withLines 读。',
     input: z.strictObject({ lines: z.array(lineDeliveryInputSchema).min(1).max(150) }),
     destructive: true,
     run: async ({ call }, { lines }) => {
@@ -517,11 +515,11 @@ export const shotTools: Tool[] = [
   writeTool({
     name: 'arrange_shots',
     title: '加、挪、合、拆',
-    description: `一次可以做几件，按先后执行，一起成功或者一起不做。actions 里每一项是 {"do": …, 其余字段}：
+    description: `按先后执行，一起成功或者一起不做。actions 里每一项是 {"do": …, 其余字段}：
 add_episode workId title；edit_episode episodeId version title；
 add_scene episodeId locationId time after；edit_scene episodeId sceneId version locationId time；move_scene episodeId sceneId after；
 add_shot sceneId after（新的是空的，再用 edit_shot 填）；move_shot shotId after（只能在同一场里挪）；
-merge shotIds（挨着的几个镜头合成一段，一起生成，更便宜、更连贯，但一处不满意要整段重做）；split shotId（把它所在的一段拆开）。
+merge shotIds（挨着的几个合成一段一起生成，更便宜、更连贯，但一处不满意要整段重做）；split shotId（把它所在的一段拆开）。
 after 是放在哪一个后面，null 是最前面，不写就加在最后。不能删除，要删请主人在网页上删。`,
     input: z.strictObject({ actions: z.array(z.unknown()).min(1).max(20) }),
     destructive: true,

@@ -7,7 +7,7 @@ export const START: ToolSpec = {
   name: 'start_studio',
   title: '启动 studio',
   description:
-    '启动漫剧 studio，返回网页的地址。主人说要做漫剧、打开 studio，或者别的工具说它没有在运行时用。已经在运行时再调用也没关系，只是再告诉你一次地址。',
+    '启动漫剧 studio，返回网页的地址。主人要做漫剧、打开 studio，或者别的工具说它没有在运行时用。已经在运行也能再调用。',
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   annotations: {
     readOnlyHint: false,

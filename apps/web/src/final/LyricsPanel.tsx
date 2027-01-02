@@ -14,6 +14,7 @@ import { musicPath } from '../links.ts';
 import type { PreviewPlayer } from '../preview/player.ts';
 import { Button, IconButton } from '../ui/Button.tsx';
 import { Switch } from '../ui/Field.tsx';
+import { Notice } from '../ui/Notice.tsx';
 import { SecondsField } from '../ui/SecondsField.tsx';
 
 /** 听一句时，从开口之前这么久放起。 */
@@ -29,6 +30,7 @@ export function LyricsPanel({
   song,
   music,
   lyrics,
+  savedSongId,
   onChange,
   player,
 }: {
@@ -37,6 +39,8 @@ export function LyricsPanel({
   song: TimedMusic;
   music: NonNullable<FinalSettings['music']>;
   lyrics: readonly Lyric[];
+  /** 保存过的是哪一首。和现在的不一样时，时间可能还是照那一首的。 */
+  savedSongId: string | null;
   onChange: (lyrics: Lyric[]) => void;
   player: RefObject<PreviewPlayer | null>;
 }) {
@@ -77,6 +81,8 @@ export function LyricsPanel({
     const own = lyricOf.get(lineId);
     return own?.startMs !== startMs || own.endMs !== endMs;
   });
+  const isOld = !phrases && lyrics.length > 0 && savedSongId !== null && savedSongId !== song.id;
+  const beyond = lyrics.filter(({ endMs }) => endMs > song.durationMs).length;
   return (
     <div className="inspector-section">
       <h2>唱的台词</h2>
@@ -87,6 +93,12 @@ export function LyricsPanel({
           标成唱的，不用配音，字幕照歌里的时间出。时间从歌的开头算起，
           {phrases ? '和歌词一字不差的用对好的时间，别的先照镜头估。' : '没有调过的是照镜头估的。'}
         </p>
+      )}
+      {(isOld || beyond > 0) && (
+        <Notice tone="warning">
+          {isOld && '换了一首歌，下面的时间还是照原来那首的，要重新对。'}
+          {beyond > 0 && `有 ${beyond} 句的时间超出了这首歌，歌放完了字幕还会出。`}
+        </Notice>
       )}
       {lines.length > 0 && !phrases && (
         <p className="muted">

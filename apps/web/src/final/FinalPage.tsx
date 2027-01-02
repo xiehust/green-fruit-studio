@@ -208,6 +208,7 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
                           song={song}
                           music={music}
                           lyrics={lyrics}
+                          savedSongId={editor.saved.music?.musicId ?? null}
                           onChange={(next) => change({ lyrics: next })}
                           player={player}
                         />

@@ -18,6 +18,9 @@ import { test } from '../../../test/support/home-test.ts';
 import { startMcp } from '../../../test/support/mcp.ts';
 import { makeVideo } from '../../../test/support/videos.ts';
 import { settingsClient } from '../../api/test/support.ts';
+import { DoorClosedError } from '../src/agent-door.ts';
+import { homeAt } from '../src/home.ts';
+import { importVideos } from '../src/mcp-server.ts';
 import { readOwnerVideo } from '../src/novel/owner-file.ts';
 
 vi.setConfig({ testTimeout: 120_000 });
@@ -80,6 +83,39 @@ test('不是视频的、位置不对的、链接、管道、目录、太大的�
     const error = await readOwnerVideo(path, join(root, 'studio')).catch((one: Error) => one);
     expect([path, String(error)]).toEqual([path, expect.stringContaining(why)]);
     expect(String(error)).not.toContain(secret);
+  }
+});
+
+test('一个等太久、studio 中途停下：前面导好的照样说，不确定的不说成没有导入', async ({
+  expect,
+}) => {
+  const bytes = await makeVideo({ seconds: 0.5, hasSound: false });
+  const videos = ['一', '二', '三', '四', '五'].map((name) => ({
+    shotId: crypto.randomUUID(),
+    file: put(`几个/${name}.mp4`, bytes),
+  }));
+  const asked: string[] = [];
+  const answers = [
+    () => ({ isError: false, content: [{ type: 'text' as const, text: '一.mp4 导好了。' }] }),
+    () => Promise.reject(new Error('等了太久没有回答')),
+    () => ({ isError: false, content: [{ type: 'text' as const, text: '三.mp4 导好了。' }] }),
+    () => Promise.reject(new DoorClosedError()),
+  ];
+  const said = await importVideos(homeAt(join(root, 'studio')), { videos }, async (_, { name }) => {
+    asked.push(name);
+    const answer = answers[asked.length - 1];
+    if (!answer) throw new Error('不该再交');
+    return answer();
+  });
+  expect(asked).toEqual(['一.mp4', '二.mp4', '三.mp4', '四.mp4']);
+  const [first] = said.content;
+  const text = first?.type === 'text' ? first.text : '';
+  expect(said.isError).toBe(false);
+  for (const words of [
+    ...['导入了 2 个，3 个没有导成', '一.mp4 导好了', '三.mp4 导好了'],
+    ...['第 2 个没有收到回答，不确定有没有导成', '第 4 个没有做完', '后面 1 个没有交'],
+  ]) {
+    expect(text).toContain(words);
   }
 });
 

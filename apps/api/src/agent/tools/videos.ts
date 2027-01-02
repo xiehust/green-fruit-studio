@@ -14,7 +14,7 @@ export const videoTools: Tool[] = [
     name: 'import_videos',
     title: '导入视频',
     description:
-      '把主人电脑上做好的视频导进镜头，成为候选。不花钱，不会过期。主人说过用哪几个文件才能调用。一次最好不超过 10 个，断了再来不会重复。选用另外问主人，用 choose_candidate；从第几秒开始、放多久用 edit_final。',
+      '把主人电脑上做好的视频导进镜头当候选，不花钱。主人说过用哪几个文件才能调用。一次不超过 10 个，断了再来不会重复。选用另外问主人。',
     input: z.strictObject({
       videos: z
         .array(

@@ -212,7 +212,7 @@ test('素材包：镜头裁好、统一好，没有声音；每句配音和整�
   const { id } = response.json();
   // 上次断在存配音的途中：只写了一半的要重做，不能放进去。
   const directory = await studio.media.openWorkspace(id);
-  for (const name of ['voice-0.wav', 'voices.wav', 'pack.zip', 'piece-0.mp4']) {
+  for (const name of ['voice-0.wav', 'voices.wav', 'pack.zip', 'part-0.mp4']) {
     await writeFile(join(directory, name), '半截');
   }
   await start();
@@ -289,17 +289,17 @@ test('强行结束之后接着做：做好的小段不重做，最后和没有�
   const directory = join(studio.media.localPath(id), '../.exports', id);
   const isMade = async (name: string) =>
     (await stat(join(directory, name)).catch(() => null))?.mtimeMs;
-  await expect.poll(() => isMade('piece-0.mp4'), { timeout: 30_000, interval: 10 }).toBeTruthy();
+  await expect.poll(() => isMade('part-0.mp4'), { timeout: 30_000, interval: 10 }).toBeTruthy();
   await worker?.kill();
   const middle = (await list(episode.id)).exports[0];
   if (middle?.status === 'succeeded') return;
   expect(middle?.status).toBe('running');
   // 断电之后，名字对的也可能只写进去一半，要重编。
-  const half = join(directory, 'piece-0.mp4');
+  const half = join(directory, 'part-0.mp4');
   await writeFile(half, (await readFile(half)).subarray(0, 2000));
 
   await start();
-  await expect.poll(() => isMade('piece-3.mp4'), { timeout: 30_000, interval: 10 }).toBeTruthy();
+  await expect.poll(() => isMade('part-3.mp4'), { timeout: 30_000, interval: 10 }).toBeTruthy();
   const done = await until(episode.id, id, has('succeeded'));
   expect(done.durationMs).toBe(middle?.durationMs);
   await expect.poll(workspaces).toEqual([]);

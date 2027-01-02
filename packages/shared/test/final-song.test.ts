@@ -7,6 +7,7 @@ import {
   DEFAULT_MUSIC,
   DEFAULT_SONG,
   describeFinal,
+  describeGaps,
   type EpisodeTimeline,
   type FinalSettings,
   finalCutChangesSchema,
@@ -320,4 +321,28 @@ test('接口只收写得对的：片名有字、够长；唱完在开口之后�
   expect(accepts({ music })).toBe(true);
   expect(accepts({ music: { ...music, role: 'song', atMs: 1500 } })).toBe(true);
   expect(accepts({ music: { ...music, role: 'noise' } })).toBe(false);
+});
+
+test('歌没有放出来时说清楚：开始得比成片还晚的要处理，放到一半没有了的提一句；背景音乐不算没做完', () => {
+  const timeline = timelineOf(24, { seconds: 4 }, { seconds: 4 });
+  const say = (changes: object, { role }: { role?: 'song' } = { role: 'song' }) => {
+    const music = role ? asSong(changes) : { ...DEFAULT_MUSIC, musicId: '歌', ...changes };
+    const chosen = settings({ music });
+    const plan = planFinal(timeline, chosen, [song]);
+    return gapsOf([], chosen, plan).map(({ text, isMinor }) => [text, isMinor]);
+  };
+  expect(say({})).toEqual([]);
+  expect(say({ atMs: 60_000 })).toEqual([
+    [
+      '歌没有放出来：要等成片放到 1:00 才开始，成片只有 0:08，镜头自己的声音也没有放，这时没有声音',
+      false,
+    ],
+  ]);
+  expect(say({ fromMs: 57_000 })).toEqual([
+    ['歌放到 0:03 就没有了，成片到 0:08，镜头自己的声音也没有放，这时没有声音', true],
+  ]);
+  expect(say({ atMs: 60_000 }, {})).toEqual([[expect.stringContaining('音乐没有放出来'), true]]);
+  expect(say({ fromMs: 57_000 }, {})).toEqual([]);
+  const late = settings({ music: asSong({ atMs: 60_000 }) });
+  expect(describeGaps([], late, planFinal(timeline, late, [song]))).not.toContain('镜头 ）');
 });

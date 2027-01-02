@@ -19,7 +19,7 @@ interface Tool<Input extends z.ZodObject> {
 }
 const tool = <Input extends z.ZodObject>(one: Tool<Input>) => one as unknown as Tool<z.ZodObject>;
 
-const novelPath = z.string().min(1).describe('小说文件的完整路径，只能是 .txt 或 .md');
+const novelPath = z.string().min(1);
 const line = z.int().positive();
 
 export const NOVEL_TOOLS = [
@@ -27,9 +27,9 @@ export const NOVEL_TOOLS = [
     name: 'list_chapters',
     title: '看小说的章节目录',
     description:
-      '主人给了小说文件时先用它。认出分卷和每一章，给出行号和字数、编号接不上的地方，和建议抽哪几章看。只填 first、last 时，算出那几章一共多少字。',
+      '主人给了小说文件时先用它。认出分卷和每一章，给出行号和字数、编号接不上的地方，和建议抽哪几章看。填 first、last 算那几章一共多少字。',
     input: z.strictObject({
-      path: novelPath,
+      path: novelPath.describe('小说的完整路径，.txt 或 .md'),
       first: z.int().nonnegative().default(0).describe('从目录里的第几项列起'),
       last: z.int().nonnegative().optional().describe('列到第几项，不填就是最后'),
     }),
@@ -85,7 +85,7 @@ export const NOVEL_TOOLS = [
     name: 'read_chapters',
     title: '读小说原文',
     description:
-      '读小说的一章或者连着的几章，每行前面是行号。填 first、last（目录里的第几项），或者填行号 from、to。没有读完时，照回答里的 next 接着读。',
+      '读小说的一章或者连着的几章，每行前面是行号。填 first、last（目录里的第几项），或者行号 from、to。没有读完照 next 接着读。',
     input: z.strictObject({
       path: novelPath,
       first: z.int().nonnegative().optional(),
@@ -116,7 +116,7 @@ export const NOVEL_TOOLS = [
     input: z.strictObject({
       path: novelPath,
       notes: z.array(z.string().min(1)).min(1).max(50).describe('笔记文件的完整路径，可以几个'),
-      first: z.int().nonnegative().optional().describe('要核对的范围，和 read_chapters 一样填'),
+      first: z.int().nonnegative().optional().describe('核对的范围，同 read_chapters'),
       last: z.int().nonnegative().optional(),
       from: line.optional(),
       to: line.optional(),
@@ -152,9 +152,9 @@ export const NOVEL_TOOLS = [
     name: 'check_script',
     title: '核对一集剧本',
     description:
-      '把写好的一集剧本文件照 studio 的规则真的拆一遍：几场、谁说了几句、大约多少秒，和认不准的地方。每写完、改完一集都用，不会存进 studio。',
+      '把写好的一集剧本照 studio 的规则真的拆一遍：几场、谁说了几句、大约多少秒，和认不准的地方。每写完、改完一集都用，不会存。',
     input: z.strictObject({
-      path: z.string().min(1).describe('剧本文件的完整路径，.txt 或 .md，一个文件一集'),
+      path: z.string().min(1).describe('完整路径，.txt 或 .md，一个文件一集'),
     }),
     run: async ({ path }, installed) => {
       const { text } = await readOwnerFile(path, { installed, maxBytes: NOTES_MAX_BYTES });

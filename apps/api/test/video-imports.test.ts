@@ -1,4 +1,10 @@
-import type { EpisodeProgress, FinalView, ImportedVideo, Shot } from '@green-fruit/shared';
+import {
+  applyFinal,
+  type EpisodeProgress,
+  type FinalView,
+  type ImportedVideo,
+  type Shot,
+} from '@green-fruit/shared';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import { type AgentClient, connectAgent } from '../../../test/support/agent.ts';
 import { makeRecording } from '../../../test/support/recordings.ts';
@@ -298,6 +304,66 @@ test('唱的台词：成片的歌一定，镜头页、进展和批量都不再�
   expect((await me.shotJobs(shot.id)).lines.map(({ sung }) => sung)).toEqual([false, false]);
 });
 
+test('唱的词在画外：照平常的办法拍，发出去的没有这一句，不用配音也不催；以前拍好的不算过期；画面里在唱的照旧挡着', async () => {
+  const { shot, work, episode } = await me.newReadyShot({ texts: ['你还没有走。'] });
+  const [line] = shot.lines;
+  const offscreen = (is: boolean) => ({
+    lines: shot.lines.map((one) => ({ ...one, offscreen: is })),
+  });
+  await me.saveShot(shot, offscreen(true));
+  // 标成唱的之前，照配音拍过一个。
+  await me.speak(shot.id);
+  await completeJobs(studio);
+  await me.submitVideo(await me.readShot(shot.id));
+  await completeJobs(studio);
+  const query = new URLSearchParams({ requestId: crypto.randomUUID(), name: '雨停之前' });
+  const music = await me.send('POST', `/api/works/${work.id}/musics?${query}`, {
+    body: await makeRecording({ format: 'mp3', seconds: 20 }),
+    headers: { 'content-type': 'application/octet-stream' },
+  });
+  const saved = await me.send('PATCH', `/api/episodes/${episode.id}/final-cut`, {
+    body: {
+      ...{ version: 1, saveId: crypto.randomUUID() },
+      music: {
+        ...{ musicId: music.json().id, fromMs: 0, volume: 100, ducks: false, fadesOut: false },
+        role: 'song',
+      },
+      lyrics: [{ lineId: line?.id, startMs: 1000, endMs: 2500 }],
+    },
+  });
+  expect(saved.statusCode, saved.body).toBe(200);
+  const now = await me.readShot(shot.id);
+  expect((await me.shotJobs(shot.id)).candidates).toMatchObject([{ expired: false }]);
+  const preview = await me.preview(now);
+  expect([preview.problems, preview.quote === null]).toEqual([[], false]);
+  await me.submitVideo(now);
+  await completeJobs(studio);
+  const { candidates } = await me.shotJobs(shot.id);
+  expect(candidates.map(({ expired }) => expired)).toEqual([false, false]);
+  const sent = await studio.db
+    .selectFrom('jobs')
+    .select('input')
+    .where('id', '=', candidates.at(0)?.jobId ?? '')
+    .executeTakeFirstOrThrow();
+  expect(JSON.stringify(sent.input)).not.toContain('你还没有走');
+  // 字幕照歌出，名字也还在。
+  const { cut, timeline } = await view(episode.id);
+  const { shots } = applyFinal(timeline, cut);
+  expect(shots[0]?.lines).toMatchObject([
+    {
+      text: '你还没有走。',
+      character: expect.stringMatching(/./),
+      sung: true,
+      startMs: 1000,
+      endMs: 2500,
+    },
+  ]);
+
+  await me.saveShot(now, offscreen(false));
+  const facing = await me.preview(await me.readShot(shot.id));
+  expect(facing.problems).toEqual([expect.stringContaining('是画面里的人在唱')]);
+});
+
 test('agent 剪：裁切对到帧、能多放，歌、唱的台词和片名一次写好；不对的写明；能改回去', async () => {
   const { shot, work, episode } = await me.newStory();
   const spoken = await me.newCharacter(work.id);
@@ -358,6 +424,7 @@ test('agent 剪：裁切对到帧、能多放，歌、唱的台词和片名一�
     [{ lyrics: [{ lineId: crypto.randomUUID(), start: 1, end: 2 }] }, '没有这句台词'],
     [{ lyrics: [{ lineId: line?.id, start: 2, end: 1 }] }, '唱完要在开口之后'],
     [{ titles: [{ ...titles[0], end: 0.6 }] }, '至少要显示 0.5 秒'],
+    [{ music: { atSeconds: 60 } }, '成片只有 2.5 秒'],
   ] as const) {
     const refused = await edit(fields);
     expect([refused.isError, refused.text]).toEqual([true, expect.stringContaining(why)]);

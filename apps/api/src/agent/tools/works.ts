@@ -64,7 +64,7 @@ const WORK_LABELS = {
 const fields = newWorkInputSchema.shape;
 
 const TARGETS =
-  '打开哪里和要填的编号。work（workId）：作品设置；script（workId、scriptEpisodeId）：剧本页；settings（workId）：角色和地点；voices（workId）：定标准音；character、look、location（id）；episode（episodeId，可加 shotId）：画布；shot（shotId）：分镜页；previz（shotId）：它的白模；final（episodeId）：成片页；music（workId）：歌和配乐；jobs（workId）：生成记录；approval（id）：等他批准的一份';
+  '打开哪里。填 workId：work 作品设置、settings 角色和地点、voices 定标准音、music 歌和配乐、jobs 生成记录、script 剧本（加 scriptEpisodeId）；填 id：character、look、location、approval（等他批准的）；填 episodeId：episode 画布（可加 shotId）、final 成片；填 shotId：shot 分镜、previz 白模';
 
 /** 剧本页看的是哪一集剧本，只写在地址里。 */
 function describeViewing(viewing: Viewing | null) {
@@ -81,7 +81,7 @@ export const workTools: Tool[] = [
     name: 'studio_status',
     title: '看现在的情况',
     description:
-      '每次做事之前先调用。告诉你主人正在网页上看哪里（他说“这个镜头”“这一集”就是指它）、有什么等着处理、他刚把你做的哪几步改了回去、有没有让你停下。',
+      '每次做事之前先调用。主人正在网页上看哪里（他说“这个镜头”“这一集”就是指它）、有什么等着处理、他改回了你的哪几步、有没有让你停下。',
     input: z.strictObject({}),
     run: async ({ call, readViewing, recentlyUndone }) => {
       const now = new Date();
@@ -154,8 +154,7 @@ export const workTools: Tool[] = [
   readTool({
     name: 'read_work',
     title: '看一部作品',
-    description:
-      '看一部作品的画风、预算、剧本每一集拆到哪一步、建好的集。改作品之前先读，拿到 version。',
+    description: '看一部作品的画风、预算、剧本拆到哪一步、建好的集。改作品之前先读。',
     input: z.strictObject({ workId: z.uuid() }),
     run: async ({ call }, { workId }) => {
       const work = await call<Work>('GET', `/api/works/${workId}`);
@@ -216,16 +215,16 @@ export const workTools: Tool[] = [
     name: 'save_work',
     title: '新建或修改作品',
     description:
-      '不填 workId 是新建，先问清名称、横屏还是竖屏（建好后不能改）、二维、三维还是真人。填了是修改，version 用 read_work 读，只填要改的。预算上限和真实的视频模型只能由主人在网页上设。归档只填 archived。删除只能由主人在网页的“已归档”里做。',
+      '不填 workId 是新建，先问清名称、横屏还是竖屏（建好后不能改）、二维、三维还是真人。填了是修改，只填要改的，version 用 read_work 读。预算上限、真实的视频模型和删除只能由主人在网页上做。归档只填 archived。',
     input: z.strictObject({
       workId: z.uuid().optional(),
-      version: z.int().positive().optional().describe('修改时必填'),
+      version: z.int().positive().optional(),
       name: fields.name.optional(),
       aspectRatio: z.enum(ASPECT_RATIOS).optional().describe('新建时必填，9:16 是竖屏'),
       styleType: z.enum(STYLE_TYPES).optional().describe('新建时必填，anime 二维，anime_3d 三维'),
       styleDescription: fields.styleDescription
         .optional()
-        .describe('整部作品统一的画风，例如“赛璐璐，夜景多”'),
+        .describe('统一的画风，例如“赛璐璐，夜景多”'),
       archived: z
         .boolean()
         .optional()
@@ -279,10 +278,10 @@ export const workTools: Tool[] = [
   writeTool({
     name: 'show_owner',
     title: '带主人去看',
-    description: '主人的网页上弹出一条“去看”，他点了才打开。要他看候选、在网页上确认时用。',
+    description: '主人的网页上弹出“去看”，他点了才打开。要他看候选、确认时用。',
     input: z.strictObject({
       target: agentTargetSchema,
-      message: z.string().trim().min(1).max(100).describe('一句话说明请主人看什么'),
+      message: z.string().trim().min(1).max(100).describe('请主人看什么，一句话'),
     }),
     // 按页面分成十种写太长，这里合成一种，收的时候照样逐种核对。
     shown: {

@@ -29,12 +29,15 @@ export function describeInput(schema: z.ZodType): Record<string, unknown> {
       if (one.maximum === Number.MAX_SAFE_INTEGER) delete one.maximum;
       if (one.minimum === Number.MIN_SAFE_INTEGER) delete one.minimum;
       if (one.exclusiveMinimum === 0) delete one.exclusiveMinimum;
-      // 几秒：不会是负的，上限只防止误填。
-      if (one.type === 'number' && one.minimum === 0) delete one.minimum;
-      if (one.type === 'number' && (one.maximum ?? 0) >= 600) delete one.maximum;
-      // 一次几百个、几千字的，平常碰不到，超过时会说明。
-      if ((one.maxItems ?? 0) >= 100) delete one.maxItems;
-      if ((one.maxLength ?? 0) >= 1000) delete one.maxLength;
+      // 不会是负的，很大的上限只防止误填。
+      const isNumber = one.type === 'number' || one.type === 'integer';
+      if (isNumber && one.minimum === 0) delete one.minimum;
+      if (isNumber && (one.maximum ?? 0) >= 600) delete one.maximum;
+      // 一次几十个、名字几十个字的，平常碰不到，超过时会说明。
+      if ((one.maxItems ?? 0) >= 20) delete one.maxItems;
+      if ((one.maxLength ?? 0) >= 50) delete one.maxLength;
+      // 主人的原话里要有字：说明里写着要逐字抄，没有时服务器会拒绝。
+      delete one.pattern;
       if (one.minLength === 1) delete one.minLength;
       if (one.minItems === 1) delete one.minItems;
       if (one.additionalProperties === false) delete one.additionalProperties;
@@ -42,6 +45,7 @@ export function describeInput(schema: z.ZodType): Record<string, unknown> {
       const isEmpty =
         value === null ||
         value === false ||
+        value === 0 ||
         value === '' ||
         (Array.isArray(value) && !value.length);
       if (isEmpty) delete one.default;

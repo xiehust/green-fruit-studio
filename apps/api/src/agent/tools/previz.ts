@@ -19,7 +19,7 @@ export const previzTools: Tool[] = [
     name: 'view_previz',
     title: '看白模',
     description:
-      '看镜头所在那一段的白模（定动作和运镜的 3D 小人动画）：拼成一张图的几帧，和它的代码、有哪几版。',
+      '看镜头所在那一段的白模（定动作和运镜的 3D 小人动画）：几帧拼成的图、代码、有哪几版。',
     input: z.strictObject({
       shotId: z.uuid(),
       times: z
@@ -27,8 +27,8 @@ export const previzTools: Tool[] = [
         .min(1)
         .max(PREVIZ_FRAMES_MAX)
         .optional()
-        .describe('看哪几秒，不填就平均取'),
-      side: z.enum(PREVIZ_SIDES).optional().describe('不从镜头里看，在外面从这一边看，检查站位'),
+        .describe('哪几秒，不填就平均取'),
+      side: z.enum(PREVIZ_SIDES).optional().describe('在外面从这一边看，检查站位'),
     }),
     run: async ({ call }, { shotId, times, side }) => {
       const { shot, previz } = await readOf(call, shotId);
@@ -61,7 +61,7 @@ export const previzTools: Tool[] = [
   writeTool({
     name: 'save_previz',
     title: '写白模',
-    description: `给镜头所在的那一段写白模，马上用上，网页跟着变；返回拼成一张图的几帧，不对就接着改。先读 references/previz.md。code 是整份；只改几个数时用 edits，在现在这一版里找到 from 换成 to。version 是换回第几版，0 是不用白模。三样填一样。`,
+    description: `给镜头所在的那一段写白模，马上用上；返回几帧拼成的图，不对就接着改。先读 references/previz.md。三样填一样：code 整份；edits 在现在这一版里把 from 换成 to；version 换回第几版，0 是不用白模。`,
     input: z.strictObject({
       shotId: z.uuid(),
       code: z.string().optional(),

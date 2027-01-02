@@ -114,7 +114,7 @@ const IMPORT_TIMEOUT_MS = 15 * 60_000;
  * 一次给很多个镜头导入视频：文件大，一个一个地读、一个一个地交，每个都是主人看得到的一步，中间断了，做好的都在。一个不行
  * 不影响别的，最后合在一起说。
  */
-async function importVideos(
+export async function importVideos(
   home: Home,
   input: unknown,
   call: (input: unknown, file: AgentFile) => Promise<ToolResult>,

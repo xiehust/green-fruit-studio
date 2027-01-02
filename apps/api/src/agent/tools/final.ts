@@ -82,11 +82,11 @@ const musicSchema = z.strictObject({
     .string()
     .min(1)
     .optional()
-    .describe('主人电脑上的一段：完整路径，wav、mp3、m4a、flac。他说过才放，要填 owner_words'),
+    .describe('主人电脑上的，完整路径，wav、mp3、m4a、flac。他说过才放，要填 owner_words'),
   role: z
     .enum(['song', 'background'])
     .optional()
-    .describe('song 是这一集的歌，当主声，镜头自己的声音平常不放；对过歌词的，时间自动填进台词'),
+    .describe('song 是这一集的歌，当主声，镜头自己的声音平常不放；对过歌词的自动填 lyrics'),
   fromSeconds: seconds.optional().describe('音乐的第几秒'),
   atSeconds: seconds.optional().describe('成片的第几秒开始'),
   volume: z.int().min(0).max(100).optional(),
@@ -99,7 +99,7 @@ export const finalTools: Tool[] = [
     name: 'read_final',
     title: '看成片和导出',
     description:
-      '看一集的成片：还差什么，每个镜头多长、最多能裁多少、台词放哪里的声音，字幕、音乐、渐变，导出过的和正在导出的。改和导出之前先读。等导出时填 waitSeconds，最多 50。',
+      '看一集的成片：还差什么，每个镜头多长、能裁多少、放哪里的声音，字幕、音乐，导出过的和正在导出的。改和导出之前先读。等导出填 waitSeconds。',
     input: z.strictObject({
       episodeId: z.uuid(),
       from: fromSchema,
@@ -224,33 +224,31 @@ export const finalTools: Tool[] = [
     name: 'edit_final',
     title: '改成片',
     description:
-      '改裁切、声音、字幕、音乐、片名和渐变，只填要改的。裁切对到最近的一帧，不能裁到台词，上限见 headMax、tailMax、bothMax、more。“AI 生成”只能打开。',
+      '改裁切、声音、字幕、音乐、片名和渐变，只填要改的，编号和 version 用 read_final 读到的。裁切对到最近的一帧，上限见 headMax、tailMax、bothMax、more。“AI 生成”只能打开。',
     input: z.strictObject({
       episodeId: z.uuid(),
-      version: z.int().positive().describe('read_final 读到的'),
+      version: z.int().positive(),
       shots: z
         .array(
           z.strictObject({
             shotId: z.uuid(),
-            jobId: z.uuid().describe('read_final 里的'),
+            jobId: z.uuid(),
             head: seconds.optional().describe('开头裁掉几秒'),
             tail: z.number().min(-600).max(86_400).optional().describe('负的是多放'),
             length: seconds.optional().describe('裁完放几秒，和 tail 填一个'),
-            ownSound: z.boolean().optional().describe('放不放视频自己的声音，有台词的叠在配音上'),
+            ownSound: z.boolean().optional().describe('视频自己的声音，有台词的叠在配音上'),
             fieldSound: z.boolean().optional().describe('补的现场声'),
             voice: z
               .enum(['auto', 'video', 'files', 'revoiced'])
               .optional()
               .describe(
-                '台词放哪里的声音：video 视频自己的，revoiced 照标准音重说的，都要主人听过说对；files 只放配音。同一个视频的一起换',
+                '台词的声音：video 视频自己的，revoiced 照标准音重说的，都要主人听过说对；files 配音。同一个视频的一起换',
               ),
             lines: z
               .array(z.strictObject({ lineId: z.uuid(), start: lineTime, end: lineTime }))
               .max(20)
               .optional()
-              .describe(
-                'voice 是 video 时，这几句在视频的第几秒开口、说完，字幕照着它。不填用估的',
-              ),
+              .describe('voice 是 video 时，在视频的第几秒开口、说完。不填用估的'),
           }),
         )
         .max(200)
@@ -267,7 +265,7 @@ export const finalTools: Tool[] = [
         .array(z.strictObject({ lineId: z.uuid(), start: seconds, end: seconds }))
         .max(500)
         .optional()
-        .describe('唱的台词在歌的第几秒起止，整份换掉。字幕照它，不用配音'),
+        .describe('唱的台词在歌的第几秒起止，整份换掉。不用配音'),
       titles: z
         .array(
           z.strictObject({
@@ -383,15 +381,12 @@ export const finalTools: Tool[] = [
     name: 'export_final',
     title: '导出成片',
     description:
-      '主人看过成片、说可以导出之后才能调用。不花钱，在后台做。video 是能直接发布的 MP4，pack 是拿到剪映里接着改的素材包。下载、取消和删除由主人在成片页做。',
+      '主人看过成片、说可以导出之后才能调用。不花钱。video 是能直接发布的 MP4，pack 是拿到剪映里接着改的素材包。下载、取消和删除由主人在成片页做。',
     input: z.strictObject({
       episodeId: z.uuid(),
       kind: z.enum(EXPORT_KINDS).default('video'),
       fingerprint: z.string().max(100).describe('read_final 读到的，之后又改过就要重新读'),
-      withGaps: z
-        .boolean()
-        .default(false)
-        .describe('read_final 写着要告诉主人的，说过了、他说照样导出，才填 true'),
+      withGaps: z.boolean().default(false).describe('要告诉主人的说过了、他说照样导出，才填 true'),
     }),
     needsQuote: true,
     run: async ({ call, activityId }, { episodeId, kind, fingerprint, withGaps }) => {
