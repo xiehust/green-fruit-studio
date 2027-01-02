@@ -305,3 +305,17 @@ test('机器交回来的一份坏了：不丢，写明原因，等人处理；�
     .toMatchObject({ status: 'download_failed', problem: expect.stringContaining('zip') });
   await expectRecordsHaveFiles(studio);
 });
+
+test('正好在交的时候点了取消：先记下，没有交成就取消，不再试', async () => {
+  await singer.turnOff();
+  await sing();
+  const { id } = only(await me.read()).job;
+  // 像后台正在试一样。
+  await transitions.startSubmitting(studio.db, id);
+  const asked = only(await me.cancel(id)).job;
+  expect([asked.status, asked.cancelRequested]).toEqual(['submitting', true]);
+  const sent = { id, status: 'submitting' as const, provider_job_id: null };
+  await transitions.returnToQueue(studio.db, sent, '没有开', 0);
+  await transitions.cancelUnsent(studio.db, id);
+  expect(only(await me.read()).job.status).toBe('cancelled');
+});

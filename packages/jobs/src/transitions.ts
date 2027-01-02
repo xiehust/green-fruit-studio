@@ -1371,14 +1371,15 @@ export const cancelMany = (db: Db, jobIds: readonly string[], userId: string) =>
   );
 
 /**
- * 图正好在提交时要求取消：先记下。没有交成、或者供应商太忙的不再试，见 cancelUnsent；交成了照常保存。已经不在提交
+ * 图和音乐正好在提交时要求取消：先记下。没有交成、或者供应商太忙的不再试，见 cancelUnsent；交成了照常保存。已经不在提交
  * 的返回 false。
  */
-export const cancelSendingImage = (db: Db, id: string, userId: string): Promise<boolean> =>
+export const cancelSending = (db: Db, id: string, userId: string): Promise<boolean> =>
   move(db, id, {
     from: ['submitting'],
     to: 'submitting',
-    onlyIf: sql<boolean>`kind = 'image' and cancel_requested_at is null`,
+    onlyIf: sql<boolean>`kind in ('image', 'song', 'score', 'song_parts')
+      and cancel_requested_at is null`,
     message: '要求取消，但正好在提交。没有交成的话就取消，供应商太忙也不再试',
     set: { cancel_requested_at: NOW },
     userId,

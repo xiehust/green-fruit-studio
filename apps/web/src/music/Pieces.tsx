@@ -193,20 +193,26 @@ export function Making({
   busy: boolean;
   onCancel: () => void;
 }) {
-  const isMaking = job.status === 'submitting' && !job.stall;
+  const isMaking = job.status === 'submitting' && !job.stall && !job.cancelRequested;
   const isWaiting = job.status === 'queued' && !job.stall && !job.problem;
-  const status = job.stall ? describeStall(job.stall) : jobStatusLabel(job);
+  const status = job.cancelRequested
+    ? '正在取消'
+    : job.stall
+      ? describeStall(job.stall)
+      : jobStatusLabel(job);
   if (job.status === 'failed') return <Problem text={`没有做成：${job.problem}`} />;
   return (
     <div className="piece-making">
       <p role="status">
         <strong>{status}</strong>
         <span className="muted">
-          {isMaking
-            ? `${MUSIC_BUSY_WORDS[job.kind as MusicJobKind]}。关掉页面也不影响`
-            : isWaiting
-              ? '机器一次只做一件，轮到就开始'
-              : job.problem}
+          {job.cancelRequested
+            ? '正好在交给机器，没有交成就不做了'
+            : isMaking
+              ? `${MUSIC_BUSY_WORDS[job.kind as MusicJobKind]}。关掉页面也不影响`
+              : isWaiting
+                ? '机器一次只做一件，轮到就开始'
+                : job.problem}
         </span>
       </p>
       {isMaking && <ProgressBar label={`${job.text}：${status}`} value={null} />}
