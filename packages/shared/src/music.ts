@@ -137,6 +137,19 @@ export interface SongTiming {
 
 /** 低于这个数，多半没有唱，或者唱得很含糊，见 deploy/yue2/README.md。 */
 const CLEAR_ENOUGH = 0.4;
+/** 唱出来一样的字，听写时分不出写的是哪一个，不算没有唱准。 */
+const SAME_SOUND: readonly string[] = ['的地得', '他她它', '那哪'];
+const soundsSame = (wanted: string, heard: string): boolean => {
+  const [one, other] = [sungCharacters(wanted), sungCharacters(heard)];
+  return (
+    one.length === other.length &&
+    one.every(
+      (character, index) =>
+        character === other[index] ||
+        SAME_SOUND.some((same) => same.includes(character) && same.includes(other[index] ?? '-')),
+    )
+  );
+};
 /** 一句里可能没有唱准的地方。程序听写常常听错，所以只说“可能”。 */
 export interface LineDoubts {
   /** 第几个字，照 characters 数。 */
@@ -153,6 +166,7 @@ export function findDoubts({ lines, differences }: SongTiming): LineDoubts[] {
     const notes: string[] = line.clear < CLEAR_ENOUGH ? ['唱得含糊'] : [];
     const characters: number[] = [];
     for (const { kind, at, wanted, heard } of differences) {
+      if (kind === 'different' && soundsSame(wanted, heard)) continue;
       const length = sungCharacters(wanted).length;
       // 多唱的夹在两个字中间，算在前一个字的那一句；整首前面多出来的算第一句。
       const isHere =

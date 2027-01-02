@@ -91,6 +91,9 @@ test('可疑的字：标在自己那一句，跨两句的两边都标；多唱�
     { characters: [], note: '' },
   ]);
   expect(describeDoubts(timing([]))).toBe('歌词都对得上');
+  // 唱出来一样的字，听写分不出写的是哪一个，不算；别的字照旧。
+  expect(describeDoubts(timing([different(1, '地', '的')]))).toBe('歌词都对得上');
+  expect(describeDoubts(timing([different(1, '地风', '的疯')]))).toBe('1 句可能没唱准');
   const across = timing([different(2, '吹等', '翠灯')]);
   expect(findDoubts(across)).toEqual([
     { characters: [2], note: '“吹等”听成“翠灯”' },

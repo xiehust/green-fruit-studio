@@ -168,8 +168,24 @@ test('机器没开：写明怎样开；交了先排着，能不要；开好了�
   await button(page, '出 2 段').click();
   const batch = region(page, '紧张的候选');
   await expect(batch.getByText('机器没开')).toHaveCount(2, SLOW);
+  await expect(batch.getByText('最多等 30 分钟')).toHaveCount(2);
+  await expect(batch.getByText('deploy/music')).toHaveCount(2);
   await batch.getByRole('button', { name: '不要这一段' }).first().click();
   await expect(batch.getByRole('listitem')).toHaveCount(1);
+  // 后来又交了几批，还在等的那一批也不收起来。
+  const workId = /works\/([^/]+)/.exec(page.url())?.[1];
+  for (const name of ['清晨', '黄昏', '深夜']) {
+    const added = await page.request.post(`/api/works/${workId}/music/pieces`, {
+      headers: { origin: new URL(page.url()).origin },
+      data: {
+        ...{ requestId: crypto.randomUUID(), makes: 'score', model: 'self-hosted-stable-audio' },
+        ...{ cents: 0, name, description: 'soft piano', seconds: 5, count: 1 },
+      },
+    });
+    expect(added.status()).toBe(201);
+  }
+  await expect(region(page, '深夜的候选')).toBeVisible(SLOW);
+  await expect(batch).toBeVisible();
   await composer.reconnect();
   await expect(batch.getByRole('button', { name: /^播放紧张/ })).toBeVisible(SLOW);
 });

@@ -3,6 +3,7 @@ import {
   describeStall,
   findDoubts,
   jobStatusLabel,
+  MACHINE_WAIT_MINUTES,
   MUSIC_BUSY_WORDS,
   type Music,
   type MusicJobKind,
@@ -23,11 +24,13 @@ import { Panel } from '../ui/Panel.tsx';
 import { ProgressBar } from '../ui/Progress.tsx';
 import { notify } from '../ui/Toast.tsx';
 import { useAction } from '../useAction.ts';
+import { HowToStart } from './HowToStart.tsx';
 import { findSung, Lyrics } from './Lyrics.tsx';
 import { SongPlayer, type SongPlayerHandle } from './SongPlayer.tsx';
 
-/** 先显示这么多批，以前的收起来。 */
+/** 先显示这么多批，以前的收起来。还在做的不收，不然看不到它做到哪里。 */
 const BATCHES_SHOWN = 3;
+const isUnfinished = ({ job }: MusicPiece) => !job.result && job.status !== 'failed';
 
 /** 出好的和正在出的，一批一批地列，新的在前。听过，选一首放进这部作品的音乐。 */
 export function Pieces({
@@ -41,6 +44,8 @@ export function Pieces({
 }) {
   const now = useNow();
   const [isAll, setAll] = useState(false);
+  // 看到它还在做的，做好了也留着，不然正好在眼前消失。
+  const [kept] = useState(() => new Set<string>());
   // 取消了的不用再看，记录里还有。
   const shown = pieces.filter(({ job }) => job.status !== 'cancelled');
   const batches = [...Map.groupBy(shown, ({ job }) => job.requestId).values()];
@@ -53,9 +58,13 @@ export function Pieces({
       </Panel>
     );
   }
+  for (const own of batches) if (own[0] && own.some(isUnfinished)) kept.add(own[0].job.requestId);
+  const visible = batches.filter(
+    (own, index) => isAll || index < BATCHES_SHOWN || kept.has(own[0]?.job.requestId ?? ''),
+  );
   return (
     <>
-      {(isAll ? batches : batches.slice(0, BATCHES_SHOWN)).map((own) => {
+      {visible.map((own) => {
         const [first] = own;
         if (!first) return null;
         const unit = first.makes === 'song' ? '首' : '段';
@@ -76,10 +85,10 @@ export function Pieces({
           </Panel>
         );
       })}
-      {!isAll && batches.length > BATCHES_SHOWN && (
+      {visible.length < batches.length && (
         <div>
           <Button unlocked variant="quiet" icon={ChevronDown} onClick={() => setAll(true)}>
-            还有以前的 {batches.length - BATCHES_SHOWN} 批
+            还有以前的 {batches.length - visible.length} 批
           </Button>
         </div>
       )}
@@ -199,6 +208,7 @@ export function Making({
   onCancel: () => void;
 }) {
   const isMaking = job.status === 'submitting' && !job.stall && !job.cancelRequested;
+  const isOff = job.stall === 'off' && !job.cancelRequested;
   const isWaiting = job.status === 'queued' && !job.stall && !job.problem;
   const status = job.cancelRequested
     ? '正在取消'
@@ -217,9 +227,16 @@ export function Making({
               ? `${MUSIC_BUSY_WORDS[job.kind as MusicJobKind]}。关掉页面也不影响`
               : isWaiting
                 ? '机器一次只做一件，轮到就开始'
-                : job.problem}
+                : isOff
+                  ? `还没有交出去。开好就自动接着做，最多等 ${MACHINE_WAIT_MINUTES.start} 分钟`
+                  : job.problem}
         </span>
       </p>
+      {isOff && (
+        <p className="hint">
+          <HowToStart makes={job.kind === 'score' ? 'score' : 'song'} />
+        </p>
+      )}
       {isMaking && <ProgressBar label={`${job.text}：${status}`} value={null} />}
       {needsPerson(job) && <Link to={recordPath(job.workId, job.id)}>去“生成记录”处理</Link>}
       {job.canCancel && (

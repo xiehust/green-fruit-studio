@@ -29,6 +29,7 @@ import { Notice } from '../ui/Notice.tsx';
 import { Panel } from '../ui/Panel.tsx';
 import { useUnsaved } from '../unsaved.tsx';
 import { useSubmission } from '../useSubmission.ts';
+import { HowToStart } from './HowToStart.tsx';
 
 /** 请求编号由 useSubmission 加上。 */
 type Without<Request> = Request extends unknown ? Omit<Request, 'requestId'> : never;
@@ -45,8 +46,6 @@ const EXAMPLE = {
   song: 'Mandarin pop ballad, young female vocal, clear diction, solo piano intro, warm strings in the chorus, 74 BPM',
   score: 'tense low strings, slow pulse, no melody, lots of space, 70 BPM',
 };
-/** 自己的机器怎样开，写在 deploy 里各自的说明里。 */
-const HOW_TO_START: Record<MusicMakes, string> = { song: 'deploy/yue2', score: 'deploy/music' };
 
 /** 接着上一次的写：多半是改几个字再出几首。 */
 const draftFrom = (makes: MusicMakes, last: MusicPiece | undefined): Draft => ({
@@ -245,18 +244,7 @@ function MakeForm({
           )}
         </Notice>
       ) : (
-        model &&
-        isShown && (
-          <MachineStatus
-            model={model.id}
-            howTo={
-              <>
-                开机：在仓库的 <code>{HOW_TO_START[makes]}</code> 里运行 <code>./up.sh</code>
-                ，再开着 <code>./tunnel.sh</code>。用完运行 <code>./down.sh</code>，不然一直计费。
-              </>
-            }
-          />
-        )
+        model && isShown && <MachineStatus model={model.id} howTo={<HowToStart makes={makes} />} />
       )}
       <UnconfirmedNotice unconfirmed={submission.unconfirmed} busy={submission.busy} />
       <Problem text={problem || submission.problem} />
