@@ -3,8 +3,8 @@ import { findVideoModel } from '@green-fruit/models';
 import { type Kysely, sql, type Transaction } from 'kysely';
 import { anyOf } from './any-of.ts';
 import { fingerprintOf } from './freshness.ts';
+import { countPictures } from './old-pictures.ts';
 import { describeTurnsReal, findBusy, type Obstacle } from './regroup.ts';
-import { countPictures } from './scene-pictures.ts';
 
 type Row = Record<string, unknown> & { id: string };
 type ShotRow = Record<string, unknown> & { shot_id: string };

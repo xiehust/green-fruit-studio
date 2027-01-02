@@ -78,8 +78,6 @@ export async function readLastBreakdowns(
 export const IMAGE_OWNER_COLUMNS = {
   look: 'look_id',
   location: 'location_id',
-  scene: 'scene_id',
-  opening: 'opening_shot_id',
 } as const;
 
 /**

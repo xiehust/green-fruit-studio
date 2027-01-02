@@ -690,7 +690,7 @@ async function readChosenOpenings(
     .orderBy('id', 'desc')
     .execute();
   const chosen = new Map(choices.map((row) => [row.job_id, row.shot_id]));
-  // 编号按出好的先后，和舞台上的一样，所以没有选的也要数。
+  // 编号按出好的先后，所以没有选的也要数。
   const made = await db
     .selectFrom('jobs')
     .innerJoin('job_files as file', (join) =>

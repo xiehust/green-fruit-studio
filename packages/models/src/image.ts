@@ -10,8 +10,6 @@ import {
   SHEET_LABELS,
   SHEET_SIZE,
   type SheetChoice,
-  type StagePerson,
-  type StageShot,
   type StyleType,
 } from '@green-fruit/shared';
 import type { ImagePromptBasis } from './image-prompt.ts';
@@ -185,8 +183,6 @@ export interface ImageInput {
   written: WrittenParts;
   /** 主人这一次说的要改哪里。 */
   note: string | null;
-  /** 开场图里一共几个人。和舞台上的一样时不写。 */
-  peopleCount?: number;
   /** 另外带着的参考图，跟在 base 后面，编号从 2 开始。以前的任务没有这一项。 */
   references?: ImageReference[];
   /** 要画多大，例如 2720x1536。以前用 Bedrock 画的没有。 */
@@ -204,24 +200,10 @@ export interface ImageInput {
   /** 地点才有。三视图和底图一样大，换颜色和原图一样大。 */
   aspectRatio: AspectRatio | null;
   scenario: Scenario;
-  /** 开场图才有：出的时候是什么样，以后变了哪样和它比。 */
+  /** 以前出的开场图才有：出的时候是什么样。现在不再出，只用来看，和从选好的那张开始拍（ADR 0035）。 */
   opening?: OpeningSnapshot;
-  /** 要先把舞台上的小人贴到 base 上，贴好的才是图1。照着出好的一张改时没有。 */
-  still?: {
-    /** 舞台上全部的人，包括画面里看不到的：机位对着的是大家的中间，少一个就偏了。以前的任务只有看得到的。 */
-    people: StagePerson[];
-    shot: StageShot;
-    /** 画哪几个，就是画面里看得到的。以前的任务没有，全都画。 */
-    shows?: string[];
-  };
-  /** 空景才有：照着哪张图、什么时间画的。 */
-  plate?: PlateBasis;
-}
-/** 空景照着什么画的。反方向的照着正面的那张。 */
-export interface PlateBasis {
-  side: PlateSide;
-  from: string;
-  time: string;
+  /** 以前出的空景才有：哪一面，照着哪张图、什么时间画的。 */
+  plate?: { side: PlateSide; from: string; time: string };
 }
 
 /** 一张参考图是作品里的哪一张，给人看的说明。 */

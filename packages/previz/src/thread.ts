@@ -130,31 +130,6 @@ export function drawSheet(
   );
 }
 
-/** 画几张各不相同的，例如舞台上每个镜头一张。和上面排同一个队。isCutout 是只画人，别的透明。 */
-export function drawStills(
-  tracks: readonly Uint8Array[],
-  size: { width: number; height: number; isCutout?: boolean },
-  signal?: AbortSignal,
-): Promise<Uint8Array[]> {
-  return inTurn(SHEETS_WAITING_MAX, signal, async () => {
-    const thread = start(signal);
-    try {
-      const drawn: Uint8Array[] = [];
-      for (const track of tracks) {
-        await thread.ask({ open: { track, ...size } }, FRAME_MS);
-        const reply = await thread.ask({ frame: 0 }, FRAME_MS);
-        if (!('pixels' in reply)) {
-          throw new Error('problem' in reply ? reply.problem : '线程的回答不对');
-        }
-        drawn.push(reply.pixels);
-      }
-      return drawn;
-    } finally {
-      await thread.stop();
-    }
-  });
-}
-
 /**
  * 一张一张地画，按先后给出 RGBA。threads 是用几个线程一起画。调用的人不要了就停下，不会一直画完。这个不排队，后台画
  * 视频时用。

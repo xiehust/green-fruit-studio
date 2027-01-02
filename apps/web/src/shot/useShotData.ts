@@ -1,5 +1,5 @@
 import type {
-  SegmentPreview,
+  OpenedSegmentPreview,
   Shot,
   ShotJobs,
   VideoModelOption,
@@ -17,7 +17,7 @@ export interface ShotData {
   /** 作品里的角色和地点。 */
   settings: WorkSettings;
   jobs: Part<ShotJobs>;
-  preview: Part<SegmentPreview>;
+  preview: Part<OpenedSegmentPreview>;
   models: Part<VideoModelOption[]>;
 }
 
@@ -44,7 +44,7 @@ async function readShot(shotId: string, signal: AbortSignal): Promise<ShotData> 
     getPart<VideoModelOption[]>(MODELS_URL),
   ]);
   const [preview, settings] = await Promise.all([
-    getPart<SegmentPreview>(previewUrl(shot.segment.id)),
+    getPart<OpenedSegmentPreview>(previewUrl(shot.segment.id)),
     get<WorkSettings>(settingsUrl(shot.work.id)),
   ]);
   return { shot, settings, jobs, preview, models };

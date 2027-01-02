@@ -1,6 +1,6 @@
 import type { AgentApprovalsTable, Database } from '@green-fruit/db';
 import { readBudget, readJobs, readPaid, recordEvents } from '@green-fruit/jobs';
-import { describeSheet, type ImageInput } from '@green-fruit/models';
+import { describeSheet } from '@green-fruit/models';
 import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   type Approval,
@@ -17,8 +17,6 @@ import {
   type ImageSubmission,
   type ImageTarget,
   type Job,
-  type PictureSubmission,
-  PLATE_SIDE_LABELS,
   type Proposal,
   type Proposed,
   proposalSchema,
@@ -41,7 +39,6 @@ import { fingerprintOf } from '../freshness.ts';
 import { readHeldJobs } from '../held-jobs.ts';
 import { readImageContext, readImageGeneration } from '../image-generation.ts';
 import { findReference } from '../routes/settings.ts';
-import { describePictureChanges, keyOfItem, planPictures } from '../scene-pictures.ts';
 import { planSounds } from '../sounds.ts';
 import { addAllowance, lockWork, readAllowance, whyNotCovered } from './allowances.ts';
 import {
@@ -50,7 +47,6 @@ import {
   imageEntry,
   isFreeApproval,
   jobEntry,
-  pictureEntry,
   type RehearsedJob,
   readRehearsed,
   shotEntries,
@@ -75,7 +71,7 @@ interface SeenSegment {
   realLines?: number;
   /** 照着第几版白模拍，不带的为 null。以前提的没有记。 */
   previz?: number | null;
-  /** 从哪张开场图开始，那时候对不对得上。不是这样拍的为 null，以前提的没有记。 */
+  /** 从哪张开场图开始。不是这样拍的为 null，以前提的没有记。 */
   opening?: NonNullable<BatchQuote['items'][number]['video']>['opening'];
 }
 /** 提出来时看到的，读的时候照着它核对现在变了没有。 */
@@ -99,10 +95,10 @@ type Seen =
       sheet?: string | undefined;
     }
   | {
+      /** 以前提的空景和开场图。现在不再出（ADR 0037），只用来写明为什么不能批准。 */
       kind: 'pictures';
       sceneId: string;
-      /** key 是哪一面或者哪个镜头，basis 是那时候的样子。 */
-      items: { key: string; fingerprint: string; name: string; basis: object | null }[];
+      items: { key: string; name: string }[];
     }
   | { kind: 'job'; jobId: string; name: string; state: string }
   | { kind: 'held'; workId: string; jobIds: string[] };
@@ -273,14 +269,12 @@ export function createApprovals({
     shots,
     sounds,
     images,
-    pictures,
   }: Extract<z.output<typeof proposalSchema>, { kind: 'submit' }>): Promise<Prepared> {
     const parts: Prepared[] = [];
     // 镜头在前：它锁的东西多，先后要和别处一样，见 lockContent。
     if (shots) parts.push(await prepareShots(shots));
     if (sounds) parts.push(await prepareSounds(sounds));
     for (const image of images) parts.push(await prepareImage(image));
-    for (const own of pictures) parts.push(await preparePictures(own));
     const [first] = parts;
     if (!first) throw INVALID('请写明给哪些镜头、造型或地点做');
     if (parts.some(({ workId }) => workId !== first.workId)) {
@@ -424,66 +418,6 @@ export function createApprovals({
           jobs.filter((job) => job.request_id === requestId),
         ),
       ],
-    };
-  }
-
-  async function preparePictures({
-    sceneId,
-    items,
-    count,
-    note,
-    peopleCount,
-  }: Extract<
-    z.output<typeof proposalSchema>,
-    { kind: 'submit' }
-  >['pictures'][number]): Promise<Prepared> {
-    const plan = await readConsistently(db, (snapshot) => planPictures(snapshot, runtime, sceneId));
-    const { plates, openings, model } = plan.view;
-    const wanted = items.map((item) => {
-      const key = keyOfItem(item);
-      const slot =
-        item.kind === 'plate'
-          ? plates.find(({ side }) => side === item.side)
-          : openings.find(({ shotId }) => shotId === item.shotId);
-      const number = plan.stage.infos.find(({ shotId }) => shotId === key)?.number;
-      const name =
-        item.kind === 'plate'
-          ? `${plan.stage.label} 的${PLATE_SIDE_LABELS[item.side]}空景`
-          : `镜头 ${number} 的开场图`;
-      if (!slot) throw new ApiError(404, 'not_found', '有一个镜头不在这一场里');
-      if (slot.problem) throw NOT_READY(`${name}现在不能出：${slot.problem}`);
-      return { item, key, name, fingerprint: slot.fingerprint, basis: plan.now.get(key) ?? null };
-    });
-    const requestId = crypto.randomUUID();
-    const body: PictureSubmission = {
-      ...{ requestId, count, note, peopleCount, reviseJobId: null },
-      items: wanted.map(({ item, fingerprint }) => ({ ...item, fingerprint })),
-    };
-    return {
-      workId: plan.view.workId,
-      requests: [
-        {
-          url: `/api/scenes/${sceneId}/pictures`,
-          body,
-          seen: {
-            ...{ kind: 'pictures', sceneId },
-            items: wanted.map(({ item: _, ...one }) => one),
-          },
-        },
-      ],
-      toEntries: (jobs) =>
-        wanted.map(({ item }) =>
-          pictureEntry(
-            { sceneId, where: model?.where ?? null },
-            jobs.filter(
-              (job) =>
-                job.request_id === requestId &&
-                (item.kind === 'plate'
-                  ? (job.input as ImageInput).plate?.side === item.side
-                  : job.opening_shot_id === item.shotId),
-            ),
-          ),
-        ),
     };
   }
 
@@ -941,23 +875,8 @@ export function createApprovals({
           ? []
           : [`${seen.name}：图片模型或参考图改过，或者刚刚又出过图`];
       }
-      case 'pictures': {
-        const { view, now } = await readConsistently(db, (snapshot) =>
-          planPictures(snapshot, runtime, seen.sceneId),
-        );
-        return seen.items.flatMap((item) => {
-          const slot =
-            view.plates.find(({ side }) => side === item.key) ??
-            view.openings.find(({ shotId }) => shotId === item.key);
-          if (!slot) return [`${item.name}：镜头已经不在这一场里`];
-          if (slot.problem) return [`${item.name}：现在不能出，${slot.problem}`];
-          if (slot.fingerprint === item.fingerprint) return [];
-          const changes = describePictureChanges(item.basis, now.get(item.key) ?? null);
-          return [
-            `${item.name}：${changes.length > 0 ? changes.join('、') : '动作、画风或图片机器改过，或者刚刚又出过图'}`,
-          ];
-        });
-      }
+      case 'pictures':
+        return seen.items.map(({ name }) => `${name}：“舞台”去掉了，不再出空景和开场图`);
       case 'job': {
         const [job] = await readJobs(db, { id: seen.jobId });
         return job && stateOf(job) === seen.state ? [] : [`${seen.name}：任务已经变了`];
@@ -1115,7 +1034,7 @@ const describePrevizChange = (old: number | null, now: number | null) =>
       ? '这一次不带白模了'
       : `白模从第 ${old} 版换成第 ${now} 版`;
 
-/** 开场图换过、不用了，或者又对不上了。 */
+/** 开场图换过，或者不用了。 */
 function describeOpeningChange(
   { name, opening: old }: SeenSegment,
   { opening: now }: SeenSegment,
@@ -1126,9 +1045,7 @@ function describeOpeningChange(
   if (old.number !== now.number) {
     return `${name}：开场图从第 ${old.number} 张换成第 ${now.number} 张`;
   }
-  const added = now.changes.filter((change) => !old.changes.includes(change));
-  if (added.length > 0) return `${name}：舞台又变了，开场图对不上：${added.join('、')}`;
-  return old.changes.length !== now.changes.length && `${name}：开场图重新看过`;
+  return false;
 }
 
 function describeShotChanges(before: readonly SeenSegment[], quote: BatchQuote): string[] {

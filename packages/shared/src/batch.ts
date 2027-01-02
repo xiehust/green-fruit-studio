@@ -111,7 +111,7 @@ export interface BatchVideo {
   /** 照着第几版白模拍。不带的为 null。 */
   previz: number | null;
   /** 从第几张开场图开始拍，选了之后变了什么。不是这样拍的为 null。 */
-  opening: { number: number; changes: string[] } | null;
+  opening: { number: number } | null;
   candidates: number;
   /** 一个候选的钱，等于 lengthCents、previzCents 和 imageCents 相加。 */
   cents: number;

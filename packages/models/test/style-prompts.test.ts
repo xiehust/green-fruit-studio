@@ -2,9 +2,6 @@ import { type StyleType, styleReminder } from '@green-fruit/shared';
 import { expect, test } from 'vitest';
 import {
   joinPrompt,
-  type OpeningFigure,
-  openingPrompt,
-  platePrompt,
   recipeOf,
   type SegmentSnapshot,
   VIDEO_MODELS,
@@ -17,34 +14,9 @@ import { line, person, segment, shot } from './fixtures.ts';
  * 真的要改写法时，看过不同之后用 -u 更新。
  */
 
-const figure = (name: string, own: Partial<OpeningFigure> = {}): OpeningFigure => ({
-  ...{ name, color: 'tan', pose: 'stand', isOwnPose: false, appearance: '黑发', look: '白衬衫' },
-  images: 2,
-  ...own,
-});
-const people = [
-  figure('阿栀'),
-  figure('陆沉', { color: 'navy', images: 1, pose: 'sit', item: 'jar' }),
-];
-
 function promptsOf(type: StyleType, description: string): Record<string, string> {
   const style = { type, description };
   const texts: Record<string, string> = {};
-  for (const side of ['front', 'back'] as const) {
-    for (const isFrontOwn of [false, true]) {
-      texts[`空景 ${side} ${isFrontOwn}`] = platePrompt({
-        ...{ side, isFrontOwn, time: '黄昏', note: '把伞拿走', style },
-      });
-    }
-  }
-  for (const hasOwnPlate of [false, true]) {
-    const wish = { action: '阿栀伸手', style, hasOwnPlate };
-    for (const count of [0, 1, 2]) {
-      texts[`开场图 ${count} 人 ${hasOwnPlate}`] = openingPrompt({
-        ...{ ...wish, people: people.slice(0, count), note: count === 0 ? '' : '伞是收着的' },
-      });
-    }
-  }
   for (const target of ['sheet', 'wide', 'other'] as const) {
     const { layouts, finish, avoid } = recipeOf(target, style);
     texts[`出图 ${target}`] = joinPrompt({
@@ -104,7 +76,7 @@ test('二维的动漫和真人的提示词一个字都没有变', () => {
 test('三维动画：每一处都写明是三维的，没有一处写成二维或者照片', () => {
   const texts = Object.entries(promptsOf('anime_3d', '三维建模，材质细腻'));
   const plain = promptsOf('anime', '三维建模，材质细腻');
-  expect(texts.length).toBeGreaterThan(20);
+  expect(texts.length).toBeGreaterThan(15);
   for (const [name, text] of texts) {
     // 换一个角度的照着图1 画，只管布局。
     if (name !== '出图 other' || text !== plain[name]) {

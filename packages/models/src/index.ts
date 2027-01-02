@@ -45,7 +45,6 @@ export {
   imageConsoleOf,
   markPictures,
   NoImageError,
-  type PlateBasis,
   promptProblems,
   REFERENCE_FIT,
   REFERENCE_MAX_RATIO,
@@ -72,12 +71,6 @@ export {
 export { MINIMAX } from './minimax/sites.ts';
 export { isMinimaxVoice, toVoiceId } from './minimax/voice-id.ts';
 export { MINIMAX_VOICES, type MinimaxVoice } from './minimax/voices.ts';
-export {
-  type OpeningFigure,
-  openingPrompt,
-  platePrompt,
-  reviseOpeningPrompt,
-} from './opening-prompt.ts';
 export {
   type AgentBreakdownInput,
   type BreakdownInput,
@@ -140,6 +133,7 @@ export {
   type SpeechVendor,
   speechModelOf,
 } from './speech.ts';
+export { standingSourceOf } from './standing.ts';
 export {
   type TextErrorCode,
   type TextModel,

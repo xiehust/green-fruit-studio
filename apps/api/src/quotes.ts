@@ -37,7 +37,6 @@ import {
 import type { Kysely } from 'kysely';
 import { anyOf } from './any-of.ts';
 import { fingerprintOf } from './freshness.ts';
-import { planPictures } from './scene-pictures.ts';
 import {
   type OpeningPlan,
   type SegmentContent,
@@ -80,28 +79,7 @@ export async function quoteVideo(
   return assembleQuote(runtime, content, {
     access: await checkVideoModel(db, runtime, content.videoModel),
     pending: simulated ? NOTHING_PENDING : await readPending(db, content.id),
-    openingChanges: await readOpeningChanges(db, runtime, [content]),
   });
-}
-
-/**
- * 这几段会用到的开场图，选了之后变了什么，按镜头。舞台要一场一场地看，所以只看真的要从开场图开始拍的那几场；别的地方只想知道
- * 做到了哪一步，不用读它。
- */
-export async function readOpeningChanges(
-  db: Kysely<Database>,
-  runtime: ModelRuntime,
-  contents: Iterable<Pick<SegmentContent, 'sceneId' | 'opening'>>,
-): Promise<Map<string, string[]>> {
-  const found = new Map<string, string[]>();
-  const sceneIds = new Set(
-    [...contents].flatMap(({ sceneId, opening }) => (opening?.isUsed ? sceneId : [])),
-  );
-  for (const sceneId of sceneIds) {
-    const { view } = await planPictures(db, runtime, sceneId);
-    for (const { shotId, changes } of view.openings) found.set(shotId, changes);
-  }
-  return found;
 }
 
 /** 只计算，不查数据库，所以一次看很多段时可以反复用。 */
@@ -126,21 +104,17 @@ export function assembleQuote(
   {
     access,
     pending = NOTHING_PENDING,
-    openingChanges,
   }: {
     /** 这个模型现在能不能用。 */
     access: Awaited<ReturnType<typeof checkVideoModel>>;
     /** 同一段里还没有结果的真实任务。只影响指纹和提醒，不影响能不能生成。 */
     pending?: Pending;
-    /** 见 readOpeningChanges。只影响指纹和提醒，不给的当作没有变。 */
-    openingChanges?: ReadonlyMap<string, string[]>;
   },
 ): VideoQuote {
   const { label: modelLabel, simulated } = videoModel;
   const { isUsed: isSpoken, isStuck } = speaking;
   const written = snapshotToFilm({ ...content, speaking, opening });
   const isOpened = opening?.isUsed === true;
-  const changes = (isOpened && openingChanges?.get(opening.shotId)) || [];
   // 照标准音说的不用配音；两样都拍不了时，先说照标准音说还差什么。
   const speechProblems = isSpoken || isStuck || isOpened ? [] : content.speechProblems;
   const { stuck } = speaking;
@@ -162,7 +136,7 @@ export function assembleQuote(
             missing: speaking.missing.map(({ text }) => text),
           }
         : null,
-    opening: opening && describeOpening(opening, changes),
+    opening: opening && describeOpening(opening),
   };
   const [shot] = shots;
   if (!approved || !shot) {
@@ -242,8 +216,6 @@ export function assembleQuote(
       fingerprint: fingerprintOf([
         ...[name, simulated, spec.mode, filmed, input.request, cents],
         pending.seen,
-        // 看报价的时候没有说对不上，后来舞台又改过的，要再看一次。
-        ...(changes.length > 0 ? [changes] : []),
       ]),
     };
   });
@@ -271,7 +243,7 @@ export function assembleQuote(
       ...model,
       notes: [
         ...notes,
-        ...(opening ? noteOpening(opening, changes, content.snapshot) : []),
+        ...(opening ? noteOpening(opening, content.snapshot) : []),
         ...describeSpeaking(speaking, snapshot, videoModel.speaks === true && lineCount > 0),
         ...(withoutSpeech && !isMixed ? [NOT_SENT[withoutVoice]] : []),
         ...describeOwnSound(ownSound),
@@ -296,22 +268,17 @@ export function assembleQuote(
 
 // ---- 从开场图开始拍 ----
 
-const describeOpening = (
-  { people, ...opening }: OpeningPlan,
-  changes: string[],
-): OpeningPreview => ({ ...opening, changes });
+const describeOpening = ({ people, ...opening }: OpeningPlan): OpeningPreview => opening;
 
 const FROM_OPENING = '从开场图第 ';
 const OLD_WAY = '。这一次照老办法拍';
 const UNTRIED = '竖屏的还没有在真的机器上试过从开场图开始拍，先拍一条看看';
-const OUTDATED = '开场图对不上现在的样子了：';
 /** 试拍的几条，帧数和用的时间差不多在一条直线上：107 帧 163 秒，158 帧 286 秒。 */
 const filmingMinutes = (frames: number) => Math.max(1, Math.round((frames * 2.4 - 94) / 60));
 
 /** 这一条从哪张图开始、带什么、拍多长。用不上的写明为什么。 */
 function noteOpening(
   { isUsed, why, number, plate }: OpeningPlan,
-  changes: readonly string[],
   { shots, aspectRatio, previz }: SegmentSnapshot,
 ): string[] {
   if (!isUsed) return why ? [`${why}${OLD_WAY}`] : [];
@@ -320,16 +287,12 @@ function noteOpening(
   const { frames, seconds: made } = filmedFrames(length);
   return [
     `${FROM_OPENING}${number} 张开始拍：第一帧就是它，人和地方都照它的样子，定稿的角色图不带，${plate.isSent ? '同一处的空景一起带着' : '空景也不带'}。会拍出 ${seconds(made * 1000)} 秒，成片先用前面的 ${seconds(durationMs)} 秒；中途自己换了机位、结尾跳回空景的，在成片页裁掉。大约要 ${filmingMinutes(frames)} 分钟，照试拍的那台机器估的`,
-    ...(changes.length > 0
-      ? [`${OUTDATED}${changes.join('、')}。照样会从它开始拍；不对的话，先到舞台再出一张`]
-      : []),
     ...(aspectRatio === '9:16' ? [UNTRIED] : []),
     ...(previz ? ['从开场图开始拍的不带白模。想照白模拍，请改成照老办法拍'] : []),
   ];
 }
-/** 开场图对不上了，选好了却用不上，或者这种画幅没有试过。一次做很多个、提出来等批准时也要写明。 */
-export const isOpeningWarning = (note: string) =>
-  note.startsWith(OUTDATED) || note.endsWith(OLD_WAY) || note === UNTRIED;
+/** 选好了开场图却用不上，或者这种画幅没有试过。一次做很多个、提出来等批准时也要写明。 */
+export const isOpeningWarning = (note: string) => note.endsWith(OLD_WAY) || note === UNTRIED;
 
 /** 不收提示音的模型，配音只有提示音时会怎样。 */
 const NOT_SENT = {

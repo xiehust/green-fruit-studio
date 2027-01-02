@@ -21,10 +21,6 @@ import {
   isPaused,
   type Job,
   jobStatusLabel,
-  OPENINGS_AT_ONCE_MAX,
-  PICTURE_NOTE_MAX_LENGTH,
-  PICTURE_PEOPLE_MAX,
-  PLATE_SIDES,
   type Proposal,
   type Proposed,
   type ShotLink,
@@ -39,13 +35,7 @@ import { z } from 'zod';
 import { ApiError } from '../../errors.ts';
 import { describePreviz, describeStart } from '../approval-items.ts';
 import type { Call } from '../call.ts';
-import {
-  NO_OPENINGS,
-  type PictureQuote,
-  quotePictures,
-  skippedOpening,
-  submitPictures,
-} from './pictures.ts';
+import { NO_OPENINGS, skippedOpening } from './openings.ts';
 import {
   type Activity,
   cut,
@@ -106,22 +96,12 @@ const fields = {
       z.strictObject({
         lookId: z.uuid().optional().describe('给这个造型出三视图'),
         locationId: z.uuid().optional().describe('给这个地点出全景'),
-        sceneId: z.uuid().optional().describe('平常禁止，主人点名才填：这一场的空景或开场图'),
-        plate: z.enum(PLATE_SIDES).optional(),
-        shots: z.array(z.int().positive()).max(OPENINGS_AT_ONCE_MAX).default([]),
-        note: z.string().max(PICTURE_NOTE_MAX_LENGTH).default(''),
-        peopleCount: z
-          .int()
-          .min(1)
-          .max(PICTURE_PEOPLE_MAX)
-          .optional()
-          .describe('开场图几个人，比舞台多才填，note 写明是谁'),
         count: z.int().min(1).max(IMAGES_AT_ONCE_MAX).default(1).describe('几张'),
       }),
     )
     .max(20)
     .default([])
-    .describe('每一项只填 lookId、locationId 或 sceneId'),
+    .describe('每一项只填 lookId 或 locationId'),
   sound: z
     .enum(['missing', 'remake', 'revoice', 'revoice_all'])
     .optional()
@@ -156,7 +136,7 @@ export const generateTools: Tool[] = [
           data: { items },
         };
       }
-      const { shots, images, pictures } = await readQuotes(call, options);
+      const { shots, images } = await readQuotes(call, options);
       const texts = [
         describeSkipped(shots),
         ...(shots ? [describeShots(shots)] : []),
@@ -169,18 +149,11 @@ export const generateTools: Tool[] = [
                 ? `${name}的 ${count} 张图用主人自己的机器画，不收钱${describeBase(state, target)}。`
                 : `${name}的 ${count} 张图会真的花钱，每张 ${yuan(target.cents)}${describeBase(state, target)}。`,
         ),
-        ...(pictures.length > 0 || options.fromOpenings ? [`${NO_OPENINGS}。`] : []),
-        ...pictures.map(({ name, problem, proposal, isPaid }) =>
-          problem
-            ? `${name}现在不能出：${problem}。`
-            : `${name}，每样 ${proposal.count} 张，${isPaid ? '会真的花钱' : '用主人自己的机器画，不收钱'}。`,
-        ),
+        ...(options.fromOpenings ? [`${NO_OPENINGS}。`] : []),
       ];
       const isReal =
-        (shots?.real.jobs ?? 0) > 0 ||
-        images.some(({ state }) => !state.model.simulated) ||
-        pictures.some(({ problem }) => !problem);
-      const paid = describePaid({ shots, images, pictures });
+        (shots?.real.jobs ?? 0) > 0 || images.some(({ state }) => !state.model.simulated);
+      const paid = describePaid({ shots, images });
       const next = paid
         ? `${describeNoBudget(paid, { shots, images })}${NEXT_PAID}`
         : isReal
@@ -203,7 +176,6 @@ export const generateTools: Tool[] = [
                 })),
               }
             : {}),
-          ...(pictures.length > 0 ? { pictures: pictures.map(({ data }) => data) } : {}),
         },
       };
     },
@@ -227,15 +199,13 @@ export const generateTools: Tool[] = [
           : propose(call, { kind: 'submit', sounds: toSoundOptions(options) });
       }
       const quotes = await readQuotes(call, options);
-      const { shots, images, pictures } = quotes;
-      const stopped = [...images, ...pictures].find(({ problem }) => problem);
+      const { shots, images } = quotes;
+      const stopped = images.find(({ problem }) => problem);
       if (stopped) {
         throw new ApiError(409, 'not_ready', `${stopped.name}现在不能出图：${stopped.problem}`);
       }
       const isReal =
-        (shots?.real.jobs ?? 0) > 0 ||
-        images.some(({ state }) => !state.model.simulated) ||
-        pictures.length > 0;
+        (shots?.real.jobs ?? 0) > 0 || images.some(({ state }) => !state.model.simulated);
       if (isReal) requireWords(words);
       // 有一个收费的，整份都要主人批准。真的收不收费，由 submitJobs 照建出来的任务再认一遍。
       if (describePaid(quotes)) {
@@ -244,7 +214,6 @@ export const generateTools: Tool[] = [
           kind: 'submit',
           ...(own.scope ? { shots: { ...own, scope: own.scope } } : {}),
           images: images.map(({ kind, id, count }) => ({ kind, id, count })),
-          pictures: pictures.map(({ proposal }) => proposal),
         });
         return { ...proposed, text: `${describeSkipped(shots)}${proposed.text}` };
       }
@@ -255,7 +224,6 @@ export const generateTools: Tool[] = [
         const batch = shots && (await submitShots(call, options, shots));
         const jobs: Job[] = [];
         for (const image of images) jobs.push(...(await submitImage(call, image)));
-        for (const own of pictures) jobs.push(...(await submitPictures(call, own)));
         return { batch, jobs };
       });
       const { batch, jobs } = made;
@@ -288,7 +256,7 @@ export const generateTools: Tool[] = [
         activity: {
           workId,
           summary: `提交了${what.join('、')}（${onOwn === 0 ? '模拟，没有花钱' : isMixed ? '自己的机器和模拟的，没有花钱' : '用自己的机器，没有花钱'}）${noteOutdated(outdated)}`,
-          ...(only && !batch && pictures.length === 0
+          ...(only && !batch
             ? { target: { page: only.kind, id: only.id } }
             : workId
               ? { target: { page: 'jobs' as const, workId } }
@@ -676,21 +644,19 @@ async function submitSounds(
 interface Quotes {
   shots: BatchQuote | null;
   images: ImageQuote[];
-  pictures: PictureQuote[];
 }
 /** 收费的是哪几样，照服务器给的报价认。都不收费时为空。 */
-const describePaid = ({ shots, images, pictures }: Quotes): string =>
+const describePaid = ({ shots, images }: Quotes): string =>
   [
     shots && isPaidBatch(shots) && describePaidItems(shots),
     ...images.map(
       ({ name, state }) => isPaidModel(state.model) && `${name}的图（${state.model.label}）`,
     ),
-    ...pictures.map(({ name, isPaid, problem }) => isPaid && !problem && name),
   ]
     .filter(Boolean)
     .join('，');
 /** 有收费的，又没有预算上限。 */
-function describeNoBudget(paid: string, { shots, images }: Omit<Quotes, 'pictures'>): string {
+function describeNoBudget(paid: string, { shots, images }: Quotes): string {
   const budget = shots?.budget ?? images[0]?.state.budget;
   return budget?.limitCents === null
     ? `${paid}是收费的，这部作品还没有预算上限，所以整份都不能提交。要做收费的，用 show_owner 带主人去作品设置填；或者换成不收费的。`
@@ -713,14 +679,11 @@ async function readQuotes(call: Call, { images: wanted, ...options }: Options): 
     throw new ApiError(400, 'invalid_input', '给镜头做要填 scope，出图要填 images');
   }
   const images: ImageQuote[] = [];
-  const pictures: PictureQuote[] = [];
-  for (const { lookId, locationId, sceneId, count, ...own } of wanted) {
+  for (const { lookId, locationId, count } of wanted) {
     const id = lookId ?? locationId;
-    if ([lookId, locationId, sceneId].filter(Boolean).length !== 1) {
-      throw new ApiError(400, 'invalid_input', 'images 的每一项只填 lookId、locationId 或 sceneId');
+    if (!id || (lookId && locationId)) {
+      throw new ApiError(400, 'invalid_input', 'images 的每一项只填 lookId 或 locationId');
     }
-    if (sceneId) pictures.push(await quotePictures(call, { ...own, sceneId, count }));
-    if (!id) continue;
     const kind = lookId ? 'look' : 'location';
     const state = await call<ImageGeneration>('GET', `${imageUrl(kind, id)}/image-generation`);
     const target = state.targets.find((one) => one.target === (lookId ? 'sheet' : 'wide'));
@@ -734,7 +697,7 @@ async function readQuotes(call: Call, { images: wanted, ...options }: Options): 
   const shots = options.scope
     ? await call<BatchQuote>('POST', '/api/batches/quote', toBatch(options))
     : null;
-  return { shots, images, pictures };
+  return { shots, images };
 }
 /** 三视图照哪张底图画，是谁选的。地点没有。 */
 const sheetOf = ({ draft }: ImageGeneration, { target }: ImageGeneration['targets'][number]) =>

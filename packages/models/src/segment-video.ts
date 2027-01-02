@@ -323,9 +323,7 @@ function remindOfUnseen(
   );
   if (unseen.length === 0) return [];
   const names = unseen.map(({ name }) => name).join('、');
-  return [
-    `${UNSEEN}${names}，模型不知道是什么样子，中途走进画面的会是别人。请先在舞台上让人露出来，再出一张`,
-  ];
+  return [`${UNSEEN}${names}，模型不知道是什么样子，中途走进画面的会是别人。请改成照老办法拍`];
 }
 const UNSEEN = '开场图里没有';
 

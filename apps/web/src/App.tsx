@@ -8,6 +8,7 @@ import { ApiFailure, api } from './api.ts';
 import { ArchivedBar } from './archive/ArchivedBar.tsx';
 import { LoadFailure } from './LoadedView.tsx';
 import { live } from './live.ts';
+import { OldEpisodeStagePage, OldStagePage } from './pages/OldStagePage.tsx';
 import { SignInPage } from './pages/SignInPage.tsx';
 import {
   AboutPage,
@@ -18,7 +19,6 @@ import {
   CharacterPage,
   EditWorkPage,
   EpisodeShotsPage,
-  EpisodeStagePage,
   EpisodesPage,
   FinalPage,
   HomePage,
@@ -32,7 +32,6 @@ import {
   ScriptPage,
   SettingsPage,
   ShotPage,
-  StagePage,
   WorkJobsPage,
 } from './pages.ts';
 import { FullPreviewProvider } from './preview/FullPreview.tsx';
@@ -175,9 +174,9 @@ function Frame({ onSignOut }: { onSignOut: () => void }) {
                   }
                 >
                   <Route path="/episodes/:id/shots" element={<EpisodeShotsPage />} />
-                  <Route path="/episodes/:id/stage" element={<EpisodeStagePage />} />
+                  <Route path="/episodes/:id/stage" element={<OldEpisodeStagePage />} />
                   <Route path="/shots/:id" element={<ShotPage />} />
-                  <Route path="/scenes/:id/stage" element={<StagePage />} />
+                  <Route path="/scenes/:id/stage" element={<OldStagePage />} />
                 </Route>
                 <Route
                   path="/works/:id/characters/new"

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { SpokenDelivery } from './delivery.ts';
 import type { ImageTarget } from './image-generation.ts';
-import type { PictureTarget, PlateSide } from './openings.ts';
+import type { PictureTarget } from './openings.ts';
 import type { ReferenceKind } from './settings.ts';
 import { textSchema } from './text.ts';
 import { type VideoMode, videoModeSchema } from './video-models.ts';
@@ -359,8 +359,6 @@ export interface Job {
   text: string;
   /** 图片和图片提示词是为哪个造型或地点做的。它被删除后，以及别的任务，为 null。 */
   reference: { kind: ReferenceKind; id: string } | null;
-  /** 空景是给哪一场的哪一面出的，开场图是给哪个镜头出的。删掉了，以及别的任务，为 null。 */
-  stage: { sceneId: string; shotId: string | null; side: PlateSide | null } | null;
   /** 画的是什么。只有图片才有。 */
   imageTarget: ImageTarget | PictureTarget | null;
   /** 图片要等同一次提交的提示词整理好才开始。 */
@@ -635,28 +633,8 @@ export interface ShotFailure {
   stopped: boolean;
 }
 
-/** 一场的舞台做到哪里了，见 ADR 0033 和 0034。可以不摆，所以没有摆过不算没做完。 */
-export interface SceneProgress {
-  sceneId: string;
-  /** 第几场。 */
-  number: number;
-  /** 地点的名称，和这一场的时间。 */
-  place: string;
-  time: string;
-  /** 这一场的镜头，按先后。 */
-  shotIds: string[];
-  /** 有人出场。没有人的场没有什么可摆。 */
-  hasPeople: boolean;
-  /** 存过站位。 */
-  arranged: boolean;
-  /** 选好了开场图的镜头有几个。 */
-  openings: number;
-}
-
 export interface EpisodeProgress {
   shots: ShotProgress[];
-  /** 每一场，按先后。 */
-  scenes: SceneProgress[];
   /** 这一集现有镜头的花费。 */
   spending: SpendingByMode;
 }

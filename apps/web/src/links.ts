@@ -23,13 +23,8 @@ export const shotPagePath = (shotId: string) => `/shots/${shotId}`;
 /** 一个镜头所在那一段的白模。 */
 export const previzPath = (shotId: string) => `${shotPagePath(shotId)}#previz`;
 
-/** 一场戏的舞台，可以直接选中一个镜头。 */
-export const stagePath = (sceneId: string, shotId?: string) =>
-  `/scenes/${sceneId}/stage${shotId ? `?shot=${shotId}` : ''}`;
-
-/** 只知道是哪一集时去舞台，打开之后会换到该看的那一场。 */
-export const episodeStagePath = (episodeId: string, shotId?: string) =>
-  `/episodes/${episodeId}/stage${shotId ? `?shot=${shotId}` : ''}`;
+/** 以前一场的舞台。舞台去掉了（ADR 0037），打开会换到那一场的分镜，见 pages/OldStagePage.tsx。 */
+export const oldStagePath = (sceneId: string) => `/scenes/${sceneId}/stage`;
 
 /** 一集的场和镜头：新建、调整先后和删除。 */
 export const episodeShotsPath = (episodeId: string) => `/episodes/${episodeId}/shots`;
@@ -79,11 +74,8 @@ export function jobPath(
     shotId,
     reference,
     kind,
-    stage,
-  }: Pick<Job, 'id' | 'shotId' | 'reference'> & Partial<Pick<Job, 'kind' | 'stage'>>,
+  }: Pick<Job, 'id' | 'shotId' | 'reference'> & { kind?: Job['kind'] },
 ): string {
-  // 舞台页上写着每一张画到哪里，没有一条一条的记录。
-  if (stage) return stagePath(stage.sceneId, stage.shotId ?? undefined);
   const page = shotId
     ? `/shots/${shotId}`
     : // 地点页上只有出图的记录，环境声的在作品的生成记录里。
@@ -191,7 +183,7 @@ export function agentPath(target: AgentTarget): string {
     case 'previz':
       return previzPath(target.shotId);
     case 'stage':
-      return stagePath(target.id);
+      return oldStagePath(target.id);
     case 'final':
       return finalPath(target.episodeId);
     case 'jobs':

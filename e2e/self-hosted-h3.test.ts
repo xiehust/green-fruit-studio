@@ -112,6 +112,12 @@ test('写齐了英文：提交之前写明会有声音；中文改了就标成�
 
   await openTab(page, '画面和台词');
   await expect(cameraNote).toBeVisible();
+  // “开场站位”空着：站位照英文，不劝人去填，写明填了英文会对不上。
+  const blocking = page.locator('details').filter({ hasText: '开场站位（' });
+  await expect(blocking).toContainText('空着就行，站位照英文的拍摄说明', SLOW);
+  await blocking.locator('summary').click();
+  await expect(blocking.getByText('英文的拍摄说明就和它对不上了')).toBeVisible();
+  await expect(blocking).not.toContainText('才会告诉它');
   await page.getByLabel('动作', { exact: true }).fill('阿栀慢慢坐下');
   // 对不上的不会拿去拍，这时选的景别和运镜算数。
   await expect(cameraNote).toHaveCount(0);

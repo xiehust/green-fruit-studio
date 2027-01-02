@@ -42,7 +42,6 @@ import type {
   SourceLine,
   Speaking,
   SpeechCheck,
-  StageContent,
   Stall,
   StyleType,
   VideoMode,
@@ -299,7 +298,7 @@ export interface PrevizesTable {
 export interface StagesTable {
   scene_id: Fixed<string>;
   work_id: Fixed<string>;
-  content: JSONColumnType<StageContent>;
+  content: JSONColumnType<object>;
   /** 上一次给各段写的开场站位，按段的编号。 */
   blockings: JSONColumnType<Record<string, string>>;
   version: number;
@@ -317,7 +316,7 @@ export interface PictureChoicesTable {
   shot_id: FixedNullable<string>;
   /** 为空表示不用了。 */
   job_id: Fixed<string | null>;
-  /** 选的时候是什么样：开场图是 OpeningSnapshot，空景是 PlateBasis。 */
+  /** 选的时候是什么样：开场图是 OpeningSnapshot，空景是 ImageInput 的 plate。 */
   basis: ColumnType<object | null, string | null, never>;
   chosen_by: Fixed<string>;
   created_at: CreatedAt;

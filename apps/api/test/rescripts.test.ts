@@ -12,7 +12,6 @@ import {
   type RescriptPreview,
   type SegmentPreviz,
   type Shot,
-  type Stage,
   type WorkSummary,
 } from '@green-fruit/shared';
 import { afterAll, beforeAll, expect, test } from 'vitest';
@@ -966,32 +965,35 @@ test('中间加了标题：建新的一场，后面的镜头挪进去', async ()
   expect(scenes[2]?.shots[0]?.id).toBe(shot.id);
 });
 
-const readStage = async (sceneId: string): Promise<Stage> =>
-  (await settings.send('GET', `/api/scenes/${sceneId}/stage`)).json();
-async function arrange(sceneId: string): Promise<Stage> {
-  const { version, people } = await readStage(sceneId);
-  const response = await settings.send('PATCH', `/api/scenes/${sceneId}/stage`, {
-    body: change(version, { people: people.map((one) => ({ ...one, x: one.x + 0.5 })) }),
-  });
-  expect([response.statusCode, response.body]).toEqual([200, expect.anything()]);
-  return response.json();
+/** 以前摆的舞台。现在没有地方摆（ADR 0037），留着的要原样在。 */
+const readStage = (sceneId: string) =>
+  studio.db.selectFrom('stages').selectAll().where('scene_id', '=', sceneId).executeTakeFirst();
+async function arrange(sceneId: string, workId: string) {
+  await studio.db
+    .insertInto('stages')
+    .values({
+      ...{ scene_id: sceneId, work_id: workId, version: 3, save_id: crypto.randomUUID() },
+      content: JSON.stringify({ note: '两个人都靠着栏杆', people: [{ x: 0.5 }], shots: [] }),
+      blockings: '{}',
+    })
+    .execute();
+  return readStage(sceneId);
 }
 
 test('去掉的一场摆过舞台：撤销之后回来，和原来一样', async () => {
   const story = await newEpisode();
   const { episode } = story;
   const [, second] = (await settings.readEpisode(episode.id)).scenes;
-  const { version, saveId, people, shots } = await arrange(second?.id ?? '');
+  const sceneId = second?.id ?? '';
+  const before = await arrange(sceneId, story.work.id);
   const nextId = await importNext(story, (text) => {
     text.splice(6, 1);
   });
   const { plan } = await compare(story, nextId);
   const { records } = await rescript(episode.id, nextId, follow(plan.changes));
-  expect((await settings.send('GET', `/api/scenes/${second?.id}/stage`)).statusCode).toBe(404);
+  expect(await readStage(sceneId)).toBeUndefined();
   expect((await undo(records[0]?.id ?? '')).statusCode).toBe(200);
-  expect(await readStage(second?.id ?? '')).toMatchObject({
-    ...{ arranged: true, version, saveId, people, shots },
-  });
+  expect(await readStage(sceneId)).toEqual(before);
 });
 
 test('去掉的一场出过空景：撤销之后还是它的，选的那张也还在', async () => {
@@ -999,7 +1001,7 @@ test('去掉的一场出过空景：撤销之后还是它的，选的那张也�
   const { episode, work } = story;
   const [, second] = (await settings.readEpisode(episode.id)).scenes;
   const sceneId = second?.id ?? '';
-  // 任务和选用直接写库，出图由 openings.test.ts 查。
+  // 现在不再出，照以前存下的样子直接写库。
   const made = await studio.db
     .insertInto('jobs')
     .values({
@@ -1045,10 +1047,7 @@ test('新加的一场摆过舞台之后，不能再撤销，写明原因', async
   const { plan } = await compare(story, nextId);
   const { records } = await rescript(episode.id, nextId, follow(plan.changes));
   const added = (await settings.readEpisode(episode.id)).scenes[2];
-  const noted = await settings.send('PATCH', `/api/scenes/${added?.id}/stage`, {
-    body: change(1, { note: '两个人都靠着栏杆' }),
-  });
-  expect([noted.statusCode, noted.body]).toEqual([200, expect.anything()]);
+  await arrange(added?.id ?? '', story.work.id);
   const refused = await undo(records[0]?.id ?? '');
   expect([refused.statusCode, refused.body]).toEqual([409, expect.stringContaining('舞台')]);
 });

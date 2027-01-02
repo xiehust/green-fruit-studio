@@ -188,14 +188,12 @@ test('合成一段的，列表里只写一次整段的花费，下一个写明�
   await expect(shotList(page)).toContainText('花费 5.00 元（模拟，没有花钱）');
 });
 
-test('别的窗口新建了角色，又加进这个镜头：回来后出场角色和站位图上都有', async ({ page }) => {
+test('别的窗口新建了角色，又加进这个镜头：回来后出场角色里有', async ({ page }) => {
   const story = await openReadyShot(page, { name: '新来的人' });
-  await page.getByText('开场站位（可以留空').click();
   const { cast } = await addPeople(story, ['小雨']);
   await story.change(`/api/shots/${story.shotId}`, 2, { cast });
   await comeBack(page);
   await expect(page.getByRole('button', { name: '移除小雨 · 常服' })).toBeVisible();
-  await expect(page.getByRole('slider', { name: '小雨的位置' })).toBeVisible();
   await expect(page.getByText('未知角色')).toHaveCount(0);
 });
 
@@ -394,39 +392,6 @@ test('名字很长、窗口只有 1280 宽时，定稿不盖住中间，花费�
       return problems;
     });
   await expect.poll(outside).toEqual([]);
-});
-
-test('拖好站位之后又加人、去掉人：摆好的都不动；可以照图上的写进去', async ({ page }) => {
-  const story = await openReadyShot(page, { name: '站位加人' });
-  const { cast } = await addPeople(story, ['陆沉', '小雨']);
-  await story.change(`/api/shots/${story.shotId}`, 2, { cast: cast.slice(0, 2) });
-  await page.reload();
-  const person = (name: string) => page.getByRole('slider', { name: `${name}的位置` });
-  const text = page.getByLabel('开场站位', { exact: true });
-  await person('阿栀').focus();
-  await page.keyboard.press('ArrowLeft');
-  await page.keyboard.press('ArrowUp');
-  await person('陆沉').focus();
-  await page.keyboard.press('ArrowLeft');
-  const placed = '阿栀在最左边靠后，朝右；陆沉在中间，朝左。阿栀和陆沉相隔两步。';
-  await expect(text).toHaveValue(placed);
-
-  await choose(page.getByRole('button', { name: '添加出场角色' }), '小雨 · 常服');
-  await expect(person('阿栀')).toHaveAttribute('aria-valuetext', '最左边靠后，朝右');
-  await expect(person('陆沉')).toHaveAttribute('aria-valuetext', '中间，朝左');
-  await expect(person('小雨')).toBeVisible();
-  await expect(page.getByText('现在的站位是自己写的')).toHaveCount(0);
-  await expect(page.getByText('小雨还没有写进站位')).toBeVisible();
-  // 没有拖之前，文字不会自己变。
-  await expect(text).toHaveValue(placed);
-  await person('小雨').focus();
-  await page.keyboard.press('ArrowDown');
-  await expect(text).toHaveValue(/^阿栀在最左边靠后，朝右；小雨在左侧，朝右；陆沉在中间，朝左。/);
-
-  await page.getByRole('button', { name: /^去掉陆沉|^移除陆沉|陆沉.*(移除|去掉|删除)/ }).click();
-  await expect(page.getByText('站位里还写着陆沉')).toBeVisible();
-  await page.getByRole('button', { name: '照图上的写' }).click();
-  await expect(text).toHaveValue('阿栀在最左边靠后，朝右；小雨在左侧，朝右。阿栀和小雨相隔一步。');
 });
 
 /** 再建几个角色，每人一个还没定稿的造型。返回和原来的阿栀一起出场的写法。 */

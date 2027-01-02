@@ -6,6 +6,7 @@ import {
   type BatchOptions,
   type BatchQuote,
   englishSourceOf,
+  type Job,
   type SegmentPreview,
   type Shot,
 } from '@green-fruit/shared';
@@ -19,7 +20,7 @@ import { FASTH3, FULL_H3 } from '../../../test/support/vllm-omni.ts';
 import { change, expectRecordsHaveFiles } from '../../api/test/support.ts';
 import { selfHostedForEachTest } from './self-hosted-support.ts';
 
-/** 从选好的开场图开始拍（锁第一帧），见 ADR 0035。出图和选图在 openings.test.ts 里。 */
+/** 从以前选好的开场图开始拍（锁第一帧），见 ADR 0035。 */
 const { context, start, choose, wait } = selfHostedForEachTest({
   serves: 'h3',
   protocol: 'self_hosted_h3',
@@ -80,7 +81,7 @@ test('静止视频和遮罩锁住第一帧；短的照 107 帧拍；只带开场
   const before = await preview();
   expect(before.problems).toEqual([]);
   expect(before.opening).toMatchObject({
-    ...{ number: 1, mediaId: chosen.mediaId, isUsed: true, why: '', changes: [] },
+    ...{ number: 1, mediaId: chosen.mediaId, isUsed: true, why: '' },
     plate: { isSent: true },
   });
   expect(before.notes.join()).toContain('从开场图第 1 张开始拍');
@@ -254,23 +255,39 @@ test('照老办法拍过的，后来选了开场图也不过期', async () => {
   expect((await candidates())[0]?.changes).toEqual([]);
 });
 
-test('舞台后来又动过：先提醒，照样能拍；看报价之后才动的，要再看一次', async () => {
-  const { me, shot } = context;
-  const stageUrl = `/api/scenes/${shot.scene.id}/stage`;
-  const seen = await preview();
-  const stage = (await me.send('GET', stageUrl)).json();
-  const [first] = stage.people;
-  await me.send('PATCH', stageUrl, {
-    body: {
-      ...{ version: stage.version, saveId: crypto.randomUUID() },
-      people: [{ ...first, x: first.x + 0.4 }],
-    },
-  });
-  const now = await preview();
-  expect(now.opening?.changes).toEqual(['阿栀的站位改过', '机位改过']);
-  expect(now.notes.join()).toContain('开场图对不上现在的样子了：阿栀的站位改过');
-  expect(now.problems).toEqual([]);
-  expect(now.quote?.fingerprint).not.toBe(seen.quote?.fingerprint);
+test('更新之前还排着的空景和开场图：不再出，写明原因；别的照常', async () => {
+  const { me, studio, shot } = context;
+  const made = await studio.db
+    .selectFrom('jobs')
+    .selectAll()
+    .where('id', '=', chosen.jobId)
+    .executeTakeFirstOrThrow();
+  const { id: _, created_at, ...old } = made;
+  const queue = (own: object) =>
+    studio.db
+      .insertInto('jobs')
+      .values({
+        ...{ ...old, ...own, input: JSON.stringify(old.input) },
+        ...{ request_id: crypto.randomUUID(), status: 'queued', cost_state: 'reserved' },
+      } as never)
+      .returning('id')
+      .executeTakeFirstOrThrow();
+  const waiting = [
+    await queue({}),
+    await queue({ image_target: 'plate', opening_shot_id: null, scene_id: shot.scene.id }),
+  ];
+  await start();
+  for (const { id } of waiting) {
+    const job = await wait({ id } as Job, 'failed');
+    expect(job).toMatchObject({
+      problem: expect.stringContaining('不再出空景和开场图'),
+      costCents: 0,
+    });
+  }
+  expect((await film()).status).toBe('succeeded');
+  // 记录里照样看得到是什么、在哪里。
+  const { jobs } = (await me.send('GET', `/api/works/${shot.work.id}/jobs`)).json();
+  expect(jobs.filter(({ kind }: Job) => kind === 'image')).toHaveLength(3);
 });
 
 test('快速版不能从开场图开始：写明为什么，照老办法拍；机器换成快速版的也不会交错', async () => {
@@ -288,7 +305,7 @@ test('快速版不能从开场图开始：写明为什么，照老办法拍；�
   expect(lastRequest()?.references.length).toBeGreaterThan(2);
 });
 
-/** 整场送去拍，和舞台页的按钮一样。 */
+/** 整场里选好的送去拍。 */
 const quoteScene = (changes: Partial<BatchOptions> = {}) =>
   context.me.post<BatchQuote>('/api/batches/quote', {
     scope: { kind: 'scene', id: context.shot.scene.id },
@@ -320,7 +337,7 @@ test('整场一起送：只拍选好开场图的，照老办法拍过的也再�
   expect(first.blocked).toEqual([]);
   expect(first.done).toBe(1);
   expect(first.items).toMatchObject([
-    { shots: [{ number: 1 }], video: { opening: { number: 1, changes: [] }, free: true } },
+    { shots: [{ number: 1 }], video: { opening: { number: 1 }, free: true } },
   ]);
   const { fingerprint } = first;
   const sent = await me.send('POST', '/api/batches', {
@@ -490,24 +507,23 @@ test('选过开场图的，agent 没有写明就照老办法拍：不说还差�
   await agent.leave();
 });
 
-test('已经从开场图拍过、主人同意取消选用的：候选算可能过期，agent 能照老办法重拍', async () => {
+test('已经从开场图拍过的：不算过期，agent 不会白拍一遍；改好英文之后照老办法重拍', async () => {
   context.shot = await writeEnglish({ durationMs: 4000 });
   await start();
   await film();
   expect(lastRequest()?.start).toBeDefined();
+  expect((await candidates())[0]).toMatchObject({ expired: false, changes: [] });
   const agent = await connectAgent(context.studio);
   const wish = {
     ...{ scope: { kind: 'scene', id: context.shot.scene.id }, videoModel: 'self-hosted-h3' },
     remakeExpired: true,
   };
   expect((await agent.use('quote', wish)).data).toMatchObject({ canDo: [], alreadyDone: 1 });
-  await agent.use('choose_candidate', {
-    pictures: [{ sceneId: context.shot.scene.id, shot: 1, jobId: null, number: null }],
-    owner_words: '不用那张了，重拍',
-  });
+  // 拍坏了的：英文改好，原来的就算可能过期，再拍就照老办法。
+  await writeEnglish({ action: '阿栀回头' });
   const again = await agent.use('quote', wish);
   expect(again.data.canDo).toHaveLength(1);
-  expect(JSON.stringify(again)).not.toContain('开场图');
+  expect(again.data.canDo[0].start).toBeUndefined();
   await agent.leave();
 });
 
@@ -520,7 +536,7 @@ test('agent：报价写着从哪张开始，批准页列出那张图；提了之
     ...{ fromOpenings: true, videoModel: 'self-hosted-h3' },
   };
   const quoted = await agent.use('quote', wish);
-  expect(quoted.text).toContain('平常禁止画开场图，也禁止从它开始拍');
+  expect(quoted.text).toContain('平常禁止从开场图开始拍');
   expect(quoted.data.canDo[0]).toMatchObject({
     start: '从开场图第 1 张开始',
     warnings: [expect.stringContaining('竖屏的还没有在真的机器上试过')],

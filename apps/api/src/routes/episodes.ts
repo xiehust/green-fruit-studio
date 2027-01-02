@@ -6,6 +6,7 @@ import {
   newEpisodeInputSchema,
   newSceneInputSchema,
   type Scene,
+  type ScenePlace,
   sceneChangesSchema,
   type WorkEpisodes,
 } from '@green-fruit/shared';
@@ -106,6 +107,21 @@ export function episodeRoutes(app: FastifyInstance, { db }: { db: Kysely<Databas
     const latest = await findEpisode(db, id);
     if (numUpdatedRows === 0n) throw changedByOthers('这一集', latest);
     return latest;
+  });
+
+  /** 只知道是哪一场时找到它在哪里，给以前的链接用。 */
+  app.get('/api/scenes/:id/place', async (request): Promise<ScenePlace> => {
+    const { id } = idParamsSchema.parse(request.params);
+    const scene = await db
+      .selectFrom('scenes')
+      .leftJoin('shots', 'shots.scene_id', 'scenes.id')
+      .select(['scenes.episode_id as episodeId', 'shots.id as shotId'])
+      .where('scenes.id', '=', id)
+      .orderBy('shots.position')
+      .limit(1)
+      .executeTakeFirst();
+    if (!scene) throw new ApiError(404, 'not_found', '没有这一场');
+    return scene;
   });
 
   app.patch('/api/scenes/:id', async (request): Promise<Scene> => {

@@ -10,7 +10,6 @@ import type {
 import type { Node } from '@xyflow/react';
 import { useRef } from 'react';
 import { attentionPath } from '../links.ts';
-import { lookOfStage } from '../stage/scenes.ts';
 import { lookOfShot } from '../stages.ts';
 import type { Tone } from '../ui/Badge.tsx';
 import { type CanvasLayout, referenceKey } from './layout.ts';
@@ -48,8 +47,6 @@ export type SceneNode = Node<
     totalMs: number;
     counts: Record<TimelineState, number>;
     episodeId: string;
-    /** 舞台做到哪里了。还没有读到、没有镜头的为 null。 */
-    stage: ReturnType<typeof lookOfStage> | null;
     /** 补齐这一场要多少钱。还没有算出来时为 null。 */
     fill: FillPrice | null;
   },
@@ -93,11 +90,6 @@ export function colorsOf({ references }: EpisodeCanvas): Map<string, string> {
     }),
   );
 }
-
-const stageOf = ({ scenes }: EpisodeProgress, sceneId: string) => {
-  const own = scenes.find((one) => one.sceneId === sceneId);
-  return own && own.shotIds.length > 0 ? lookOfStage(own) : null;
-};
 
 export function buildNodes({
   canvas,
@@ -190,7 +182,6 @@ export function buildNodes({
         totalMs: totalOf(shots),
         counts: countStates(shots.flatMap(({ id }) => progressOf.get(id) ?? [])),
         episodeId: episode.id,
-        stage: stageOf(progress, scene.id),
         fill: priceOf(quotes.own[scene.id] ?? quotes.scenes, scene.id),
       },
     });

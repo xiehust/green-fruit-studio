@@ -71,7 +71,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 分镜页中间的画面有多大，由 `Compare.tsx` 按剩下的高度算：在画面上面加了一条，或者播放那一行变高了，都要算进 `above` 或那个固定的高度（播放那一行固定停在最下面，`SPARE`），不然“选用”和“下一个要处理的”会到屏幕外，`select-only.test.ts` 会检查。
 - 几个候选一起放用 `shot/sync-player.ts`，不依赖 React：以有声音的那个为准，别的稍微调快调慢跟上，差不能超过 40 毫秒。读不到的一个记在 `broken` 里，别的不等它。改了它，跑 `e2e/compare.test.ts` 的第一条，它从外面量。候选的编号按生成的先后，数字键和它一致；快捷键在 `useShotKeys.ts`，写字时、打开对话框时和焦点在整集预演里时都不起作用。
 - 一次只放一个声音，全部由 `one-sound.ts` 管，不要在别处另外去停。浏览器自己的 `<audio>` 和 `<video>` 会自动接住，不用写什么；要先下载才出声的、声音不从它们出来的，用 `useOneSound` 或 `takeSound` 在点的那一下就占住，它们的 `<audio>`、`<video>` 带上 `MANAGED`。
-- 开场站位只存文字。图上的位置由 `packages/shared/src/blocking.ts` 从文字读出，读出来再写回去一字不差才算看懂；读的时候给作品里全部角色的名字，出场的人增减之后，已经摆好的才不会重来；自己写的文字看不懂时照样保留，不能悄悄换掉。
+- “开场站位”是一句普通的文字，只说一段的第一个镜头，给不看英文的模型用。拍的时候站位靠什么告诉模型，只由 `packages/models/src/standing.ts` 的 `standingSourceOf` 认，它真的拼一次提示词来看，别处不照规则猜；镜头页读 `preview.standing`，说法在 `shot/blocking-words.ts`。它空着不等于没有告诉模型：英文的拍摄说明里通常写着，这时不能劝人去填，填了英文就对不上。多了一种告诉模型的办法，加进 `StandingSource`，`standing.test.ts` 会把每个模型都对一遍。
 - 按钮、输入框、下拉、菜单、确认框等用 `apps/web/src/ui/` 里的，不要在页面里另写。弹出层、下拉和确认框用的是 Base UI，焦点和键盘由它管。先问一句再做的事用 `useConfirm`，不用 `window.confirm`。`notify` 只说做好了，或者和当前页面无关的失败；要人处理的、不确定的和冲突，写在页面里。
 - 新页面在 `pages.ts` 里登记，用到时才下载它的脚本。首页的文字都在 `home/words.ts`，去哪里处理都在 `links.ts`；多了一种要主人处理的事，就加进 `HomeTodo` 和 `apps/api/src/home.ts` 的 `readTodos`；可以不管的，再加进 `dismissalOf`，让人能收起，和钱有关的不能收起。收起是所有成员共用的，收起之后又有新的失败或改动时要重新提醒。没有生成成功的由 `failures.ts` 列出，内容改过或又提交过就不再提。
 - 首页按 `updated_at` 和各种记录的时间找“上次做到哪里”。加了主人会改的新表，或者只删不改的操作，都要让 `readChangedAt` 和 `readEpisodes` 看得到。只是先后变了的不算，由 `moveAfter` 写明移动的是哪一个。
@@ -93,27 +93,13 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 拍的时候：快照里是 `snapshot.previz`，没有时不写这一项。能照着拍的模型在 `PromptSpec.marks.video` 里写明怎样指它，没有写的只把按秒动作（`beatsIn`）放进提示词，并提醒这一次不带。带着时，站位、景别、构图和运镜都不写镜头里的，免得和白模打架；加了这类字段，也要在这时去掉。任务里记的是哪一版（`request.previzId`），后台用到时由 `renderPreviz` 画成视频，排在参考图后面。
   - 跑代码和画拼图都排同一个队（`thread.ts` 的 `inTurn`）。agent 的一步占着数据库连接和停下用的锁，里面要算很久的，都要接上 `request.stopSignal`，不然“让它停下”停不下来。
   - 后台只画正在用的那一版的视频，换掉了就停。
-- 舞台（[ADR 0033](docs/adr/0033-stages-are-data-shared-by-a-scene.md)）：人站的地方全场共用，存在 `stages`，一场一行；是数据，不用解释器。
-  - 摆成画面、谁在画面里、有没有越轴、没有摆过时怎样先排，都在 `packages/previz/src/stage.ts`，网页、接口和 agent 用同一份，别处不另外算。它把舞台换成白模里的一帧，所以画法和小人不另写。网页也用它，不能导入 Node 的东西。
-  - 读舞台只用 `apps/api/src/scene-stages.ts` 的 `readStage`：出场的人和镜头随时会变，它每次照现在的补齐。`save_id` 等于场的编号就是没有存过，用 `arranged` 看有没有摆过，`placed` 看哪几个镜头自己摆过；存的只有摆过的。
-  - 照得到的地方站着人，画面里就有他，不看出场里有没有写；照站位图画开场图也一样。
-  - 存的时候顺带写各段的开场站位，写法在 `writeSpots`；加了改了站位会受影响的东西，要在 `planSpots` 里想好该不该换，不换的写进 `kept`。只写出场里有的人；哪些是舞台写的记在 `blockings`，一字不差才换，不能看格式去猜。
-  - 加一种姿势或选项：写进 `packages/shared/src/stage.ts`，在 `stage.ts` 里做，写进插件的 `references/stage.md`，`apps/api/test/stage.test.ts` 会核对。
-  - 顶栏的“舞台”可以跳过：没有摆过的只写个数，不写成还要处理，也不进首页的“要你处理”。每一场做到哪里读 `EpisodeProgress.scenes`，说法用 `stage/scenes.ts` 的 `lookOfStage`，点了去哪里用 `stageTarget`，上次看的那一场记在 `last-stage.ts`；成片页选着哪个镜头由它用 `useShowChosenShot` 说，只有“舞台”跟着去；别处要放入口，用 `StageEntry`。
-  - 舞台页（`apps/web/src/stage`）的表单里一个人、一个镜头各是一项（`form.ts`），显示的由 `contentOf` 合出来。改什么都用 `useSteps` 的 `change`，才能撤回。选中的镜头不写进地址，不然没保存时换镜头也会先问。
-- 空景和开场图（[ADR 0034](docs/adr/0034-openings-are-drawn-over-the-stage.md)）是任务表里的图片，`image_target` 是 `plate` 和 `opening`：
-  - 现在怎么样、能不能出、照着什么出，都由 `apps/api/src/scene-pictures.ts` 的 `planPictures` 算，网页、提交、批准和 agent 用同一份。属于哪个镜头写在 `opening_shot_id`；读 `shot_id` 的地方说的是配音和视频，看不到它。
-  - 图1 由后台照任务里写定的 `still` 贴（`apps/worker/src/images.ts` 的 `drawStill`），不读舞台现在的样子。只画人、别的透明，用 `createRenderer` 的 `isCutout`。摆的时候永远给全场的人，只画看得到的写在 `shows` 里：机位对着的是大家的中间，少给一个就偏了。
-  - 过期靠 `OpeningSnapshot` 和 `compareOpenings`。开场图用到了新的东西，要加进这两处，说得出是哪样变了。选用（`picture_choices`）只增不改，记着选的时候是什么样。
-  - 画面里一共几个人，主人写了的记在 `peopleCount`，比舞台上多时才有；拍的时候也要照它，能不能这样写由 `peopleCountProblem` 判断。
-  - 从数据库读出来的 JSON，字段的先后会变：要比较、要算指纹的先用 `toStable`。
-  - 背景取哪一块用 `framePlate`，用到空景的地方都带着 `view`。提示词在 `packages/models/src/opening-prompt.ts`，骨架的英文是试出来的，改了要拿真的机器重新看。
-  - 背景是这一场自己的空景时（`isLocation` 为 `false`），光线和天色只照它，提示词另外写明；地点的描述、场里写的光线都不进开场图和从它开始拍的提示词，加了会写光线的内容也要这样分。
-  - agent 平常不能画开场图，也不能从它开始拍，主人点名才行（ADR 0034 的“后来”）。给 agent 的说明、报价和提示里都不劝它做，也不写成“还差开场图”：说法在 `agent/tools/pictures.ts`。主人选过开场图的镜头，agent 照老办法拍，不动他选的：读镜头、进展、还差谁的标准音时，接口看到是 agent 就给 `readSegments`、`readMissingVoices` 传 `withoutOpenings`，报价和提交由工具填同名的一项，批准时照着它做。加了会因为开场图变得不一样的读取，也要这样传。网页上照旧。
+- 舞台、空景和开场图去掉了（[ADR 0037](docs/adr/0037-the-stage-is-removed.md)），不再加回来，也不在界面和给 agent 的说明里提去舞台。以前的数据都留着：
+  - `stages`、`picture_choices`，任务表里 `image_target` 是 `plate` 和 `opening` 的，不删、不改，也不写删它们的迁移；读 `shot_id` 的地方说的是配音和视频，看不到开场图，它在 `opening_shot_id`。删场和镜头之前要看有没有，用 `old-pictures.ts` 的 `countPictures`；换剧本的撤销要把它们接回来。
+  - 更新之前排着的出图由后台的 `findRemoved` 结束并写明原因；等着批准的由 `approvals.ts` 说明不能再批准；agent 以前记下的 `stage`、`pick` 两种改回去的办法照样认；旧链接由 `OldStagePage.tsx` 转到分镜。
 - 从选好的开场图开始拍（[ADR 0035](docs/adr/0035-videos-start-from-the-opening.md)）：
   - 能不能、为什么不能、带不带空景，只由 `segments.ts` 的 `planOpening` 算（`content.opening`）。真的要这样拍看 `isUsed`，这时台词只能照标准音说：看缺不缺配音之前先看它，不能催人配音。主人选的记在 `shots` 的 `from_opening` 和 `opening_plate`，不改 `version`。
   - 要发出去的照旧用 `snapshotToFilm`；和存着的哈希比，用 `isSameContent`，不要只比 `snapshot`。快照里有 `opening` 的，比较过没过期时照 `openedOf` 拼现在的那一份。
-  - 舞台后来变了什么要一场一场地读，只在报价和批量里用 `readOpeningChanges`；首页、画布这种只看做到哪一步的不读。
+  - 现在不再出新的，只有以前选好的。agent 平常不从它开始拍，主人点名才行（ADR 0034 的“后来”），说法在 `agent/tools/openings.ts`。主人选过的镜头，agent 照老办法拍，不动他选的：读镜头、进展、还差谁的标准音时，接口看到是 agent 就给 `readSegments`、`readMissingVoices` 传 `withoutOpenings`，报价和提交由工具填同名的一项，批准时照着它做。加了会因为开场图变得不一样的读取，也要这样传。网页上照旧。
   - 请求怎么拼在 `segment-video.ts` 的 `prepareFromOpening`，提示词在 `self-hosted-h3.ts` 的 `writeFromOpening`，说法是在真的机器上试出来的。静止视频由后台的 `holdOpening` 做，帧数和请求的要一样，用 `filmedFrames`。
   - 再有模型能这样拍，写 `opensFrom` 和 `PromptSpec.opening`；不能的写 `whyNoOpenings`。
 - 界面读取数据用 `useLoad` 和 `LoadedView`，分开显示“没有数据”和“读取失败”，读取失败时不显示表单。
@@ -245,7 +231,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
     - 额度（`agent/allowances.ts`，[ADR 0023](docs/adr/0023-allowance-approves-on-the-spot.md)）是当场替主人批准那一份，不另走一条花钱的路。用掉多少只从任务加总，不存。给、改、收回和花之前都先 `lockWork`，锁住之后再读还剩多少。只管新的提交。
     - 批准、不批准、给额度、改和收回的接口只登记在网页那一份（`approvalRoutes` 和 `allowanceRoutes`），不要挪进 `addRoutes`。
   - 成片的三个工具在 `tools/final.ts`：还差什么和改了什么的说法都在 `packages/shared/src/final-words.ts`，和网页同一份，只有编号和个数的才写进 `text`。关掉“AI 生成”由 `gate.ts` 拦，工具里没有这一项。它开始的导出用那一步的编号做 `requestId`，让它停下时靠这个找出来（`agent/exports.ts`）。
-  - 看候选用 `contact-sheets.ts` 拼成一张图（空景和开场图的在 `routes/scene-pictures.ts`）。每一格是哪一张，由 `composeSheet` 写在画面上面的一条里，不挡住画面，编号旁边的文字里带 `jobId`：只用文字说“第几行是第几张”，agent 真的认反过。图里、文字里和 `data` 里都照编号从小到大排；图里看得到的，`data` 或文字里都要有它的 `jobId`。和候选有关的回答和参数都带网页上的编号，用 `numbered` 算（按生成的先后），选用时用 `requireNumber` 和 `jobId` 核对，不然主人说“用候选 2”会选错。
+  - 看候选用 `contact-sheets.ts` 拼成一张图。每一格是哪一张，由 `composeSheet` 写在画面上面的一条里，不挡住画面，编号旁边的文字里带 `jobId`：只用文字说“第几行是第几张”，agent 真的认反过。图里、文字里和 `data` 里都照编号从小到大排；图里看得到的，`data` 或文字里都要有它的 `jobId`。和候选有关的回答和参数都带网页上的编号，用 `numbered` 算（按生成的先后），选用时用 `requireNumber` 和 `jobId` 核对，不然主人说“用候选 2”会选错。
   - 改回去走 `undo.ts`：核对保存编号还是不是 agent 写完的那一次，不是就说明，不硬改。凡是会删掉东西的，先在 `lockUndone` 里把会动到的锁住，再看主人有没有在上面加过任何东西，加过就不删：能在上面加的新内容，都要算进 `readState`。自己建了哪些、改了什么，由写的那个接口返回，不比较前后两次读到的，中间可能有别人写的。那里的几种办法存在数据库里，只能加，不能改意思。
   - 新加的表照别的表一样，在迁移里调用 `watch_changes`，类别用 `agent`；右边一栏和“去看”靠它马上更新，不定时读取。主人在看哪里由 `viewing.ts` 记在内存里，只在 `studio_status` 里给，而且只给主人自己的。
   - 插件在 `plugins/green-fruit`，Claude Code 和 Codex 用同一份。里面有两个 skill：`green-fruit-novel` 把小说改成剧本，到存进 studio 为止；`green-fruit-studio` 从剧本往后做。两份的 `description` 要分得清谁先谁后，改了其中一份就把另一份也看一遍。`SKILL.md` 只写怎样做、什么时候停下来等主人，细节放 `references`，怎样调用写在工具自己的说明里，不写两遍；每次改了插件，`plugin.json` 的 `version` 要加，不然更新不会生效。`.mcp.json` 里不写 `${…}`，Codex 不展开它；接不上时由那段 `sh` 自己回答为什么，靠 `apps/cli/src/mcp.ts` 在不在认出旧版，所以这个文件不能改名。Codex 只等 MCP 服务一秒，慢的电脑光启动 Node 就不止，所以 `gfs mcp` 先由 `mcp.sh` 应答 Codex 的头两问，再换成 Node：回答是打包时真的问一遍存下的，`mcp.sh` 里不拼别的内容，只认 Codex 的写法和一个协议版本。`test/agents` 里的 Codex 换了版本，写法或协议变了，那里的测试会不过，因为给它的 Node 故意慢 3 秒，要照新的改。Node 那边，`gfs mcp` 在 `main.ts` 里单独走，不加载别的命令；用旧协议的，`mcp.ts` 先自己应答“你好”和工具清单（读 `agent-tools.jsonl`），答完才加载 MCP 的程序库，由 `mcp-server.ts` 接手，所以 `mcp.ts` 里不能导入任何程序库；改了工具之后，用 `npx vitest run apps/cli/test/mcp.test.ts -u` 重新生成 `agent-tools.jsonl`。改了工具、插件或 `gfs mcp`，先 `npm ci --prefix test/agents`，再跑 `npm run test:agents`：它用真的两家接假的模型，从剧本做到导出。新的命令和设置也写进 `docs/install.md`，网页上的在 `AgentSetup.tsx`。
