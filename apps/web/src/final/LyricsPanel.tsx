@@ -1,12 +1,16 @@
 import {
   type FinalSettings,
+  fillLyrics,
   LYRIC_MIN_MS,
   type Lyric,
-  type Music,
+  lyricsFrom,
+  type TimedMusic,
   type TimelineShot,
 } from '@green-fruit/shared';
-import { Mic, Play, Timer } from 'lucide-react';
-import type { RefObject } from 'react';
+import { AudioLines, Mic, Play, Timer } from 'lucide-react';
+import { type RefObject, useMemo } from 'react';
+import { Link } from 'react-router';
+import { musicPath } from '../links.ts';
 import type { PreviewPlayer } from '../preview/player.ts';
 import { Button, IconButton } from '../ui/Button.tsx';
 import { Switch } from '../ui/Field.tsx';
@@ -20,6 +24,7 @@ const BEFORE_MS = 500;
  * 估一个时间。
  */
 export function LyricsPanel({
+  workId,
   shots,
   song,
   music,
@@ -27,8 +32,9 @@ export function LyricsPanel({
   onChange,
   player,
 }: {
+  workId: string;
   shots: readonly TimelineShot[];
-  song: Music;
+  song: TimedMusic;
   music: NonNullable<FinalSettings['music']>;
   lyrics: readonly Lyric[];
   onChange: (lyrics: Lyric[]) => void;
@@ -39,12 +45,21 @@ export function LyricsPanel({
     Math.min(song.durationMs, Math.max(0, Math.round(episodeMs - atMs + fromMs)));
   const inEpisode = (songMs: number) => songMs - fromMs + atMs;
   const lines = shots.flatMap((shot) => shot.lines.map((line) => ({ ...line, shot })));
+  const { phrases } = song;
+  const texts = JSON.stringify(lines.map(({ lineId, text }) => ({ lineId, text })));
+  /** 歌词对好的时间，台词和歌词一字不差的才有。 */
+  const found = useMemo(
+    () => (phrases ? lyricsFrom(phrases, JSON.parse(texts), fromMs) : []),
+    [phrases, texts, fromMs],
+  );
   const lyricOf = new Map(lyrics.map((one) => [one.lineId, one]));
   /**
-   * 先照镜头的起止估：几句在一个镜头里的平分。镜头为了念完台词延长的，标成唱的之后就不延长了；isAll 是前面的也一起标，它们
-   * 延长的也要减掉。
+   * 歌词里找得到的用对好的时间。别的先照镜头的起止估：几句在一个镜头里的平分。镜头为了念完台词延长的，标成唱的之后就不延
+   * 长了；isAll 是前面的也一起标，它们延长的也要减掉。
    */
   const guess = ({ lineId, shot }: (typeof lines)[number], isAll = false): Lyric => {
+    const known = found.find((one) => one.lineId === lineId);
+    if (known) return known;
     const index = shot.lines.findIndex((one) => one.lineId === lineId);
     const before = shots.slice(0, shots.indexOf(shot));
     const earlierMs = isAll ? before.reduce((sum, one) => sum + one.extendedMs, 0) : 0;
@@ -57,6 +72,11 @@ export function LyricsPanel({
   const set = (next: Lyric) =>
     onChange([...lyrics.filter(({ lineId }) => lineId !== next.lineId), next]);
   const rest = lines.filter(({ lineId }) => !lyricOf.has(lineId));
+  /** 照歌词填会变的那几句。 */
+  const fresh = found.filter(({ lineId, startMs, endMs }) => {
+    const own = lyricOf.get(lineId);
+    return own?.startMs !== startMs || own.endMs !== endMs;
+  });
   return (
     <div className="inspector-section">
       <h2>唱的台词</h2>
@@ -64,8 +84,26 @@ export function LyricsPanel({
         <p className="muted">这一集没有台词。歌词写成台词之后，就能在这里对好时间。</p>
       ) : (
         <p className="muted">
-          标成唱的，不用配音，字幕照歌里的时间出。时间从歌的开头算起，没有调过的是照镜头估的。
+          标成唱的，不用配音，字幕照歌里的时间出。时间从歌的开头算起，
+          {phrases ? '和歌词一字不差的用对好的时间，别的先照镜头估。' : '没有调过的是照镜头估的。'}
         </p>
+      )}
+      {lines.length > 0 && !phrases && (
+        <p className="muted">
+          这首歌还没有对过歌词。去<Link to={musicPath(workId)}>“音乐”页</Link>
+          对好，每句的时间就能直接用。
+        </p>
+      )}
+      {fresh.length > 0 && (
+        <div className="actions">
+          <Button
+            size="small"
+            icon={AudioLines}
+            onClick={() => onChange(fillLyrics(lyrics, fresh))}
+          >
+            照歌词的时间填 {fresh.length} 句
+          </Button>
+        </div>
       )}
       {rest.length > 1 && (
         <div className="actions">

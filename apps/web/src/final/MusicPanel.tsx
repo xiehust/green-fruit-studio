@@ -5,7 +5,7 @@ import {
   isSong,
   MUSIC_FORMATS,
   MUSIC_LIMITS,
-  type Music,
+  type TimedMusic,
 } from '@green-fruit/shared';
 import { Sparkles, Trash2 } from 'lucide-react';
 import { useId, useState } from 'react';
@@ -37,7 +37,7 @@ export function MusicPanel({
   refresh,
 }: {
   workId: string;
-  musics: readonly Music[];
+  musics: readonly TimedMusic[];
   music: Chosen;
   /** 成片有多长。 */
   durationMs: number;
@@ -60,7 +60,7 @@ export function MusicPanel({
   };
   const startMs = music?.atMs ?? 0;
 
-  async function remove({ id, name: title }: Music) {
+  async function remove({ id, name: title }: TimedMusic) {
     const isSure = await confirm({
       title: `删掉“${title}”？`,
       body: '这部作品的别的集也不能再用它，要用得重新上传。',
@@ -105,7 +105,10 @@ export function MusicPanel({
                 <span className="cut" title={one.name}>
                   {one.name}
                 </span>
-                <span className="muted">{clock(one.durationMs)}</span>
+                <span className="muted">
+                  {one.phrases && '对过歌词 · '}
+                  {clock(one.durationMs)}
+                </span>
               </label>
               {one.id !== music?.musicId && (
                 <IconButton

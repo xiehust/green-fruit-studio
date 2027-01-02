@@ -52,6 +52,7 @@ export * from './script-views.ts';
 export * from './settings.ts';
 export * from './shot-texts.ts';
 export * from './shots.ts';
+export * from './song-times.ts';
 export * from './sounds.ts';
 export * from './speech-timing.ts';
 export * from './text.ts';

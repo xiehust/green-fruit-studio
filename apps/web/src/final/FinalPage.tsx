@@ -4,7 +4,9 @@ import {
   type FinalCut,
   type FinalSettings,
   type FinalView,
+  fillLyrics,
   isSong,
+  lyricsFrom,
   planFinal,
 } from '@green-fruit/shared';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -116,6 +118,17 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
     if (next === 'sound') setHasOpenedSound(true);
   };
   const change = (changes: Partial<FinalSettings>) => edit({ ...form, ...changes });
+  /** 设成这一集的歌、或者换了一首时，歌词对好的时间直接搬过来。没有换歌的，调过的那几句不动。 */
+  const changeMusic = (next: FinalSettings['music']) => {
+    const phrases = musics.find(({ id }) => id === next?.musicId)?.phrases;
+    const isOther = next?.musicId !== music?.musicId;
+    if (!next || !phrases || !isSong(next) || (isSong(music) && !isOther)) {
+      return change({ music: next });
+    }
+    const lines = timeline.shots.flatMap((one) => one.lines);
+    const found = lyricsFrom(phrases, lines, next.fromMs);
+    change({ music: next, lyrics: fillLyrics(lyrics, found, { keeps: !isOther }) });
+  };
   return (
     <div className="workspace final-workspace">
       <Workspace
@@ -185,12 +198,13 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
                         musics={musics}
                         music={form.music}
                         durationMs={plan.timeline.durationMs}
-                        onChange={(next) => change({ music: next })}
+                        onChange={changeMusic}
                         refresh={refresh}
                       />
                       {song && music && (
                         <LyricsPanel
                           shots={plan.timeline.shots}
+                          workId={workId}
                           song={song}
                           music={music}
                           lyrics={lyrics}

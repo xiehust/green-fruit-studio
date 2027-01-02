@@ -19,6 +19,7 @@ import {
   placeLyrics,
 } from './lyrics.ts';
 import { LINE_TEXT_MAX_LENGTH } from './shots.ts';
+import type { SungPhrase } from './song-times.ts';
 import { saveIdSchema, textSchema, versionSchema } from './text.ts';
 import {
   type EpisodeTimeline,
@@ -242,6 +243,10 @@ export interface Music {
   mediaId: string;
   durationMs: number;
 }
+/** 成片页能选的一段。对过歌词的带着每一小段几时唱，别的为 null。 */
+export interface TimedMusic extends Music {
+  phrases: SungPhrase[] | null;
+}
 export const musicUploadQuerySchema = z.strictObject({
   requestId: z.uuid(),
   name: textSchema().min(1, '请写音乐的名字').max(MUSIC_NAME_MAX_LENGTH),
@@ -253,7 +258,7 @@ export interface FinalView {
   /** 照保存好的设置，现在导出的会是哪一份。提交导出时带上，对不上就说明别处改过。 */
   fingerprint: string;
   timeline: EpisodeTimeline;
-  musics: Music[];
+  musics: TimedMusic[];
 }
 
 // ---- 声音用哪里的 ----

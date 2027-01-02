@@ -18,12 +18,14 @@ import {
   type FinalSettings,
   type FinalView,
   fieldChoiceOf,
+  fillLyrics,
   gapsOf,
   isHeldBack,
   isPlainCut,
   isSong,
   LYRIC_MIN_MS,
   limitTrim,
+  lyricsFrom,
   MUSIC_NAME_MAX_LENGTH,
   type Music,
   playsField,
@@ -39,6 +41,7 @@ import {
   TITLE_KINDS,
   TITLE_PLACES,
   TITLES_MAX,
+  type TimedMusic,
   type TimelineShot,
   type Title,
   trimLimits,
@@ -82,7 +85,7 @@ const musicSchema = z.strictObject({
   role: z
     .enum(['song', 'background'])
     .optional()
-    .describe('song 是这一集的歌，当主声，镜头自己的声音平常不放'),
+    .describe('song 是这一集的歌，当主声，镜头自己的声音平常不放；对过歌词的，时间自动填进台词'),
   fromSeconds: seconds.optional().describe('音乐的第几秒'),
   atSeconds: seconds.optional().describe('成片的第几秒开始'),
   volume: z.int().min(0).max(100).optional(),
@@ -184,10 +187,11 @@ export const finalTools: Tool[] = [
             ducks: music.ducks,
             fadesOut: music.fadesOut,
           },
-          musics: musics.slice(0, MUSICS_SHOWN).map(({ id, name, durationMs }) => ({
+          musics: musics.slice(0, MUSICS_SHOWN).map(({ id, name, durationMs, phrases }) => ({
             musicId: id,
             name: cut(name, 40),
             seconds: durationMs / 1000,
+            ...(phrases ? { timed: true } : {}),
           })),
           ownSoundVolume: saved.ownSoundVolume,
           fieldSoundVolume: saved.fieldSoundVolume,
@@ -288,20 +292,18 @@ export const finalTools: Tool[] = [
       const url = `/api/episodes/${episodeId}`;
       const before = await call<FinalView>('GET', `${url}/final`);
       const voices = shots ? withVoices(before, shots, context.quote) : before.cut.voices;
-      const sung = lyrics && lyricsOf(before, lyrics);
       const written = titles && titlesOf(titles);
       // 文件大，别的都对了再放。
       const added =
         music?.file === undefined ? null : await addMusic(context, before, version, music);
       const musics = added
-        ? [added, ...before.musics.filter(({ id }) => id !== added.id)]
+        ? [{ ...added, phrases: null }, ...before.musics.filter(({ id }) => id !== added.id)]
         : before.musics;
       const given = added ? { ...music, musicId: added.id } : music;
-      const sound = {
-        voices,
-        music: given === undefined ? before.cut.music : musicOf({ ...before, musics }, given),
-        lyrics: sung ?? before.cut.lyrics,
-      };
+      const chosen = given === undefined ? before.cut.music : musicOf({ ...before, musics }, given);
+      const timed = lyrics || given?.role !== 'song' ? null : timesOf(before, musics, chosen);
+      const sung = lyrics ? lyricsOf(before, lyrics) : timed?.lyrics;
+      const sound = { voices, music: chosen, lyrics: sung ?? before.cut.lyrics };
       if (sung && sung.length > 0 && !isSong(sound.music)) {
         const message = '唱的台词要先有歌：把 music 的 role 写成 song';
         throw new ApiError(400, 'invalid_input', message);
@@ -339,11 +341,15 @@ export const finalTools: Tool[] = [
         text: [
           '改好了，主人在成片页放一遍就是导出来的样子。',
           added && '音乐和主人自己上传的一样，他在那里能换、能调。告诉他这段音乐从哪里来。',
+          timed?.said,
           '要导出，先用 read_final 再读一次。',
         ]
           .filter(Boolean)
           .join(''),
-        data: { version: after.version },
+        data: {
+          version: after.version,
+          ...(timed && timed.notFound.length > 0 ? { notFound: timed.notFound } : {}),
+        },
         activity: {
           workId: before.timeline.workId,
           episodeId,
@@ -733,6 +739,39 @@ function lyricsOf(
     }
     return { lineId, startMs: toMs(start), endMs: toMs(end) };
   });
+}
+
+/**
+ * 把“音乐”页对好的时间搬到台词上。已经有时间的那几句不动，换了一首歌的全部照新的。没有对过歌词的歌返回怎么办。
+ */
+function timesOf(
+  { cut: saved, timeline }: FinalView,
+  musics: readonly TimedMusic[],
+  music: FinalSettings['music'],
+): { lyrics?: FinalSettings['lyrics']; said: string; notFound: string[] } {
+  const lines = timeline.shots.flatMap((shot) => shot.lines);
+  const phrases = musics.find(({ id }) => id === music?.musicId)?.phrases;
+  if (!phrases) {
+    const said =
+      '这首歌还没有对过歌词，字幕没有时间。先用 make_music 的 times 对好，再把 role 写成 song 一次；或者自己写 lyrics。';
+    return { said: lines.length > 0 ? said : '', notFound: [] };
+  }
+  const found = lyricsFrom(phrases, lines, music?.fromMs);
+  const isSame = isSong(saved.music) && saved.music?.musicId === music?.musicId;
+  const lyrics = fillLyrics(saved.lyrics, found, { keeps: isSame });
+  const has = new Set(lyrics.map(({ lineId }) => lineId));
+  const notFound = lines.flatMap(({ lineId }) => (has.has(lineId) ? [] : [lineId]));
+  return {
+    lyrics,
+    notFound,
+    said: [
+      `对好的歌词时间填上了 ${found.length} 句，字幕照它出。`,
+      notFound.length > 0 &&
+        `还有 ${notFound.length} 句台词在歌词里没有一字不差的，见 notFound：是唱的，改成和歌词一样再来一次，或者自己写 lyrics；是说的，不用管。`,
+    ]
+      .filter(Boolean)
+      .join(''),
+  };
 }
 
 const titlesOf = (
