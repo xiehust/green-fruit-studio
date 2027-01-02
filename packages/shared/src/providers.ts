@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { MusicModelOption } from './music.ts';
 import { INTEGER_MAX, saveIdSchema, textSchema, versionSchema } from './text.ts';
 import type { VideoDefault, VideoModelOption } from './video-models.ts';
 import type { Work } from './works.ts';
@@ -15,6 +16,8 @@ export const PROTOCOLS = [
   ...VIDEO_PROTOCOLS,
   'minimax',
   'self_hosted_h3_image',
+  'self_hosted_yue2',
+  'self_hosted_stable_audio',
 ] as const;
 export type Protocol = (typeof PROTOCOLS)[number];
 export const isVideoProtocol = (protocol: Protocol): protocol is VideoProtocol =>
@@ -24,8 +27,15 @@ export const SELF_HOSTED_PROTOCOLS = [
   'self_hosted_magi',
   'self_hosted_h3',
   'self_hosted_h3_image',
+  'self_hosted_yue2',
+  'self_hosted_stable_audio',
 ] as const;
 export type SelfHostedProtocol = (typeof SELF_HOSTED_PROTOCOLS)[number];
+/** 做音乐的机器：歌和配乐各是一个服务，见 ADR 0040。 */
+export const MUSIC_PROTOCOLS = ['self_hosted_yue2', 'self_hosted_stable_audio'] as const;
+export type MusicProtocol = (typeof MUSIC_PROTOCOLS)[number];
+export const isMusicProtocol = (protocol: Protocol): protocol is MusicProtocol =>
+  (MUSIC_PROTOCOLS as readonly string[]).includes(protocol);
 export const isSelfHosted = (protocol: Protocol | null): protocol is SelfHostedProtocol =>
   (SELF_HOSTED_PROTOCOLS as readonly (string | null)[]).includes(protocol);
 /** 模型写在程序里，不用另外添加。这样的供应商每种最多一个，也不能改成别的接口。 */
@@ -55,6 +65,8 @@ export const PROTOCOL_LABELS: Record<Protocol, string> = {
   self_hosted_magi: '自部署 MAGI-2',
   self_hosted_h3: '自部署 MiniMax H3',
   self_hosted_h3_image: '自部署 H3-Image',
+  self_hosted_yue2: '自部署 YuE2（歌）',
+  self_hosted_stable_audio: '自部署 Stable Audio 3（配乐）',
   minimax: 'MiniMax',
 };
 
@@ -76,10 +88,13 @@ export const PROTOCOL_AUTH_METHODS: Record<Protocol, readonly AuthMethod[]> = {
   self_hosted_magi: ['none', 'bearer'],
   self_hosted_h3: ['none', 'bearer'],
   self_hosted_h3_image: ['none', 'bearer'],
+  self_hosted_yue2: ['none', 'bearer'],
+  self_hosted_stable_audio: ['none', 'bearer'],
   minimax: ['bearer'],
 };
 export const needsKey = (auth: AuthMethod) => auth === 'bearer' || auth === 'x_api_key';
 
+const MUSIC_PATHS = /(\/v1(\/(songs|plans|listen|music))?|\/health)$/;
 /** 多粘贴的部分：程序会自己加上具体的接口路径。 */
 const EXTRA_PATHS = {
   openai: /\/chat\/completions$/,
@@ -87,6 +102,9 @@ const EXTRA_PATHS = {
   self_hosted_magi: /\/v1(\/(videos|models))?$/,
   self_hosted_h3: /\/v1(\/(videos|models))?$/,
   self_hosted_h3_image: /\/v1(\/(images(\/(edits|generations))?|models))?$/,
+  // 两个的都认：贴错了另一个服务的，去掉之后一测就说得出是哪一个。
+  self_hosted_yue2: MUSIC_PATHS,
+  self_hosted_stable_audio: MUSIC_PATHS,
 };
 /** 地址由人填写的接口。 */
 export type AddressedProtocol = keyof typeof EXTRA_PATHS;
@@ -349,6 +367,8 @@ export interface ModelSettings {
     /** 有几个角色选了真的音色，停用供应商会影响它们。 */
     characters: number;
   };
+  /** 做歌和配乐的。没有要选的用途，各用各的机器。 */
+  musicModels: MusicModelOption[];
   /** 已有的作品各自默认的视频模型，不跟着 videoDefault 变。最近改过的在前。 */
   works: Pick<Work, 'id' | 'name' | 'videoModel' | 'videoMode'>[];
 }

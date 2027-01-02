@@ -22,9 +22,21 @@ SOURCE=https://github.com/multimodal-art-projection/YuE
 SOURCE_COMMIT=1116bea76032bee5668e5f097294d082fa0b84f0
 PYTHON=3.12.16
 digest() { python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest()[:16])'; }
+# of a large file, with whatever python3 this computer has: 3.9 on many, and no sha256sum on a Mac
+sha256() { python3 -c 'import hashlib,sys
+found = hashlib.sha256()
+with open(sys.argv[1], "rb") as file:
+    for part in iter(lambda: file.read(1 << 20), b""):
+        found.update(part)
+print(found.hexdigest())' "$1"; }
 # What the packed environment and the models are made of; anything else here, and prepare.sh makes new ones.
 ENV_KEY="env/$( { cat "$HERE/requirements.txt"; echo "$SOURCE_COMMIT $PYTHON"; } | digest).tar.zst"
 MODEL_KEY="models/$(echo "$MODELS" | digest)"
+# What listen.py needs, with its models in the layout their libraries look for. Kept apart from the singing.
+LISTEN_MODELS="Qwen/Qwen3-ASR-1.7B=7278e1e70fe206f11671096ffdd38061171dd6e5 adefossez/HTDemucs-ft=d74ac89c3a1e874fc78f152555cf4d8533f06cd4"
+LISTEN_FILES="model.pt=20ef12963ab4924bef49ac4fc7f58ad5da2ee43b2c11bc8c853c9b90ecdbc680=https://dl.fbaipublicfiles.com/mms/torchaudio/ctc_alignment_mling_uroman/model.pt
+beat_this-final0.ckpt=8c328b45f59d8dd3dff219253ff6a8d6482be57d0133a29140e2febbf8eb8331=https://cloud.cp.jku.at/public.php/dav/files/7ik4RrBKTS273gp/final0.ckpt"
+LISTEN_KEY="env/listen-$( { cat "$HERE/requirements-listen.txt"; echo "$LISTEN_MODELS $LISTEN_FILES $PYTHON"; } | digest).tar.zst"
 STATE="${YUE_STATE:-$HOME/.config/$NAME}"; mkdir -p "$STATE"
 ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
 BUCKET="${YUE_BUCKET:-$NAME-$ACCOUNT-$REGION}"

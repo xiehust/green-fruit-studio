@@ -67,6 +67,8 @@ const AUTH_HINTS: Partial<Record<Protocol, string>> = {
   self_hosted_magi: '部署时没有设密钥，就选“不需要密钥”',
   self_hosted_h3: '部署时没有设密钥，就选“不需要密钥”',
   self_hosted_h3_image: '部署时没有设密钥，就选“不需要密钥”',
+  self_hosted_yue2: '照 deploy/yue2 部署的没有密钥，选“不需要密钥”',
+  self_hosted_stable_audio: '照 deploy/music 部署的没有密钥，选“不需要密钥”',
 };
 
 /** 名称和连接方式。新建和修改共用。 */

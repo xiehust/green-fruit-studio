@@ -19,6 +19,7 @@ import { useCreate } from '../useCreate.ts';
 import { contains } from '../useVersionedForm.ts';
 import { describeAddress, PROTOCOL_GUIDES, suggestName } from './describe.ts';
 import { KIND_LABELS, kindsOf, type ModelKind } from './kinds.ts';
+import { MusicLicense } from './MusicLicense.tsx';
 import {
   connectionOf,
   emptyProvider,
@@ -37,6 +38,8 @@ const LEADS: Record<ModelKind, string> = {
   text: '先选接口类型。不确定的话，看供应商的文档写的是兼容哪一种。',
   image: '官方的接口会真的花钱，按用量收费；自己部署的不另外收费。也可以不加，自己上传图片。',
   video: '官方的接口会真的花钱，按秒收费；自己部署的不另外收费。',
+  music:
+    '歌和配乐是两个服务，各填各的地址，只要做其中一种的，填一个就行。机器怎样开，看仓库里 deploy 的说明。',
   speech: '真的声音会花钱，按字数收费。加好之后，在角色的页面选音色。',
 };
 
@@ -241,6 +244,7 @@ export function NewProvider({
           。
         </p>
       )}
+      <MusicLicense protocol={protocol} />
       <ProviderFields form={form} onChange={setForm} fixedProtocol />
       {same && (
         <Notice tone="warning" role="status">

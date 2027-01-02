@@ -1,25 +1,23 @@
 import {
   DEFAULT_MUSIC,
   type FinalSettings,
-  MUSIC_ACCEPT,
   MUSIC_FORMATS,
   MUSIC_LIMITS,
-  MUSIC_NAME_MAX_LENGTH,
   type Music,
 } from '@green-fruit/shared';
-import { RotateCw, Trash2, Upload } from 'lucide-react';
+import { Sparkles, Trash2 } from 'lucide-react';
 import { useId, useState } from 'react';
 import { ApiFailure, api } from '../api.ts';
+import { musicPath } from '../links.ts';
+import { MUSIC_MAX_MB, UploadMusic } from '../music/UploadMusic.tsx';
 import { Problem } from '../Problems.tsx';
 import { clock } from '../preview/words.ts';
-import { Button, IconButton } from '../ui/Button.tsx';
+import { ButtonLink, IconButton } from '../ui/Button.tsx';
 import { useConfirm } from '../ui/Dialog.tsx';
 import { Switch } from '../ui/Field.tsx';
 import { useLocked } from '../ui/locked.ts';
 import { Slider } from '../ui/Slider.tsx';
-import { notify } from '../ui/Toast.tsx';
 
-const MAX_MB = MUSIC_LIMITS.maxBytes / 1024 / 1024;
 /** 拖起点时每次动这么多。 */
 const FROM_STEP_MS = 100;
 
@@ -107,8 +105,12 @@ export function MusicPanel({
             </div>
           ))}
         </fieldset>
+        <ButtonLink to={musicPath(workId)} size="small" icon={Sparkles}>
+          做一首歌，或者配乐
+        </ButtonLink>
         <UploadMusic
           workId={workId}
+          done="已经上传，放进了成片，还没有保存"
           onUploaded={async (id) => {
             await refresh();
             choose(id);
@@ -116,7 +118,7 @@ export function MusicPanel({
         />
         {problem && <Problem text={problem} />}
         <p className="hint">
-          {MUSIC_FORMATS}，最长 {MUSIC_LIMITS.maxMs / 60_000} 分钟，不超过 {MAX_MB} MB。
+          {MUSIC_FORMATS}，最长 {MUSIC_LIMITS.maxMs / 60_000} 分钟，不超过 {MUSIC_MAX_MB} MB。
           <strong className="plain">只能用你有权使用的音乐。</strong>
         </p>
       </div>
@@ -163,84 +165,5 @@ export function MusicPanel({
         </div>
       )}
     </>
-  );
-}
-
-/** 一次上传。重试时用同一个编号，不会多出一段。 */
-interface Attempt {
-  file: File;
-  requestId: string;
-}
-
-function UploadMusic({
-  workId,
-  onUploaded,
-}: {
-  workId: string;
-  onUploaded: (id: string) => Promise<void>;
-}) {
-  const isLocked = useLocked(false);
-  const [problem, setProblem] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [unconfirmed, setUnconfirmed] = useState<Attempt | null>(null);
-
-  async function upload(attempt: Attempt) {
-    const { file, requestId } = attempt;
-    setUnconfirmed(null);
-    if (file.size > MUSIC_LIMITS.maxBytes) {
-      return setProblem(`文件太大，不能超过 ${MAX_MB} MB`);
-    }
-    setBusy(true);
-    setProblem('');
-    const title = file.name.replace(/\.[^.]+$/, '').trim() || '音乐';
-    const query = new URLSearchParams({ requestId, name: title.slice(0, MUSIC_NAME_MAX_LENGTH) });
-    try {
-      const music = await api<Music>('POST', `/api/works/${workId}/musics?${query}`, {
-        body: file,
-      });
-      await onUploaded(music.id);
-      notify(`“${music.name}”已经上传，放进了成片，还没有保存`);
-    } catch (error) {
-      if (!(error instanceof ApiFailure)) throw error;
-      if (error.uncertain) setUnconfirmed(attempt);
-      setProblem(`${error.uncertain ? '不确定有没有上传成功' : '没有上传成功'}：${error.message}`);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className="actions">
-      <label className="button small" aria-disabled={busy || isLocked || undefined}>
-        <Upload size={14} aria-hidden />
-        {busy ? '正在上传并检查…' : '上传音乐'}
-        <input
-          type="file"
-          className="visually-hidden"
-          aria-label="上传音乐"
-          accept={MUSIC_ACCEPT}
-          disabled={isLocked}
-          onClick={(event) => {
-            if (busy) event.preventDefault();
-          }}
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            // 清空后，再选同一个文件也会触发。
-            event.target.value = '';
-            if (file && !busy) void upload({ file, requestId: crypto.randomUUID() });
-          }}
-        />
-      </label>
-      {unconfirmed && !busy && (
-        <Button size="small" icon={RotateCw} onClick={() => void upload(unconfirmed)}>
-          再试一次
-        </Button>
-      )}
-      {problem && (
-        <div className="full-row">
-          <Problem text={problem} />
-        </div>
-      )}
-    </div>
   );
 }

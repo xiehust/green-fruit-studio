@@ -9,7 +9,7 @@ import {
   readAnswer,
   textCents,
 } from '@green-fruit/models';
-import { readSource, shotsOf, type TextTokens } from '@green-fruit/shared';
+import { isMusicJob, readSource, shotsOf, type TextTokens } from '@green-fruit/shared';
 import type { Kysely, Selectable } from 'kysely';
 import {
   fail,
@@ -184,6 +184,15 @@ async function recover(db: Kysely<Database>, job: InterruptedJob) {
       db,
       { id, status: 'submitting', provider_job_id: null },
       '机器画图的时候后台停了，没有拿到。没有另外花钱，请再出一次',
+    );
+    return;
+  }
+  // 音乐也一样。收费的以后接了，照下面的等人决定。
+  if (isMusicJob(kind) && isFreeJob(job)) {
+    await fail(
+      db,
+      { id, status: 'submitting', provider_job_id: null },
+      '机器做的时候后台停了，没有拿到。没有另外花钱，请再出一次',
     );
     return;
   }

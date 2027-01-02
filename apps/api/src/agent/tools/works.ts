@@ -64,7 +64,7 @@ const WORK_LABELS = {
 const fields = newWorkInputSchema.shape;
 
 const TARGETS =
-  '打开哪里和要填的编号。work（workId）：作品设置；script（workId、scriptEpisodeId）：剧本页；settings（workId）：角色和地点；voices（workId）：定标准音；character、look、location（id）；episode（episodeId，可加 shotId）：画布；shot（shotId）：分镜页；previz（shotId）：它的白模；final（episodeId）：成片页；jobs（workId）：生成记录；approval（id）：等他批准的一份';
+  '打开哪里和要填的编号。work（workId）：作品设置；script（workId、scriptEpisodeId）：剧本页；settings（workId）：角色和地点；voices（workId）：定标准音；character、look、location（id）；episode（episodeId，可加 shotId）：画布；shot（shotId）：分镜页；previz（shotId）：它的白模；final（episodeId）：成片页；music（workId）：歌和配乐；jobs（workId）：生成记录；approval（id）：等他批准的一份';
 
 /** 剧本页看的是哪一集剧本，只写在地址里。 */
 function describeViewing(viewing: Viewing | null) {

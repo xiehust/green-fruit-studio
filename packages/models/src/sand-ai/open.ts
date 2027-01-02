@@ -5,12 +5,18 @@ import {
   isSelfHosted,
   needsKey,
   PROTOCOL_LABELS,
+  type SelfHostedProtocol,
   type VideoMode,
   type VideoProtocol,
 } from '@green-fruit/shared';
 import { type Kysely, type Selectable, sql } from 'kysely';
+import { findMusicModel, type MusicVendor } from '../music.ts';
 import { videoModelOf } from '../registry.ts';
-import { createSelfHostedVendor, findKit } from '../self-hosted/index.ts';
+import {
+  createSelfHostedMusicVendor,
+  createSelfHostedVendor,
+  findKit,
+} from '../self-hosted/index.ts';
 import { openKey } from '../text/store.ts';
 import type { VendorIdentity, VideoVendor } from '../video.ts';
 import type { ModelRuntime } from './settings.ts';
@@ -43,17 +49,17 @@ export function openVideoKey(
   return opened;
 }
 
-const findProvider = (db: Kysely<Database>, protocol: VideoProtocol) =>
+const findProvider = (db: Kysely<Database>, protocol: VideoProtocol | SelfHostedProtocol) =>
   db.selectFrom('providers').selectAll().where('protocol', '=', protocol).executeTakeFirst();
 
 /**
- * 现在能不能用这个模型提交新任务。providerId 是要用的供应商，模拟的为 null。
+ * 现在能不能用这个视频模型，或者自己部署的别的模型，提交新任务。providerId 是要用的供应商，模拟的为 null。
  * 不能用时返回可以直接显示的原因。
  */
 export async function checkVideoModel(
   db: Kysely<Database>,
   runtime: ModelRuntime,
-  { protocol, label }: { protocol: VideoProtocol | null; label: string },
+  { protocol, label }: { protocol: VideoProtocol | SelfHostedProtocol | null; label: string },
 ): Promise<{ providerId: string | null } | { problem: string }> {
   if (!protocol) return { providerId: null };
   const provider = await findProvider(db, protocol);
@@ -128,6 +134,32 @@ export async function openVideoVendor(
     model: job.model,
     mode: job.video_mode ?? 'realtime',
     assets: createAssetCache(db, provider),
+  });
+}
+
+/** 按任务提交时的供应商，打开做音乐的接口。不能用时返回原因。接别家的时候，在这里按 protocol 分开。 */
+export async function openMusicVendor(
+  db: Kysely<Database>,
+  runtime: ModelRuntime,
+  job: VendorIdentity & { provider_id: string | null },
+): Promise<MusicVendor | { problem: string }> {
+  const model = job.simulated ? undefined : findMusicModel(job.model);
+  const provider =
+    job.provider_id &&
+    (await db
+      .selectFrom('providers')
+      .selectAll()
+      .where('id', '=', job.provider_id)
+      .executeTakeFirst());
+  if (!model || !provider || provider.protocol !== model.protocol) {
+    return { problem: '找不到这个任务要用的供应商' };
+  }
+  if (provider.disabled_at) return { problem: `供应商“${provider.name}”已经停用` };
+  const opened = openVideoKey(provider, runtime);
+  if ('problem' in opened) return opened;
+  return createSelfHostedMusicVendor(model, {
+    ...{ runtime, key: opened.key, name: provider.name },
+    baseUrl: provider.base_url ?? '',
   });
 }
 

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { SpokenDelivery } from './delivery.ts';
 import type { ImageTarget } from './image-generation.ts';
+import { isMusicJob } from './music.ts';
 import type { PictureTarget } from './openings.ts';
 import type { ReferenceKind } from './settings.ts';
 import { textSchema } from './text.ts';
@@ -16,6 +17,9 @@ export const JOB_KINDS = [
   'image_prompt',
   'voice_sample',
   'sound',
+  'song',
+  'score',
+  'song_parts',
 ] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 export const JOB_KIND_LABELS: Record<JobKind, string> = {
@@ -26,6 +30,9 @@ export const JOB_KIND_LABELS: Record<JobKind, string> = {
   image_prompt: '图片提示词',
   voice_sample: '音色试听',
   sound: '现场声',
+  song: '歌',
+  score: '配乐',
+  song_parts: '对歌词、分人声',
 };
 
 /**
@@ -64,7 +71,9 @@ export const JOB_STATUS_LABELS: Record<JobStatus, string> = {
 };
 /** 一次请求就有结果的，没有下载，只是保存。 */
 export const isDelivered = (kind: JobKind) =>
-  kind === 'speech' || kind === 'image' || kind === 'voice_sample';
+  kind === 'speech' || kind === 'image' || kind === 'voice_sample' || isMusicJob(kind);
+/** 音乐没有编号，交上去之后就一直等着它做好。 */
+const MUSIC_SUBMITTING = { song: '正在唱', score: '正在做', song_parts: '正在听歌词' } as const;
 export function jobStatusLabel({
   kind,
   status,
@@ -81,6 +90,7 @@ export function jobStatusLabel({
   if (kind === 'breakdown' && status === 'submitting') return '拆分中';
   if (kind === 'image_prompt' && status === 'submitting') return '正在写';
   if (kind === 'image' && status === 'submitting') return '正在出图';
+  if (isMusicJob(kind) && status === 'submitting') return MUSIC_SUBMITTING[kind];
   if (isDelivered(kind) && status === 'downloading') return '保存中';
   if (isDelivered(kind) && status === 'download_failed') return '保存失败';
   return JOB_STATUS_LABELS[status];

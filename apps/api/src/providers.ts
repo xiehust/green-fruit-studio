@@ -28,6 +28,7 @@ import {
 } from '@green-fruit/shared';
 import type { Kysely, Selectable } from 'kysely';
 import { ApiError } from './errors.ts';
+import { readMusicModels } from './music.ts';
 import { readVideoDefault, readVideoModels } from './video-models.ts';
 import { countRealVoices, SPEECH_MODELS } from './voices.ts';
 
@@ -60,6 +61,7 @@ export async function readModelSettings(
     ),
     videoModels: await readVideoModels(db, runtime),
     videoDefault: await readVideoDefault(db),
+    musicModels: await readMusicModels(db, runtime),
     speech: { models: SPEECH_MODELS, characters: await countRealVoices(db) },
     works,
   };

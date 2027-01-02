@@ -1,5 +1,6 @@
 import { readFile, stat } from 'node:fs/promises';
-import { removeIfUnreferenced, transitions } from '@green-fruit/jobs';
+import type { Database } from '@green-fruit/db';
+import { type ResultFile, removeIfUnreferenced, transitions } from '@green-fruit/jobs';
 import {
   describeAudioVideo,
   inspectAudioVideo,
@@ -9,6 +10,7 @@ import {
 } from '@green-fruit/media';
 import { NeedsPersonError } from '@green-fruit/models';
 import type { JobKind } from '@green-fruit/shared';
+import type { Transaction } from 'kysely';
 import { type Context, type JobRow, messageOf, persist } from './context.ts';
 
 /** 自动试这么多次还不行，就等人手动重试。 */
@@ -33,6 +35,12 @@ export interface ResultSource {
   expectedBy?: string | undefined;
   /** 保存好之后，在步骤记录里另外说明的话。 */
   describe?: ((durationMs: number) => string) | undefined;
+  /** 在入库的同一个事务里另外要写的，例如歌词的时间。 */
+  attach?: (
+    trx: Transaction<Database>,
+    job: { id: string; workId: string },
+    file: ResultFile,
+  ) => Promise<void>;
 }
 
 /**
@@ -61,12 +69,14 @@ export async function saveResult(
         ? { ...(await inspectImage(await readFile(path))), durationMs: null }
         : await inspectAudioVideo(path, source.expectedMs, source.expectedBy);
     requireKind(job.kind, info.contentType);
+    const file = { ...info, mediaId, byteSize: size };
     const saved = await persist(`任务 ${job.id} 的结果`, () =>
       transitions.saveResult(
         db,
         job,
-        { ...info, mediaId, byteSize: size },
+        file,
         source.describe?.(info.durationMs ?? 0),
+        source.attach && ((trx, one) => source.attach?.(trx, one, file) ?? Promise.resolve()),
       ),
     );
     // 没有写成。可能是任务已经变了，也可能上一次其实写好了、只是确认没有传回来，以记录为准。
@@ -149,6 +159,10 @@ const TYPES: Partial<Record<JobKind, string>> = {
   // 交回来的是视频，后台再取出声音，见 voices.ts。
   sound: 'video/',
   image: 'image/',
+  song: 'audio/',
+  score: 'audio/',
+  // 分出来的人声。
+  song_parts: 'audio/',
 };
 const isOfKind = (kind: JobKind, contentType: string) =>
   contentType.startsWith(TYPES[kind] ?? 'none/');

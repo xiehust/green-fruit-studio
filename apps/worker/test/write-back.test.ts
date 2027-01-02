@@ -48,6 +48,7 @@ function start(video: Partial<VideoVendor>) {
       db,
       media,
       openImage: async () => expect.fail('没有图片任务'),
+      openMusic: async () => expect.fail('没有音乐任务'),
       openVideo: onlyVendors({ ...createSimulatedVideoVendor(options), ...video }),
       retryMs: 50,
       openSpeech: async () => createSimulatedSpeechVendor(options),

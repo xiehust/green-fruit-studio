@@ -1,11 +1,12 @@
 import type { Database } from '@green-fruit/db';
 import { type AudioVideoInfo, DURATION_TOLERANCE_MS } from '@green-fruit/media';
-import { addUsage, freeImageModelOf, videoModelOf } from '@green-fruit/models';
+import { addUsage, findMusicModel, freeImageModelOf, videoModelOf } from '@green-fruit/models';
 import {
   type BreakdownContent,
   CONFIRM_REASON_LABELS,
   type ConfirmReason,
   type ImageContentType,
+  isMusicJob,
   type JobStatus,
   jobStatusLabel,
   type Resolution,
@@ -45,7 +46,9 @@ const yuan = (cents: number) => `${(cents / 100).toFixed(2)} 元`;
 
 /** 用自己部署的模型做的，不收钱。只用来写给人看；能不能不经过主人，用 findPaid 认。 */
 export const isFreeJob = (job: { model: string; simulated: boolean }): boolean =>
-  videoModelOf(job)?.free === true || freeImageModelOf(job) !== undefined;
+  videoModelOf(job)?.free === true ||
+  freeImageModelOf(job) !== undefined ||
+  (!job.simulated && findMusicModel(job.model)?.free === true);
 
 /** 发出请求时的任务。供应商的回答说的是那时的编号，不一定是现在的。 */
 export type Sent = Pick<Selectable<Database['jobs']>, 'id' | 'status' | 'provider_job_id'>;
@@ -542,6 +545,7 @@ export const failCharged = (db: Db, sent: Sent, reason: string, cents: number) =
  * - 拆剧本和整理提示词没有“状态不明”，标为失败，照“中断了”的规矩按预计的记账。
  * - 等着提示词的图片还没有定下要发什么，数据库不让它变成状态不明，也标为失败，按预计的记账。
  *
+ * - 交给自己机器的歌和配乐标为失败、释放：不收钱，也没有编号可以核对，再出一次就行。
  * - 供应商太忙停下、等人决定的图，状态和占用都不变，只写明备份之后可能又试过。
  *
  * agent 提的、等主人批准的也全部作废，给它的额度也收回：备份之后可能已经批准过、花过钱了。
@@ -563,7 +567,7 @@ export async function settleRestored(
     .orderBy(sql`kind = 'image_prompt'`)
     .orderBy('id')
     .execute();
-  const count: Settled = { unknown: 0, onOwnMachine: 0, failed: 0, retried: 0 };
+  const count: Settled = { unknown: 0, onOwnMachine: 0, failed: 0, music: 0, retried: 0 };
   const why = `恢复了 ${takenAt} 的备份，这个任务当时还没有交给供应商，之后可能已经交过、扣过费`;
   const cleared = {
     provider_status: null,
@@ -578,6 +582,18 @@ export async function settleRestored(
     const { id, kind, status, prompt_job_id, final_input } = row;
     const isText = kind === 'breakdown' || kind === 'image_prompt';
     if (isText && status === 'submitting') continue;
+    // 自己的机器做音乐不收钱，没有编号，也没有要核对的：再出一次就行。
+    if (isMusicJob(kind) && isFreeJob(row)) {
+      const problem = `恢复了 ${takenAt} 的备份，这一首当时还没有做，之后可能已经做过。要的话请再出一次`;
+      await move(db, id, {
+        from: ['queued', 'submitting'],
+        to: 'failed',
+        message: problem,
+        set: { ...cleared, problem, ...RELEASED },
+      });
+      count.music += 1;
+      continue;
+    }
     if (isText || (prompt_job_id !== null && final_input === null)) {
       const problem = `${why}，所以没有再做。可以重新来一次`;
       await move(db, id, {
@@ -669,8 +685,10 @@ export interface Settled {
   unknown: number;
   /** 也改成“状态不明”，但是交给自己部署的机器的，不收钱，不用核对。 */
   onOwnMachine: number;
-  /** 改成“没有成功”的。 */
+  /** 改成“没有成功”的，花费先按预计的记。 */
   failed: number;
+  /** 也改成“没有成功”的歌和配乐：交给自己部署的机器的，不收钱。 */
+  music: number;
   /** 供应商太忙停下的图，备份之后可能又试过。 */
   retried: number;
 }
@@ -1009,7 +1027,14 @@ export type ResultFile = (AudioVideoInfo | PictureInfo) & { byteSize: number; me
  * 文件已经写好，也通过了检查。加上记录、挂到任务上、标为完成、删掉先前留下的内容，
  * 都在同一个事务里。视频、配音和图片都走这里。
  */
-export const saveResult = (db: Db, sent: Sent, file: ResultFile, note = '') =>
+export const saveResult = (
+  db: Db,
+  sent: Sent,
+  file: ResultFile,
+  note = '',
+  /** 还有别的要在同一个事务里写的，例如歌词的时间。 */
+  also?: (trx: Transaction<Database>, job: { id: string; workId: string }) => Promise<void>,
+) =>
   writeBack(db, sent, {
     from: ['downloading'],
     to: 'succeeded',
@@ -1017,6 +1042,7 @@ export const saveResult = (db: Db, sent: Sent, file: ResultFile, note = '') =>
     set: { problem: '' },
     attach: async (trx, job) => {
       await attachResult(trx, job, file);
+      await also?.(trx, job);
       await forgetReceived(trx, job.id);
     },
   });
@@ -1348,14 +1374,15 @@ export const cancelMany = (db: Db, jobIds: readonly string[], userId: string) =>
   );
 
 /**
- * 图正好在提交时要求取消：先记下。没有交成、或者供应商太忙的不再试，见 cancelUnsent；交成了照常保存。已经不在提交
+ * 图和音乐正好在提交时要求取消：先记下。没有交成、或者供应商太忙的不再试，见 cancelUnsent；交成了照常保存。已经不在提交
  * 的返回 false。
  */
-export const cancelSendingImage = (db: Db, id: string, userId: string): Promise<boolean> =>
+export const cancelSending = (db: Db, id: string, userId: string): Promise<boolean> =>
   move(db, id, {
     from: ['submitting'],
     to: 'submitting',
-    onlyIf: sql<boolean>`kind = 'image' and cancel_requested_at is null`,
+    onlyIf: sql<boolean>`kind in ('image', 'song', 'score', 'song_parts')
+      and cancel_requested_at is null`,
     message: '要求取消，但正好在提交。没有交成的话就取消，供应商太忙也不再试',
     set: { cancel_requested_at: NOW },
     userId,
@@ -1373,6 +1400,15 @@ export const cancelUnsent = async (db: Db, id: string): Promise<boolean> =>
     onlyIf: sql<boolean>`cancel_requested_at is not null`,
     message: '这次没有交成，按之前的要求取消，已释放预算',
     set: CANCELLED,
+  });
+
+/** 自己的机器还在做音乐，人不等了：不收钱，也没有编号，不管它做成没有都不要了。 */
+export const stopMaking = (db: Db, sent: Sent): Promise<boolean> =>
+  writeBack(db, sent, {
+    from: ['submitting'],
+    to: 'cancelled',
+    message: '不等机器做完了，已经取消。没有花钱',
+    set: { ...CANCELLED, ...NOT_STALLED, problem: '' },
   });
 
 /** 已经在供应商那边的，记下来由后台去取消。能不能取消要看供应商有没有开始生成。 */

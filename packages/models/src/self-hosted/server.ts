@@ -79,14 +79,14 @@ export function describe({ status }: Answer): string {
 
 /**
  * 看看机器现在能不能用，不生成。没有开或者还在启动时抛出 MachineOffError，等一会儿就好；地址或密钥不对时抛出
- * RejectedError，等多久都一样，要人先改好。
+ * RejectedError，等多久都一样，要人先改好。返回它说了什么，vLLM-Omni 的是空的。
  */
 export async function checkMachine(
   runtime: Pick<ModelRuntime, 'allowedHosts' | 'resolve'>,
   machine: Machine,
   timeoutMs = HEALTH_MS,
   signal?: AbortSignal,
-): Promise<void> {
+): Promise<Record<string, unknown>> {
   const { name } = machine;
   const answer = await askMachine(runtime, machine, {
     ...{ method: 'GET', path: '/health', timeoutMs },
@@ -95,7 +95,7 @@ export async function checkMachine(
     if (signal?.aborted) throw error;
     throw explainNotSent(error, name);
   });
-  if (answer.ok) return;
+  if (answer.ok) return answer.body;
   if (answer.status >= 500 || answer.status === 429) {
     throw new MachineOffError(`“${name}”还没有准备好（HTTP ${answer.status}），可能正在启动`);
   }

@@ -1,0 +1,238 @@
+/* 左边写要什么样的，右边听做好的；窄了就上下排。 */
+.music-page {
+  display: grid;
+  grid-template-columns: minmax(340px, 420px) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.music-results {
+  display: grid;
+  gap: 20px;
+}
+
+@media (max-width: 1080px) {
+  .music-page {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.make-music > .field {
+  margin-bottom: 16px;
+}
+
+/* 没有话要说的那几块不占间隔，但读屏软件还要知道它们在，所以不用 display: none。 */
+.make-music .form > div:empty {
+  position: absolute;
+}
+
+.make-numbers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 24px;
+}
+
+.make-numbers .field:has(input[type="number"]) {
+  width: 110px;
+}
+
+.song-style {
+  overflow-wrap: anywhere;
+}
+
+.pieces {
+  display: grid;
+  gap: 10px;
+  padding: 0;
+  list-style: none;
+}
+
+.piece {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+
+.piece-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: center;
+  min-height: var(--control-small);
+}
+
+.piece-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-left: auto;
+}
+
+.piece-more {
+  justify-self: start;
+}
+
+.piece-more svg {
+  transition: transform 0.15s;
+}
+
+.piece-more[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.piece-making {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+
+.piece-making p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+
+.piece-making .progress {
+  width: 100%;
+}
+
+.song-player {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+}
+
+.song-player .song-play {
+  color: var(--on-accent);
+  background: var(--accent);
+  border-color: transparent;
+  border-radius: 50%;
+}
+
+.song-player .song-play:hover {
+  background: var(--accent-hover);
+}
+
+.song-bars {
+  position: relative;
+  height: 40px;
+}
+
+.song-bars svg {
+  width: 100%;
+  height: 100%;
+  fill: var(--mark-1);
+
+  /* 放过的部分是实的，后面的淡一些。 */
+  mask-image: linear-gradient(to right, #000 var(--at, 0%), rgb(0 0 0 / 58%) var(--at, 0%));
+}
+
+.song-bars input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.song-bars:has(input:focus-visible) {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.song-time {
+  min-width: 92px;
+  color: var(--text-2);
+  font-size: var(--size-small);
+  text-align: right;
+}
+
+.song-failed {
+  grid-column: 1 / -1;
+  color: var(--bad);
+}
+
+.song-lines {
+  display: grid;
+  padding: 0;
+  list-style: none;
+}
+
+.song-section {
+  display: block;
+  margin: 8px 0 2px 8px;
+  color: var(--text-3);
+  font-size: var(--size-small);
+}
+
+.song-line {
+  display: grid;
+  grid-template-columns: 52px minmax(0, max-content) minmax(0, 1fr);
+  gap: 12px;
+  align-items: baseline;
+  width: 100%;
+  padding: 5px 8px;
+  color: var(--text);
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-small);
+  cursor: pointer;
+}
+
+.song-line:hover,
+li[aria-current] > .song-line {
+  background: var(--bg-control);
+}
+
+li[aria-current] > .song-line {
+  font-weight: 600;
+}
+
+.song-at {
+  color: var(--text-2);
+  font-size: var(--size-small);
+  font-weight: 400;
+}
+
+.song-doubt {
+  color: var(--warn);
+  font-size: var(--size-small);
+  font-weight: 400;
+}
+
+.song-unsure {
+  color: var(--warn);
+  text-decoration: underline wavy var(--warn);
+  text-underline-offset: 4px;
+}
+
+.song-details {
+  display: grid;
+  gap: 12px;
+}
+
+.song-parts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 12px;
+  align-items: center;
+  color: var(--text-2);
+}
+
+@media (max-width: 560px) {
+  .song-line {
+    grid-template-columns: 52px minmax(0, 1fr);
+  }
+
+  .song-doubt {
+    grid-column: 2;
+  }
+}

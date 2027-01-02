@@ -3,6 +3,7 @@ import {
   type AgentBreakdownInput,
   type BreakdownInput,
   type ImageInput,
+  type MusicInput,
   RECORDING_MODEL,
   type SoundInput,
   type SpeechInput,
@@ -13,6 +14,7 @@ import {
   agentName,
   type BreakdownContent,
   type ImageTarget,
+  type MusicJobKind,
   type ReferenceKind,
   spentCents,
   type VideoMode,
@@ -87,7 +89,15 @@ export interface NewSoundJob extends JobBase {
   locationId: string | null;
   input: SoundInput;
 }
-export type NewJob = NewShotJob | NewBreakdownJob | NewImageJob | NewVoiceSampleJob | NewSoundJob;
+/** 出一首歌、一段配乐，或者给一段现成的歌对歌词、分人声，见 ADR 0040。只属于作品。 */
+export interface NewMusicJob extends JobBase {
+  kind: MusicJobKind;
+  /** 对歌词的是哪一段，出歌和配乐的为 null。 */
+  musicId: string | null;
+  input: MusicInput;
+}
+export type NewJob =
+  NewShotJob | NewBreakdownJob | NewImageJob | NewVoiceSampleJob | NewSoundJob | NewMusicJob;
 
 /** 因为预算，或者刚刚又提交过，不能提交。message 可以直接显示。 */
 export class SubmissionError extends Error {
@@ -126,6 +136,9 @@ const PAID_LABELS: Record<NewJob['kind'], string> = {
   image: '图',
   voice_sample: '音色试听',
   sound: '声音',
+  song: '歌',
+  score: '配乐',
+  song_parts: '对歌词',
 };
 
 /**
@@ -271,7 +284,8 @@ export async function submitJobs(
       .returning([
         'id',
         'estimated_cents',
-        sql<string | null>`input #>> '{request,seed}'`.as('seed'),
+        sql<string | null>`coalesce(input #>> '{request,seed}', case when kind in ('song', 'score')
+          then input ->> 'seed' end)`.as('seed'),
       ])
       .execute();
     await recordEvents(
@@ -330,6 +344,10 @@ function columnsOf(job: NewJob) {
       return { shot_number: null, image_target: job.target, ...ownerColumns(job.reference) };
     case 'voice_sample':
       return { shot_number: null };
+    case 'song':
+    case 'score':
+    case 'song_parts':
+      return { shot_number: null, music_id: job.musicId };
     case 'sound':
       return job.field
         ? {

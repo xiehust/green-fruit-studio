@@ -63,6 +63,7 @@
   --kind-image: #ffb454;
   --kind-breakdown: #f58ac0;
   --kind-image-prompt: #b79cff;
+  --kind-music: #45d3c2;
 
   /* 压在画面上的字和底，两种颜色下相同。 */
   --on-media: #fff;
@@ -131,6 +132,7 @@
   --kind-image: #c97a12;
   --kind-breakdown: #cf4a92;
   --kind-image-prompt: #7c5fd3;
+  --kind-music: #0f9485;
 
   --paid: #8a5300;
   --paid-hover: #744500;

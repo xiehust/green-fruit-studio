@@ -799,6 +799,12 @@ form.inspector-section > .save-bar {
   background: var(--kind-image-prompt);
 }
 
+.kind-song,
+.kind-score,
+.kind-song_parts {
+  background: var(--kind-music);
+}
+
 .kind-breakdown {
   background: var(--kind-breakdown);
 }
@@ -2088,7 +2094,9 @@ details.inspector-section[open] > summary {
 .provider-mark.sand_ai,
 .provider-mark.self_hosted_magi,
 .provider-mark.self_hosted_h3,
-.provider-mark.self_hosted_h3_image {
+.provider-mark.self_hosted_h3_image,
+.provider-mark.self_hosted_yue2,
+.provider-mark.self_hosted_stable_audio {
   background: var(--mark-sand-ai);
 }
 

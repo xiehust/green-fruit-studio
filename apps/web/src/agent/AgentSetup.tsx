@@ -1,3 +1,4 @@
+import type { MusicMakes } from '@green-fruit/shared';
 import { type ReactNode, useState } from 'react';
 import { Button } from '../ui/Button.tsx';
 import { Modal } from '../ui/Modal.tsx';
@@ -45,6 +46,23 @@ export function AgentCanAdapt() {
       <AgentCan say={say}>
         <strong>手上是小说？</strong>在 Claude Code 或 Codex 里说“{say}
         ”，把文件给它。它一集一集写好，你看过说可以，就存进来。
+      </AgentCan>
+    </div>
+  );
+}
+
+/** 不会写词，或者不想写英文的风格。 */
+export function AgentCanWriteSong({ makes }: { makes: MusicMakes }) {
+  const say =
+    makes === 'song'
+      ? '给我正在看的这部作品写一首歌的词，我看过说可以，再出几首'
+      : '给我正在看的这部作品出几段配乐，先问我要什么感觉';
+  return (
+    <div className="muted">
+      <AgentCan say={say}>
+        <strong>不用自己写{makes === 'song' ? '' : '英文'}：</strong>在 Claude Code 或 Codex 里说“
+        {say}
+        ”。{makes === 'song' ? '你点过头它才拿去唱。' : ''}
       </AgentCan>
     </div>
   );
