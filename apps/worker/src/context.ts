@@ -85,19 +85,19 @@ export async function persist<T>(
   }
 }
 
-/** 排队的时候，造型或地点删掉了，或者停用了：不再为它花钱。返回原因，照常时为 null。 */
+/** 排队的时候，造型或地点删掉了，或者停用了，或者这种图不再出了：不再为它花钱。返回原因，照常时为 null。 */
 export async function findRemoved(
   { db }: Pick<Context, 'db'>,
   {
     look_id: lookId,
     location_id: locationId,
-    scene_id: sceneId,
-    opening_shot_id: shotId,
     image_target: target,
-  }: Pick<JobRow, 'look_id' | 'location_id' | 'scene_id' | 'opening_shot_id' | 'image_target'>,
+  }: Pick<JobRow, 'look_id' | 'location_id' | 'image_target'>,
 ): Promise<string | null> {
-  if (target === 'plate') return sceneId ? null : '这一场已经删掉，没有提交';
-  if (target === 'opening') return shotId ? null : '镜头已经删掉，没有提交';
+  // 更新之前排着的。
+  if (target === 'plate' || target === 'opening') {
+    return '“舞台”去掉了，不再出空景和开场图，没有提交';
+  }
   if (!lookId && !locationId) return '造型或地点已经删掉，没有提交';
   const row = lookId
     ? await db

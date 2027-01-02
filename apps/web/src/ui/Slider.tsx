@@ -8,7 +8,6 @@ export function Slider({
   value,
   onChange,
   className,
-  min = 0,
   max = 1,
   step = 0.05,
   format = (current) => `${Math.round(current * 100)}%`,
@@ -19,7 +18,6 @@ export function Slider({
   value: number;
   onChange: (value: number) => void;
   className?: string;
-  min?: number;
   max?: number;
   /** 左右键每次动多少。 */
   step?: number;
@@ -32,7 +30,7 @@ export function Slider({
     <Base.Root
       className={classes('slider', className)}
       value={value}
-      min={min}
+      min={0}
       max={max}
       step={step}
       disabled={disabled || isLocked}

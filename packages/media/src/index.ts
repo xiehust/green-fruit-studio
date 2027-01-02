@@ -37,7 +37,6 @@ export { measureQuietness } from './quietness.ts';
 export { composeVoices, joinVoice } from './reference-voice.ts';
 export { composeSheet, type RawImage, type SheetRow, type SheetTile } from './sheet.ts';
 export { checkSpeech } from './speech-check.ts';
-export { composeStill } from './still.ts';
 export {
   type ByteRange,
   createDiskMediaStore,

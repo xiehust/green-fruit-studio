@@ -48,7 +48,6 @@ import {
   isOpeningWarning,
   isSoundNote,
   quoteLines,
-  readOpeningChanges,
   type SpeechQuote,
   summarizePending,
   type VideoQuote,
@@ -108,11 +107,10 @@ export async function planBatch(
     accesses.set(model, await checkVideoModel(db, runtime, model));
   }
 
-  const openingChanges = await readOpeningChanges(db, runtime, contents.values());
   const filmed = await readFilmed(db, contents);
 
   const planner = new Planner(options, runtime, {
-    ...{ openingChanges, filmed },
+    filmed,
     lines: new Map(lines.map((line) => [line.lineId, line])),
     stages,
     pending,
@@ -277,7 +275,6 @@ interface Unfinished {
 }
 interface Known {
   /** 选好的开场图之后变了什么，按镜头。 */
-  openingChanges: ReadonlyMap<string, string[]>;
   /** 已经照现在选的那张开场图拍过的段，拍好的里面有没有还没过期的。 */
   filmed: ReadonlyMap<string, 'fresh' | 'expired'>;
   workId: string;
@@ -524,7 +521,6 @@ class Planner {
       { ...content, videoMode: this.#options.mode ?? content.videoMode },
       {
         ...{ access, pending: summarizePending(pending) },
-        openingChanges: this.#known.openingChanges,
       },
     );
     const { preview, unfilled, unspoken } = quote;
@@ -591,9 +587,7 @@ class Planner {
         seconds,
         images,
         previz: previzOf(materials).previzId ? (content.snapshot.previz?.number ?? null) : null,
-        opening: preview.opening?.isUsed
-          ? { number: preview.opening.number, changes: preview.opening.changes }
-          : null,
+        opening: preview.opening?.isUsed ? { number: preview.opening.number } : null,
         candidates: this.#options.candidates,
         cents: offer.cents,
         lengthCents,

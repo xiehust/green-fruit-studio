@@ -15,8 +15,6 @@ export type DrawRequest =
       width: number;
       height: number;
       fine: boolean;
-      /** 只画人，别的透明，好放在空景上面。 */
-      isCutout?: boolean;
       camera?: Camera;
       extras?: readonly Extra[];
     };
@@ -33,20 +31,12 @@ const scope = self as unknown as {
 let track: Track | null = null;
 /** 每一种大小留一个，来回换时不用重新准备。 */
 const renderers = new Map<string, Renderer>();
-function rendererFor(
-  own: Track,
-  {
-    width,
-    height,
-    fine,
-    isCutout = false,
-  }: Omit<Exclude<DrawRequest, { open: ArrayBuffer }>, 'frame'>,
-): Renderer {
-  const key = `${width}x${height}${fine ? ' fine' : ''}${isCutout ? ' cutout' : ''}`;
+function rendererFor(own: Track, width: number, height: number, fine: boolean): Renderer {
+  const key = `${width}x${height}${fine ? ' fine' : ''}`;
   const known = renderers.get(key);
   if (known) return known;
   if (renderers.size >= 3) renderers.clear();
-  const renderer = createRenderer(own, { width, height, fine, isCutout });
+  const renderer = createRenderer(own, { width, height, fine });
   renderers.set(key, renderer);
   return renderer;
 }
@@ -60,9 +50,9 @@ scope.onmessage = ({ data }) => {
       return;
     }
     if (!track) return;
-    const { frame, width, height, camera, extras } = data;
+    const { frame, width, height, fine, camera, extras } = data;
     const from = performance.now();
-    const drawn = rendererFor(track, data).draw(frame, camera, extras);
+    const drawn = rendererFor(track, width, height, fine).draw(frame, camera, extras);
     const pixels = drawn.slice().buffer;
     const ms = performance.now() - from;
     scope.postMessage({ frame, pixels, width, height, ms }, [pixels]);

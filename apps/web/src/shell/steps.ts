@@ -4,15 +4,7 @@ import {
   timelineStateOf,
   type WorkSummary,
 } from '@green-fruit/shared';
-import {
-  Clapperboard,
-  FileText,
-  Film,
-  type LucideIcon,
-  Theater,
-  UsersRound,
-  Workflow,
-} from 'lucide-react';
+import { Clapperboard, FileText, Film, type LucideIcon, UsersRound, Workflow } from 'lucide-react';
 import {
   canvasPath,
   episodeShotsPath,
@@ -21,22 +13,16 @@ import {
   shotPagePath,
   voicesPath,
 } from '../links.ts';
-import type { LastStage } from '../stage/last-stage.ts';
-import { stageTarget } from '../stage/scenes.ts';
 
 export interface StepContext {
   workId: string;
   episodeId: string | null;
-  /** 在画布、舞台或分镜页正看着的镜头，来回时带过去。没有，或者就在要去的那一步时为 null。 */
+  /** 在画布或分镜页正看着的镜头，两边来回时带过去。没有，或者就在要去的那一步时为 null。 */
   shotId: string | null;
   summary: WorkSummary | null;
   /** 这一集的剧本。手工建的集没有，为 null。 */
   script: ScriptStep | null;
   progress: EpisodeProgress | null;
-  /** 成片页正选着的镜头。只有“舞台”跟着它，分镜照旧打开要处理的那个。 */
-  finalShotId: string | null;
-  /** 这一集上次看的是哪一场的舞台。 */
-  lastStage: LastStage | null;
 }
 
 /** 步骤名字后面的标记：做完了、还要处理，或者做到第几个。text 是给读屏软件和鼠标提示的说明。 */
@@ -111,29 +97,6 @@ export const STEPS: readonly Step[] = [
       return lacks.length === 0
         ? { kind: 'done', text: '都已定稿' }
         : { kind: 'todo', text: lacks.join('，') };
-    },
-  },
-  {
-    label: '舞台',
-    icon: Theater,
-    to: ({ workId, episodeId, shotId, finalShotId, progress, lastStage }) =>
-      episodeId
-        ? stageTarget({ episodeId, shotId: shotId ?? finalShotId, progress, last: lastStage })
-        : `/works/${workId}/episodes`,
-    owns: /^\/(episodes\/[^/]+\/stage|scenes)(\/|$)/,
-    locked: needsConfirm,
-    // 可以跳过，所以没有摆过只写个数，不写成还要处理。
-    mark: ({ progress }) => {
-      const scenes = (progress?.scenes ?? []).filter(({ hasPeople }) => hasPeople);
-      if (scenes.length === 0) return null;
-      const arranged = scenes.filter((scene) => scene.arranged).length;
-      return arranged === scenes.length
-        ? { kind: 'done', text: '每一场都摆过了' }
-        : {
-            kind: 'count',
-            text: `${arranged} / ${scenes.length}`,
-            note: `先摆站位、出开场图，镜头之间才接得上。${scenes.length} 场里摆过 ${arranged} 场。可以不摆，直接做分镜`,
-          };
     },
   },
   {

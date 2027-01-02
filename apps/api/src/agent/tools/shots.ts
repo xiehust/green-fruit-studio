@@ -35,7 +35,7 @@ import type { Call } from '../call.ts';
 import { readSpokenLines, type UndoDraft } from '../undo.ts';
 import { lineDeliveryInputSchema, toLineDelivery } from './delivery.ts';
 import { edit } from './edit.ts';
-import { skippedOpening } from './pictures.ts';
+import { skippedOpening } from './openings.ts';
 import {
   cut,
   describeChanges,
@@ -336,7 +336,9 @@ export const shotTools: Tool[] = [
       blocking: z
         .strictObject({ version: versionSchema.describe('segment 里的 version'), text: z.string() })
         .optional()
-        .describe('这一段开头谁在左、谁在右、朝向和间距'),
+        .describe(
+          '这一段开头谁在左、谁在右、朝向和间距。写了 english 的不用填，填了 english 要重写',
+        ),
     }),
     destructive: true,
     run: async ({ call, quote }, { shotId, version, blocking, lines, english, ...rest }) => {

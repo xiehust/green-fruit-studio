@@ -3,18 +3,15 @@ import {
   IMAGE_PURPOSE_LABELS,
   IMAGE_PURPOSES,
   type ImageGeneration,
-  PLATE_SIDES,
   PURPOSES_OF_TARGET,
   type Reference,
   type Shot,
   type ShotJobs,
-  type Stage,
 } from '@green-fruit/shared';
 import { z } from 'zod';
 import { numbered, requireNumber } from '../../candidate-numbers.ts';
 import { ApiError } from '../../errors.ts';
 import type { UndoDraft } from '../undo.ts';
-import { pickPicture, viewPictures, viewPlates } from './pictures.ts';
 import { cut, readTool, TAGGED, type Tool, writeTool } from './tool.ts';
 
 const NUMBER = '网页上的编号，要和 jobId 对得上';
@@ -49,11 +46,9 @@ export const candidateTools: Tool[] = [
     name: 'view_candidates',
     title: '看候选的画面',
     description:
-      '把定稿和几个候选拼成一张图给你看，每一格上面写着是第几个：填 shotId 看镜头的视频候选，每个取几帧；填 lookId 或 locationId 看出好的图；填 sceneId 看这一场的开场图，numbers 写镜头的编号；再填 plate 就看那一面空景的候选，numbers 写候选的编号。对照定稿看脸、头发、衣服、人数、左右和手，再说哪里不像，推荐一个。和主人说时用格子里写的编号，网页上也是它。你可能看错，要告诉主人自己再看一眼。',
+      '把定稿和几个候选拼成一张图给你看，每一格上面写着是第几个：填 shotId 看镜头的视频候选，每个取几帧；填 lookId 或 locationId 看出好的图。对照定稿看脸、头发、衣服、人数、左右和手，再说哪里不像，推荐一个。和主人说时用格子里写的编号，网页上也是它。你可能看错，要告诉主人自己再看一眼。',
     input: z.strictObject({
       shotId: z.uuid().optional(),
-      sceneId: z.uuid().optional(),
-      plate: z.enum(PLATE_SIDES).optional(),
       ...oneOf,
       numbers: z
         .array(z.int().positive())
@@ -62,10 +57,7 @@ export const candidateTools: Tool[] = [
         .optional()
         .describe('看哪几个，填编号；不填就看最新的'),
     }),
-    run: async ({ call }, { shotId, sceneId, plate, numbers, ...reference }) => {
-      if (sceneId && plate) return viewPlates(call, sceneId, plate, numbers);
-      if (plate) throw new ApiError(400, 'invalid_input', '看空景要连 sceneId 一起填');
-      if (sceneId) return viewPictures(call, sceneId, numbers);
+    run: async ({ call }, { shotId, numbers, ...reference }) => {
       const base = shotId ? `/api/shots/${shotId}` : urlOf(reference);
       const query = numbers ? `?numbers=${numbers.join(',')}` : '';
       const { rows, notes, ...image } = await call<ContactSheet>(
@@ -200,7 +192,7 @@ export const candidateTools: Tool[] = [
     name: 'choose_candidate',
     title: '选用候选',
     description:
-      '主人看过候选、说用哪个之后才能调用。一次可以选很多个，一起成功或者一起不选。videos 选视频，lines 选配音，pictures 选开场图和空景，填 sceneId 和镜头编号 shot，或者 plate；jobId 和 number 都填 null 是取消选用。候选因为内容改过而可能过期，主人说不影响、继续用的，写进 keep。',
+      '主人看过候选、说用哪个之后才能调用。一次可以选很多个，一起成功或者一起不选。videos 选视频，lines 选配音；jobId 和 number 都填 null 是取消选用。候选因为内容改过而可能过期，主人说不影响、继续用的，写进 keep。',
     input: z.strictObject({
       videos: z
         .array(z.strictObject({ shotId: z.uuid(), ...choice }))
@@ -210,17 +202,6 @@ export const candidateTools: Tool[] = [
         .array(z.strictObject({ shotId: z.uuid(), lineId: z.uuid(), ...choice }))
         .max(100)
         .default([]),
-      pictures: z
-        .array(
-          z.strictObject({
-            sceneId: z.uuid(),
-            shot: z.int().positive().optional(),
-            plate: z.enum(PLATE_SIDES).optional(),
-            ...choice,
-          }),
-        )
-        .max(100)
-        .default([]),
       keep: z
         .array(z.strictObject({ shotId: z.uuid(), jobId: z.uuid() }))
         .max(100)
@@ -228,7 +209,7 @@ export const candidateTools: Tool[] = [
     }),
     needsQuote: true,
     destructive: true,
-    run: async ({ call }, { videos, lines, pictures, keep }) => {
+    run: async ({ call }, { videos, lines, keep }) => {
       const undo: UndoDraft[] = [];
       const said: string[] = [];
       let last: Shot | null = null;
@@ -264,14 +245,6 @@ export const candidateTools: Tool[] = [
           `${jobId ? '选用了' : '取消选用'}“${cut(text, 15)}”的配音${jobId ? `候选 ${number}` : ''}`,
         );
       }
-      let stage: Stage | null = null;
-      for (const wish of pictures) {
-        const picked = await pickPicture(call, wish);
-        if (!picked) continue;
-        stage = picked.stage;
-        undo.push(picked.undo);
-        said.push(picked.said);
-      }
       for (const { shotId, jobId } of keep) {
         const { shot, jobs } = await read(shotId);
         const found =
@@ -287,18 +260,11 @@ export const candidateTools: Tool[] = [
       }
       if (said.length === 0) throw new ApiError(409, 'not_ready', '本来就是这样，没有要改的');
       const shot = last as Shot | null;
-      const own = stage as Stage | null;
       return {
-        text: `记下了。${keep.length > 0 ? '“继续用”不能改回去。' : ''}${
-          shot || !own
-            ? '用 read_episode 看还有哪些镜头等着选。'
-            : pictures.some(({ jobId, shot: number }) => jobId && number !== undefined)
-              ? '主人自己在网页上拍这几个镜头时，会从那张图开始。你提交时照旧不用它，他点名要这样拍，才填 fromOpenings: true。'
-              : ''
-        }`,
+        text: `记下了。${keep.length > 0 ? '“继续用”不能改回去。' : ''}用 read_episode 看还有哪些镜头等着选。`,
         activity: {
-          workId: shot?.work.id ?? own?.workId ?? null,
-          episodeId: shot?.episode.id ?? own?.episodeId ?? null,
+          workId: shot?.work.id ?? null,
+          episodeId: shot?.episode.id ?? null,
           summary:
             said.length > 4
               ? `${said.slice(0, 4).join('；')}等 ${said.length} 处`
@@ -307,9 +273,7 @@ export const candidateTools: Tool[] = [
             ? said.length === 1
               ? { target: { page: 'shot', shotId: shot.id } }
               : { target: { page: 'episode', episodeId: shot.episode.id } }
-            : own
-              ? { target: { page: 'stage', id: own.sceneId } }
-              : {}),
+            : {}),
           ...(undo.length > 0 ? { undo } : {}),
         },
       };

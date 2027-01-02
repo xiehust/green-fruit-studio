@@ -1,21 +1,14 @@
 import { createHash } from 'node:crypto';
 import type { Database } from '@green-fruit/db';
-import type {
-  Breakdown,
-  Character,
-  ImagePurpose,
-  PlateSide,
-  ScenePictures,
-  ShotJobs,
-} from '@green-fruit/shared';
+import type { Breakdown, Character, ImagePurpose, PlateSide, ShotJobs } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
 import { violatesForeignKey } from '../database-errors.ts';
 import { ApiError } from '../errors.ts';
 import { readPickedSheet } from '../image-generation.ts';
+import { countPictures } from '../old-pictures.ts';
 import { OWNER_COLUMNS } from '../references.ts';
 import { previewRegroup } from '../regroup.ts';
 import { lockReference, placeImage } from '../routes/references.ts';
-import { countPictures } from '../scene-pictures.ts';
 import type { Call } from './call.ts';
 
 /** 能把修改改回去的几张表，也是接口地址里的那一段。 */
@@ -50,8 +43,8 @@ const LABELS: Record<Editable, string> = {
  * - place：图位里换回原来的图，before 为 null 就是拿掉。
  * - final：成片的几项设置换回原来的，现在必须还是 agent 写完的那一次保存。和 edit 一样，保存编号也用原来的。
  * - previz：白模换回之前的一版，before 为 null 就是去掉。现在必须还是 agent 存的那一版。
- * - pick：空景和开场图选的是哪一张。
- * - stage：一场的舞台换回原来的，现在必须还是 agent 写完的那一次保存。它顺带写的开场站位，另外用 edit 改回去。
+ * - pick：空景和开场图选的是哪一张。现在不再有新的，以前记下的照样能改回去。
+ * - stage：以前摆的舞台。舞台去掉了（ADR 0037），存着的不再用，所以没有什么要换；它顺带写的开场站位另外用 edit 改回去。
  * - withdraw：撤回定稿，用它生成过的不行。
  * - archive：归档换回原来的样子，archived 是原来归档了没有。之后已经是那样了，就不用再做。
  */
@@ -219,10 +212,9 @@ export async function applyUndo(
         await undoFinal(db, call, step);
         break;
       case 'pick':
-        await undoPick(call, step);
+        await undoPick(db, step, userId);
         break;
       case 'stage':
-        await undoStage(db, call, step);
         break;
       case 'withdraw':
         await withdraw(db, step, userId);
@@ -258,7 +250,7 @@ export async function applyUndo(
 /** 还没有配过的，保存编号用集自己的（readFinalCut）。agent 改了又全部改回去的，也回到它，不算配过。 */
 const IS_CUT = sql<boolean>`save_id <> episode_id`;
 
-/** 同样，没有摆过的舞台，编号是场自己的（scene-stages.ts）。 */
+/** 同样，以前没有摆过的舞台，编号是场自己的。 */
 const IS_STAGED = sql<boolean>`stages.save_id <> stages.scene_id`;
 
 /** 新建的为什么不能删。成片页离得远，主人不一定想得到是那里，所以写明。 */
@@ -354,45 +346,35 @@ async function undoFinal(
   });
 }
 
-/** 空景和开场图换回原来选的那张。之后又选过别的就不动。 */
+/** 空景和开场图换回原来选的那张，照那一次选的时候记。之后又选过别的就不动。 */
 async function undoPick(
-  call: Call,
+  db: Kysely<Database>,
   { sceneId, item, jobId, before, choiceId }: Step<'pick'>,
+  userId: string,
 ): Promise<void> {
-  const url = `/api/scenes/${sceneId}/pictures`;
-  const { plates, openings } = await call<ScenePictures>('GET', url);
-  const now =
-    item.kind === 'plate'
-      ? plates.find(({ side }) => side === item.side)
-      : openings.find(({ shotId }) => shotId === item.shotId);
-  if (!now || now.chosen !== jobId) {
+  const owner =
+    item.kind === 'plate' ? { scene_id: sceneId, side: item.side } : { shot_id: item.shotId };
+  const choices = db
+    .selectFrom('picture_choices')
+    .select(['work_id', 'job_id', 'basis'])
+    .where((eb) => eb.and(owner));
+  const now = await choices
+    .orderBy('created_at', 'desc')
+    .orderBy('id', 'desc')
+    .limit(1)
+    .executeTakeFirst();
+  if (!now || now.job_id !== jobId) {
     throw new ApiError(409, 'version_conflict', '之后又选过别的图，没有改回去');
   }
-  await call('POST', `${url}/choice`, {
-    ...{ ...item, jobId: before, replaces: now.choiceId },
-    ...(before && choiceId ? { restores: choiceId } : {}),
-  });
-}
-
-async function undoStage(
-  db: Kysely<Database>,
-  call: Call,
-  { sceneId, saveId, before, beforeSaveId }: Step<'stage'>,
-): Promise<void> {
-  const now = await db
-    .selectFrom('stages')
-    .select(['version', 'save_id'])
-    .where('scene_id', '=', sceneId)
-    .executeTakeFirst();
-  if (now?.save_id !== saveId) {
-    throw new ApiError(409, 'version_conflict', '这一场的舞台之后又摆过了，没有改回去');
-  }
-  await call('PATCH', `/api/scenes/${sceneId}/stage`, {
-    ...{ version: now.version, saveId: beforeSaveId, restores: before },
-  }).catch((error) => {
-    if (!(error instanceof ApiError)) throw error;
-    throw new ApiError(409, 'version_conflict', `没有改回去：${error.message}`);
-  });
+  const old =
+    before && choiceId ? await choices.where('id', '=', choiceId).executeTakeFirst() : undefined;
+  await db
+    .insertInto('picture_choices')
+    .values({
+      ...{ ...owner, work_id: now.work_id, job_id: before, chosen_by: userId },
+      basis: old?.basis ? JSON.stringify(old.basis) : null,
+    })
+    .execute();
 }
 
 /** 排在它前面的是哪一个。最前面的为 null，已经不在了的为 undefined。 */
@@ -734,7 +716,7 @@ async function readState(db: Kysely<Database>, what: Creatable, id: string) {
         row.segment_id,
         ...earlier.map((one) => one.id),
       ]);
-      // 主人在舞台上给它摆过机位。没有的不写，以前存下的才对得上。
+      // 主人以前在舞台上给它摆过机位。没有的不写，以前存下的才对得上。
       const staged = await db
         .selectFrom('stages')
         .select('save_id')

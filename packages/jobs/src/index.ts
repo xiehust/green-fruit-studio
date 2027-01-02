@@ -31,7 +31,6 @@ export {
   addAgentBreakdown,
   addRecording,
   confirmHeldJobs,
-  type ImageOwner,
   type NewBreakdownJob,
   type NewImageJob,
   type NewJob,

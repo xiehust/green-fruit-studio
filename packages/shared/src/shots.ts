@@ -253,6 +253,12 @@ export interface Shot extends ShotContent, Versioned {
 export type ShotLink = Pick<Shot, 'id' | 'number'>;
 
 /** 生成段：一次视频请求覆盖的连续镜头。每个镜头都属于一个生成段，新建时各自一段。 */
+/** 一场在哪一集、第一个镜头是哪一个。还没有镜头时为 null。 */
+export interface ScenePlace {
+  episodeId: string;
+  shotId: string | null;
+}
+
 export interface Segment extends Versioned {
   id: string;
   blocking: string;
@@ -405,6 +411,23 @@ export interface UnrecordedLine {
   shotId: string;
   shotNumber: number;
   text: string;
+}
+
+/**
+ * 现在拍的话，开场谁站哪里靠什么告诉视频模型：
+ * - opening：从选好的开场图开始拍，照那张图。
+ * - previz：照着白模拍。
+ * - text：“开场站位”那句话写进提示词。
+ * - textAndEnglish：那句话和英文的拍摄说明都发。
+ * - english：写了“开场站位”，可是这一次的提示词只能有英文，那句话不发，照英文的拍摄说明。
+ * - englishOnly：“开场站位”是空的，照英文的拍摄说明。不能劝人去填：填了英文就对不上，不拿去拍了。
+ * - empty：“开场站位”是空的，也没有用上英文，什么都没有告诉它。
+ */
+export type StandingSource =
+  'opening' | 'previz' | 'text' | 'textAndEnglish' | 'english' | 'englishOnly' | 'empty';
+/** 打开一个镜头时看到的，多一项站位靠什么告诉模型。 */
+export interface OpenedSegmentPreview extends SegmentPreview {
+  standing: StandingSource;
 }
 
 export interface SegmentPreview {

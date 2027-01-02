@@ -151,7 +151,7 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
     });
   }
 
-  /** 只有照开场图拍的才看。图是照定稿和舞台画的，那些变了由开场图自己说，这里只看换没换。 */
+  /** 只有照开场图拍的才看。图是以前照定稿画好的，这里只看换没换。 */
   function compareOpening() {
     const [was, is] = [a.opening, b.opening];
     if (!was || was.mediaId === is?.mediaId) return;

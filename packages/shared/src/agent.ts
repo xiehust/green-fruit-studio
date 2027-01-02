@@ -77,14 +77,13 @@ export const agentTargetSchema = z.discriminatedUnion('page', [
   z.strictObject({ page: z.literal('episode'), episodeId: z.uuid(), shotId: z.uuid().optional() }),
   z.strictObject({ page: z.literal('shot'), shotId: z.uuid() }),
   z.strictObject({ page: z.literal('previz'), shotId: z.uuid() }),
-  /** id 是哪一场。 */
-  z.strictObject({ page: z.literal('stage'), id: z.uuid() }),
   z.strictObject({ page: z.literal('final'), episodeId: z.uuid() }),
   z.strictObject({ page: z.literal('jobs'), workId: z.uuid() }),
   /** 等主人批准的一份。 */
   z.strictObject({ page: z.literal('approval'), id: z.uuid() }),
 ]);
-export type AgentTarget = z.infer<typeof agentTargetSchema>;
+/** stage 是以前记下的一场的舞台，id 是哪一场。舞台去掉了（ADR 0037），点了到那一场的分镜。 */
+export type AgentTarget = z.infer<typeof agentTargetSchema> | { page: 'stage'; id: string };
 
 /** agent 做的一步。 */
 export interface AgentActivity {

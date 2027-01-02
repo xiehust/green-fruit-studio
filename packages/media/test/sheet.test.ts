@@ -24,7 +24,7 @@ const sizeOf = async (sheet: Buffer) => {
 
 test('每一格上面都写着自己是第几张，一点画面都不挡；字不一样，画出来就不一样', async () => {
   const image = await plain(256, 448);
-  const labels = ['镜头 1 · 站位图', '镜头 1 · 第 1 张', '镜头 1 · 第 2 张'];
+  const labels = ['镜头 1 · 第 0 张', '镜头 1 · 第 1 张', '镜头 1 · 第 2 张'];
   const tiles = labels.map((label) => ({ image, label }));
   const sheet = await composeSheet([
     { tiles, height: 448 },

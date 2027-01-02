@@ -4,8 +4,8 @@ import {
   type Character,
   isPaused,
   type Job,
+  type OpenedSegmentPreview,
   type Segment,
-  type SegmentPreview,
   type Shot,
   type ShotJobs,
   type ShotTab,
@@ -81,7 +81,7 @@ interface ShotContext {
   unsaved: boolean;
   /** 任务、报价和模型列表。没有读到的是 null，画面和台词照样能改，要用到它的地方显示 NotRead。 */
   jobs: ShotJobs | null;
-  preview: SegmentPreview | null;
+  preview: OpenedSegmentPreview | null;
   models: VideoModelOption[] | null;
   /** 正在进行的视频任务，好了会多一个候选。停着的不在里面。 */
   running: readonly Job[];

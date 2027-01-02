@@ -414,41 +414,17 @@ test('从“分镜”进来直接打开要处理的；一集还没有场和镜�
   await expect(page.getByText('还没有场。在左边点“新建一场”')).toBeVisible();
 });
 
-test('开场站位：拖动和方向键都会写成文字，存下来还能读回图上；自己写的可以改回去', async ({
-  page,
-}) => {
+test('开场站位：一句普通的文字，写好存下来；旁边写明拍的时候发不发', async ({ page }) => {
   await openReadyShot(page, { name: '站位' });
   await page.getByText('开场站位（可以留空').click();
   const text = page.getByLabel('开场站位', { exact: true });
-  const person = page.getByRole('slider', { name: '阿栀的位置' });
-  await person.focus();
-  await page.keyboard.press('ArrowLeft');
-  await expect(text).toHaveValue('阿栀在左侧，面向镜头。');
-  await page.keyboard.press('ArrowUp');
-  await page.keyboard.press('Enter');
-  await expect(text).toHaveValue('阿栀在左侧靠后，背对镜头。');
-  const stage = page.locator('.blocking-stage');
-  await stage.scrollIntoViewIfNeeded();
-  const box = await stage.boundingBox();
-  const from = await person.boundingBox();
-  if (!box || !from) throw new Error('没有显示');
-  await page.mouse.move(from.x + from.width / 2, from.y + 15);
-  await page.mouse.down();
-  await page.mouse.move(box.x + box.width * 0.86, box.y + box.height * 0.6, { steps: 6 });
-  await page.mouse.up();
-  await expect(text).toHaveValue('阿栀在最右边，背对镜头。');
   const form = page.locator('form').filter({ has: text });
+  await expect(form).toContainText('可以留空，谁站哪里由模型自己定');
+  await text.fill('阿栀靠着柱子');
   await form.getByRole('button', { name: '保存' }).click();
   await expect(form.getByRole('status')).toHaveText('已保存');
+  await expect(form).toContainText('拍的时候，这句话会发给模型');
   await page.reload();
-  await expect(person).toHaveAttribute('aria-valuetext', '最右边，背对镜头');
-
-  await text.fill('阿栀靠着柱子');
-  await expect(page.getByText('现在的站位是自己写的')).toBeVisible();
-  await person.focus();
-  await page.keyboard.press('ArrowRight');
-  await expect(text).toHaveValue('阿栀在右侧，面向镜头。');
-  await page.getByRole('button', { name: '改回自己写的' }).click();
   await expect(text).toHaveValue('阿栀靠着柱子');
 });
 

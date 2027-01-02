@@ -164,7 +164,7 @@ test('没有选开场图的照原来的办法，带着定稿的图', () => {
   expect(request.materials.some((one) => one.kind === 'image' && one.opening)).toBe(false);
 });
 
-test('开场图里比舞台上多画了人：拍的时候也照图里的人数，不会写成只有一个人', () => {
+test('开场图里另外多画了人：拍的时候也照图里的人数，不会写成只有一个人', () => {
   const write = (own: Partial<FilmedOpening>) =>
     H3.prepare(
       silent({

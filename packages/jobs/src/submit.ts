@@ -13,7 +13,6 @@ import {
   agentName,
   type BreakdownContent,
   type ImageTarget,
-  type PictureTarget,
   type ReferenceKind,
   spentCents,
   type VideoMode,
@@ -60,15 +59,10 @@ export interface NewBreakdownJob extends JobBase {
   textModelId: string | null;
   input: BreakdownInput;
 }
-/** 为谁出图：造型、地点，或者给一场出空景、给一个镜头出开场图。 */
-export interface ImageOwner {
-  kind: ReferenceKind | 'scene' | 'opening';
-  id: string;
-}
 export interface NewImageJob extends JobBase {
   kind: 'image';
-  reference: ImageOwner;
-  target: ImageTarget | PictureTarget;
+  reference: { kind: ReferenceKind; id: string };
+  target: ImageTarget;
   /** 报价时看过哪些出图任务，见 readSeenImages。锁住作品之后再核对，免得旧页面又花一次。 */
   seen: readonly string[];
   input: ImageInput;
@@ -357,7 +351,9 @@ function columnsOf(job: NewJob) {
       };
   }
 }
-const ownerColumns = ({ kind, id }: ImageOwner) => ({ [IMAGE_OWNER_COLUMNS[kind]]: id });
+const ownerColumns = ({ kind, id }: NewImageJob['reference']) => ({
+  [IMAGE_OWNER_COLUMNS[kind]]: id,
+});
 
 /**
  * 主人看过之后，让余额不足停下的几个接着交，按现在的价格重新占用。交的仍是提交时的那份内容。

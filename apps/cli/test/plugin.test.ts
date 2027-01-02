@@ -79,7 +79,7 @@ test('主人定的禁止项写在最显眼的地方：不给镜头画开场图�
   expect(body.split('\n## ')[0]).toMatch(/\*\*禁止：用图片模型给镜头画开场图，从开场图开始拍/);
   const shots = texts['shots.md'] ?? '';
   expect(shots.split('\n## ')[1]).toMatch(/^禁止：画开场图/);
-  for (const file of ['stage.md', 'spending.md', 'settings.md']) {
+  for (const file of ['spending.md', 'settings.md']) {
     expect(texts[file], file).toMatch(/禁止.*开场图|开场图.*禁止/);
   }
   const examples = [...shots.matchAll(/```text\n([\s\S]*?)\n```/g)].map(([, text = '']) => text);

@@ -6,7 +6,6 @@ import {
   type StyleType,
 } from '@green-fruit/shared';
 import { identitiesOf } from './names.ts';
-import { placeOf } from './opening-prompt.ts';
 import { viewsInEnglish } from './previz-words.ts';
 import type { ScheduledLine, ScheduledShot } from './schedule.ts';
 import {
@@ -467,7 +466,7 @@ function writeFromOpening({ segment, timeline, opening, isSpoken }: OpeningConte
     ...{ isSeen: (id: string) => seen.includes(id), own: labeled },
   });
   const count = opening.people.length;
-  // 图里比舞台上多画了几个人。多的是谁只有图里看得出来。
+  // 图里另外多画了几个人。多的是谁只有图里看得出来。
   const total = Math.max(count, opening.peopleCount ?? 0);
   const others = total - count;
   const orientation = segment.aspectRatio === '9:16' ? 'vertical' : 'horizontal';
@@ -550,6 +549,13 @@ function writeFromOpening({ segment, timeline, opening, isSpoken }: OpeningConte
   ].join('\n');
 }
 
+const ORDER = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth'];
+/** 从左边数第几个。接在前面的话后面写，只有一个人时是空的。 */
+function placeOf(index: number, count: number): string {
+  if (count === 1) return '';
+  if (count === 2) return index === 0 ? ' on the left' : ' on the right';
+  return `, ${ORDER[index] ?? `number ${index + 1}`} from the left`;
+}
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 /** 补上英文的句号。 */
 const end = (text: string) => (/[.!?]["”)]?$/.test(text) ? text : `${text}.`);

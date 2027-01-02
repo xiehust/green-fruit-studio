@@ -1,7 +1,6 @@
 export {
   drawFrames,
   drawSheet,
-  drawStills,
   makePreviz,
   PrevizCodeError,
   TooBusyError,
