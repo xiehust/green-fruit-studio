@@ -8,9 +8,9 @@
 
 ## 成片展示
 
-| [![《晚一点熄灯》的封面：空剧场的舞台上，歌手站在话筒前](docs/images/film-mv.webp)](https://xhslink.com/o/2X1TvbXRcXZ) | [![《逐云》的封面：云海上的片名](docs/images/film-zhuyun.webp)](https://xhslink.com/o/AO9SUHotCGu) |
-| --- | --- |
-| **[《晚一点熄灯》](https://xhslink.com/o/2X1TvbXRcXZ)**<br>AI 生成 MV。作曲、演唱 YuE 2，视频 MiniMax H3 | **[《逐云》](https://xhslink.com/o/AO9SUHotCGu)**<br>AI 生成仙侠追逐预告片。视频 MiniMax H3，BGM Stable Audio 3 |
+| [![《晚一点熄灯》的封面：空剧场的舞台上，歌手站在话筒前](docs/images/film-mv.webp)](https://xhslink.com/o/2X1TvbXRcXZ) | [![《逐云》的封面：云海上的片名](docs/images/film-zhuyun.webp)](https://xhslink.com/o/AO9SUHotCGu)              |
+| ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| **[《晚一点熄灯》](https://xhslink.com/o/2X1TvbXRcXZ)**<br>AI 生成 MV。作曲、演唱 YuE 2，视频 MiniMax H3               | **[《逐云》](https://xhslink.com/o/AO9SUHotCGu)**<br>AI 生成仙侠追逐预告片。视频 MiniMax H3，BGM Stable Audio 3 |
 
 ## 装起来，说第一句话
 
@@ -94,34 +94,36 @@ codex plugin add green-fruit@green-fruit
 
 **官方接口，收费**，钱付给供应商：
 
-| 模型 | 做什么 | 大约多少钱 | 真的试过没有 |
-| --- | --- | --- | --- |
-| [MiniMax](https://platform.minimax.cn) | 配音、出图 | 配音一集 300 字约 0.2 元，出图一张约 0.2 元 | 国内站试过；国际站没有。它的视频接口还没有接 |
-| [Sand.ai](https://platform.sandai.cn) MAGI-2 | 视频 | 每秒 0.3 元（批量，最晚 72 小时）或 0.5 元（实时） | 只试过一条 5 秒的 |
-| Sand.ai MAGI-2.5 | 视频 | 同上，带白模时白模另收 | 还没有 |
-| 语言模型 | 在网页上拆剧本；让 agent 拆就不用接 | 按你接的那一家 | 接 OpenAI 兼容、Anthropic Messages 和 Amazon Bedrock |
+| 模型                                         | 做什么                              | 大约多少钱                                         | 真的试过没有                                         |
+| -------------------------------------------- | ----------------------------------- | -------------------------------------------------- | ---------------------------------------------------- |
+| [MiniMax](https://platform.minimax.cn)       | 配音、出图                          | 配音一集 300 字约 0.2 元，出图一张约 0.2 元        | 国内站试过；国际站没有。它的视频接口还没有接         |
+| [Sand.ai](https://platform.sandai.cn) MAGI-2 | 视频                                | 每秒 0.3 元（批量，最晚 72 小时）或 0.5 元（实时） | 只试过一条 5 秒的                                    |
+| Sand.ai MAGI-2.5                             | 视频                                | 同上，带白模时白模另收                             | 还没有                                               |
+| 语言模型                                     | 在网页上拆剧本；让 agent 拆就不用接 | 按你接的那一家                                     | 接 OpenAI 兼容、Anthropic Messages 和 Amazon Bedrock |
+
+两家各按自己的协议：MiniMax 国内站要求在中国大陆境内使用；Sand.ai 付费生成的视频可以商用，但是不能把服务转给别人用。都以官方现在的条款为准。
 
 **自己部署，studio 不收费**，机器的钱按你自己的开机时间算。[deploy](deploy) 里有在 AWS 上开机的脚本：
 
-| 模型 | 做什么 | 许可的限制，以原文为准 |
-| --- | --- | --- |
-| [MiniMax H3](deploy/minimax-h3/README.md) | 视频（快的草稿和慢的定稿）、现场声、重说台词 | 不授权在美国、欧盟、英国和韩国使用，生成的内容也是；[商用另有条件](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE) |
-| [MiniMax H3-Image](deploy/minimax-h3/README.md) | 出图 | [同上](https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/blob/main/LICENSE) |
-| [MAGI-2](deploy/magi2-b200/README.md) | 视频 | [只限非商用](https://github.com/SandAI-org/MAGI-2/blob/main/LICENSE)，生成的视频也受限制 |
-| [YuE2](deploy/yue2/README.md#许可) | 带人声的歌 | 非商用；个人创作者例外，做的歌可以发布、可以卖。公司要另外谈 |
-| [Stable Audio 3](deploy/music/README.md#许可) | 没有人声的配乐 | 非商用可以；商用先登记，年收入超过 100 万美元的另外买 |
+| 模型                                            | 做什么                                       | 许可的限制，以原文为准                                                                                                            |
+| ----------------------------------------------- | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| [MiniMax H3](deploy/minimax-h3/README.md)       | 视频（快的草稿和慢的定稿）、现场声、重说台词 | 不授权在美国、欧盟、英国和韩国使用，生成的内容也是；[商用另有条件](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE) |
+| [MiniMax H3-Image](deploy/minimax-h3/README.md) | 出图                                         | [同上](https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/blob/main/LICENSE)                                                       |
+| [MAGI-2](deploy/magi2-b200/README.md)           | 视频                                         | [只限非商用](https://github.com/SandAI-org/MAGI-2/blob/main/LICENSE)，生成的视频也受限制                                          |
+| [YuE2](deploy/yue2/README.md#许可)              | 带人声的歌                                   | 非商用；个人创作者例外，做的歌可以发布、可以卖。公司要另外谈                                                                      |
+| [Stable Audio 3](deploy/music/README.md#许可)   | 没有人声的配乐                               | 非商用可以；商用先登记，年收入超过 100 万美元的另外买                                                                             |
 
 这五个都在真的机器上跑过，试到哪里见[接真实模型的清单](docs/real-models.md)。
 
 ## 还想知道的
 
-| | |
-| --- | --- |
-| 数据在哪里 | 全在这台电脑的 `~/.green-fruit` 里，网页只有这台电脑自己能打开。生成时，用到的文字、图片和录音会发给你选的那家模型 |
-| 更新、备份、换电脑 | `gfs update`（会先自动备份）、`gfs backup`、`gfs move`，都在 `~/.green-fruit/bin` 里，见[说明](docs/install.md#更新) |
-| 怎样卸掉 | 先 `~/.green-fruit/bin/gfs stop`，再删掉 `~/.green-fruit`。**作品也在里面**。装过插件的，先照[说明](docs/install.md#卸掉)去掉插件 |
-| 出错怎么办 | 见[安装和使用](docs/install.md)，或者到 [Issues](https://github.com/xiehust/green-fruit-studio/issues) 告诉我们。现在还是测试版 |
-| 改代码 | [从代码启动和开发](docs/development.md)，用词见 [GLOSSARY.md](GLOSSARY.md)，设计见 [docs/design.md](docs/design.md) |
+| 想知道的           | 简单说                                                                                                                            |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| 数据在哪里         | 全在这台电脑的 `~/.green-fruit` 里，网页只有这台电脑自己能打开。生成时，用到的文字、图片和录音会发给你选的那家模型                |
+| 更新、备份、换电脑 | `gfs update`（会先自动备份）、`gfs backup`、`gfs move`，都在 `~/.green-fruit/bin` 里，见[说明](docs/install.md#更新)              |
+| 怎样卸掉           | 先 `~/.green-fruit/bin/gfs stop`，再删掉 `~/.green-fruit`。**作品也在里面**。装过插件的，先照[说明](docs/install.md#卸掉)去掉插件 |
+| 出错怎么办         | 见[安装和使用](docs/install.md)，或者到 [Issues](https://github.com/xiehust/green-fruit-studio/issues) 告诉我们。现在还是测试版   |
+| 改代码             | [从代码启动和开发](docs/development.md)，用词见 [GLOSSARY.md](GLOSSARY.md)，设计见 [docs/design.md](docs/design.md)               |
 
 ## 接下来
 

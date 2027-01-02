@@ -133,7 +133,7 @@ try {
     },
     {
       ...{ name: 'approval', path: `/approvals/${approvalId}`, ready: '批准之前什么都不会提交' },
-      size: [1180, 640],
+      size: [1180, 612],
     },
     { name: 'models', path: '/models/video', ready: '视频供应商和模型' },
   );
