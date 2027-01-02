@@ -163,9 +163,9 @@ class ScriptTest(unittest.TestCase):
         status, said = self.run_script("up.sh")
         self.assertEqual(status, 0, said)
         self.assertIn("prepare.sh adds it", said)
-        self.assertIn('[ -z "" ]', self.boot())
+        self.assertIn('pack="";', self.boot())
         self.start()
-        self.assertRegex(self.boot(), r'\[ -z "env/listen-\w+\.tar\.zst" \]')
+        self.assertRegex(self.boot(), r'pack="env/listen-\w+\.tar\.zst";')
         sent = [call[-1].rsplit("/", 1)[-1] for call in self.calls("s3", "cp")]
         self.assertEqual(sent, ["server.py", "score.py", "ears.py", "listen.py"])
 

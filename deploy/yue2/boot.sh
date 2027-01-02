@@ -19,7 +19,7 @@ aws configure set default.s3.preferred_transfer_client crt
 for one in server.py score.py ears.py listen.py; do aws s3 cp --only-show-errors s3://@BUCKET@/boot/$one $D/$one || exit 1; done
 (set -o pipefail; aws s3 cp --only-show-errors s3://@BUCKET@/@ENV@ - | zstd -dc | tar -C $D/env -xf -) & env=$!
 # Listening is an extra: without it the machine still sings
-listen=; [ -z "@LISTEN@" ] || { mkdir -p $D/listen; (set -o pipefail; aws s3 cp --only-show-errors s3://@BUCKET@/@LISTEN@ - | zstd -dc | tar -C $D/listen -xf - || rm -rf $D/listen) & listen=$!; }
+listen=; pack="@LISTEN@"; [ -z "$pack" ] || { mkdir -p $D/listen; (set -o pipefail; aws s3 cp --only-show-errors "s3://@BUCKET@/$pack" - | zstd -dc | tar -C $D/listen -xf - || rm -rf $D/listen) & listen=$!; }
 aws s3 cp --only-show-errors --recursive s3://@BUCKET@/@MODELS@/ $D/models/ || exit 1
 say MODEL
 wait $env || exit 1
