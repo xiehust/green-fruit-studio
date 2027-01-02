@@ -1,0 +1,182 @@
+[
+  {
+    "name": "紧张-1",
+    "seconds": 75,
+    "seed": 101,
+    "prompt": "TrackType: Music, VocalType: Instrumental, tense cinematic underscore, low string ostinato, soft ticking pulse, sparse muted percussion, dark and restrained, building unease, 90 BPM, instrumental, no vocals, no lead melody, lots of space"
+  },
+  {
+    "name": "紧张-2",
+    "seconds": 75,
+    "seed": 102,
+    "prompt": "TrackType: Music, VocalType: Instrumental, countdown suspense cue, pulsing analog synth bass, clock-like hi-hat, deep sub drops, tight and minimal, 110 BPM, instrumental, no vocals, no lead melody, lots of space"
+  },
+  {
+    "name": "紧张-3",
+    "seconds": 60,
+    "seed": 103,
+    "prompt": "TrackType: Music, VocalType: Instrumental, confrontation scene underscore, tremolo violins, staccato cellos, low brass swells, rising tension without release, 100 BPM, instrumental, no vocals, no lead melody"
+  },
+  {
+    "name": "紧张-4",
+    "seconds": 90,
+    "seed": 104,
+    "prompt": "TrackType: Music, VocalType: Instrumental, slow burn thriller score, sustained low drone, heartbeat kick drum, distant metallic hits, cold atmosphere, 70 BPM, instrumental, no vocals, no lead melody, lots of space"
+  },
+  {
+    "name": "紧张-5",
+    "seconds": 75,
+    "seed": 105,
+    "prompt": "TrackType: Music, VocalType: Instrumental, chase and escape cue, driving taiko and low toms, fast string ostinato, urgent, breathless, 140 BPM, instrumental, no vocals, no lead melody"
+  },
+  {
+    "name": "紧张-6",
+    "seconds": 75,
+    "seed": 106,
+    "prompt": "TrackType: Music, VocalType: Instrumental, East Asian period drama tension, plucked pipa pattern, low cello drone, wooden percussion, palace intrigue, restrained, 80 BPM, instrumental, no vocals, no lead melody, lots of space"
+  },
+  {
+    "name": "打斗-1",
+    "seconds": 75,
+    "seed": 201,
+    "prompt": "TrackType: Music, VocalType: Instrumental, epic battle score, thundering taiko drums, aggressive low brass, fast staccato strings, heroic and intense, 150 BPM, instrumental, no vocals"
+  },
+  {
+    "name": "打斗-2",
+    "seconds": 60,
+    "seed": 202,
+    "prompt": "TrackType: Music, VocalType: Instrumental, anime fight theme, distorted electric guitar riffs, fast rock drums, driving bass, orchestral hits, high energy, 170 BPM, instrumental, no vocals"
+  },
+  {
+    "name": "打斗-3",
+    "seconds": 75,
+    "seed": 203,
+    "prompt": "TrackType: Music, VocalType: Instrumental, wuxia sword duel, rapid pipa strumming, Chinese war drums, fast erhu runs, cymbal crashes, fierce and agile, 145 BPM, instrumental, no vocals"
+  },
+  {
+    "name": "打斗-4",
+    "seconds": 75,
+    "seed": 204,
+    "prompt": "TrackType: Music, VocalType: Instrumental, hybrid trailer action cue, heavy electronic bass, industrial percussion, braams, glitch synths, relentless, 130 BPM, instrumental, no vocals"
+  },
+  {
+    "name": "打斗-5",
+    "seconds": 90,
+    "seed": 205,
+    "prompt": "TrackType: Music, VocalType: Instrumental, action underscore for a fight with dialogue, tight tom ostinato, pulsing low strings, short brass accents, controlled energy, 135 BPM, instrumental, no vocals, no lead melody, lots of space"
+  },
+  {
+    "name": "打斗-6",
+    "seconds": 75,
+    "seed": 206,
+    "prompt": "TrackType: Music, VocalType: Instrumental, final boss battle, full orchestra, pounding timpani, racing string runs, dark brass fanfare, pipe organ, grand and desperate, 160 BPM, instrumental, no vocals"
+  },
+  {
+    "name": "温馨-1",
+    "seconds": 75,
+    "seed": 301,
+    "prompt": "TrackType: Music, VocalType: Instrumental, warm gentle underscore, soft felt piano chords, light string pad, tender and intimate, 70 BPM, instrumental, no vocals, no lead melody, lots of space"
+  },
+  {
+    "name": "温馨-2",
+    "seconds": 75,
+    "seed": 302,
+    "prompt": "TrackType: Music, VocalType: Instrumental, cozy acoustic guitar fingerpicking, soft glockenspiel, brushed percussion, sunny family morning, 85 BPM, instrumental, no vocals"
+  },
+  {
+    "name": "温馨-3",
+    "seconds": 90,
+    "seed": 303,
+    "prompt": "TrackType: Music, VocalType: Instrumental, heartfelt reunion scene, slow solo piano, warm cello, swelling soft strings, hopeful and emotional, 65 BPM, instrumental, no vocals"
+  },
+  {
+    "name": "温馨-4",
+    "seconds": 75,
+    "seed": 304,
+    "prompt": "TrackType: Music, VocalType: Instrumental, peaceful East Asian countryside, soft guzheng plucks, airy bamboo flute pad, gentle strings, calm and nostalgic, 60 BPM, instrumental, no vocals, lots of space"
+  },
+  {
+    "name": "温馨-5",
+    "seconds": 60,
+    "seed": 305,
+    "prompt": "TrackType: Music, VocalType: Instrumental, sweet romance underscore, mellow electric piano, soft upright bass, light brushed drums, dreamy, 80 BPM, instrumental, no vocals, no lead melody, lots of space"
+  },
+  {
+    "name": "温馨-6",
+    "seconds": 75,
+    "seed": 306,
+    "prompt": "TrackType: Music, VocalType: Instrumental, childhood memory, music box, soft piano, warm ambient pad, innocent and bittersweet, 72 BPM, instrumental, no vocals, lots of space"
+  },
+  {
+    "name": "搞笑-1",
+    "seconds": 60,
+    "seed": 401,
+    "prompt": "TrackType: Music, VocalType: Instrumental, quirky comedy underscore, pizzicato strings, playful bassoon, light woodblock, sneaky and silly, 110 BPM, instrumental, no vocals, lots of space"
+  },
+  {
+    "name": "搞笑-2",
+    "seconds": 60,
+    "seed": 402,
+    "prompt": "TrackType: Music, VocalType: Instrumental, bouncy cartoon comedy, tuba oom-pah, clarinet, xylophone, slide trombone, goofy and cheerful, 125 BPM, instrumental, no vocals"
+  },
+  {
+    "name": "搞笑-3",
+    "seconds": 75,
+    "seed": 403,
+    "prompt": "TrackType: Music, VocalType: Instrumental, mischievous sneaking around, tiptoe pizzicato, muted trumpet, finger snaps, walking double bass, jazzy, 100 BPM, instrumental, no vocals, lots of space"
+  },
+  {
+    "name": "搞笑-4",
+    "seconds": 60,
+    "seed": 404,
+    "prompt": "TrackType: Music, VocalType: Instrumental, upbeat ukulele and glockenspiel, hand claps, kazoo-like synth, light-hearted slice of life, 120 BPM, instrumental, no vocals"
+  },
+  {
+    "name": "搞笑-5",
+    "seconds": 75,
+    "seed": 405,
+    "prompt": "TrackType: Music, VocalType: Instrumental, awkward silence comedy cue, sparse pizzicato, single woodblock hits, deadpan bassoon, dry and minimal, 90 BPM, instrumental, no vocals, no lead melody, lots of space"
+  },
+  {
+    "name": "搞笑-6",
+    "seconds": 60,
+    "seed": 406,
+    "prompt": "TrackType: Music, VocalType: Instrumental, frantic slapstick chase, fast ragtime piano, banjo, snare rolls, brass stabs, chaotic fun, 160 BPM, instrumental, no vocals"
+  },
+  {
+    "name": "悬疑-1",
+    "seconds": 90,
+    "seed": 501,
+    "prompt": "TrackType: Music, VocalType: Instrumental, mystery investigation underscore, sparse piano notes, low drone, subtle ticking, cold reverb, curious and uneasy, 75 BPM, instrumental, no vocals, no lead melody, lots of space"
+  },
+  {
+    "name": "悬疑-2",
+    "seconds": 75,
+    "seed": 502,
+    "prompt": "TrackType: Music, VocalType: Instrumental, detective noir, muted vibraphone, brushed drums, dark double bass, smoky and secretive, 80 BPM, instrumental, no vocals, lots of space"
+  },
+  {
+    "name": "悬疑-3",
+    "seconds": 90,
+    "seed": 503,
+    "prompt": "TrackType: Music, VocalType: Instrumental, eerie dark ambient, bowed metal, distant low rumble, glassy textures, slowly evolving dread, no rhythm, instrumental, no vocals, no lead melody, lots of space"
+  },
+  {
+    "name": "悬疑-4",
+    "seconds": 75,
+    "seed": 504,
+    "prompt": "TrackType: Music, VocalType: Instrumental, uncovering a secret, plucked harp pattern, soft marimba pulse, hushed strings, mysterious and intelligent, 95 BPM, instrumental, no vocals, no lead melody"
+  },
+  {
+    "name": "悬疑-5",
+    "seconds": 75,
+    "seed": 505,
+    "prompt": "TrackType: Music, VocalType: Instrumental, ancient Chinese mystery, low guqin notes, distant temple bell, breathy xiao flute texture, fog and silence, 55 BPM, instrumental, no vocals, lots of space"
+  },
+  {
+    "name": "悬疑-6",
+    "seconds": 75,
+    "seed": 506,
+    "prompt": "TrackType: Music, VocalType: Instrumental, psychological thriller, detuned piano, pulsing low synth, reversed textures, creeping strings, paranoid, 85 BPM, instrumental, no vocals, no lead melody, lots of space"
+  }
+]
