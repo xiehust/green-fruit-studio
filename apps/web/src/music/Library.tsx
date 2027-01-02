@@ -2,14 +2,15 @@ import {
   ACTIVE_STATUSES,
   describeDoubts,
   type LibraryMusic,
+  type LineTime,
   MUSIC_FORMATS,
   MUSIC_LIMITS,
 } from '@green-fruit/shared';
-import { AudioLines, ChevronDown, Music, Trash2 } from 'lucide-react';
+import { AudioLines, Check, ChevronDown, Music, Trash2 } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { api } from '../api.ts';
-import { finalPath } from '../links.ts';
+import { ApiFailure, api } from '../api.ts';
+import { finalPath, UPLOAD_ID } from '../links.ts';
 import { Problem } from '../Problems.tsx';
 import { Badge } from '../ui/Badge.tsx';
 import { Button, IconButton } from '../ui/Button.tsx';
@@ -20,7 +21,7 @@ import { Panel } from '../ui/Panel.tsx';
 import { useUnsaved } from '../unsaved.tsx';
 import { ignoreNotFound, useAction } from '../useAction.ts';
 import { findSung, Lyrics } from './Lyrics.tsx';
-import { Making } from './Pieces.tsx';
+import { Making, type UseSong } from './Pieces.tsx';
 import { SongPlayer, type SongPlayerHandle } from './SongPlayer.tsx';
 import { MUSIC_MAX_MB, UploadMusic } from './UploadMusic.tsx';
 
@@ -28,11 +29,14 @@ import { MUSIC_MAX_MB, UploadMusic } from './UploadMusic.tsx';
 export function Library({
   workId,
   musics,
+  onUse,
   cannotListen,
   onChanged,
 }: {
   workId: string;
   musics: readonly LibraryMusic[];
+  /** MV 才有：就用这一首拍。 */
+  onUse: UseSong;
   /** 现在不能对歌词的原因，能的时候为 null。 */
   cannotListen: string | null;
   onChanged: () => Promise<void>;
@@ -40,7 +44,7 @@ export function Library({
   return (
     <Panel
       title="这部作品的音乐"
-      note="成片页能用的就是这些"
+      note={onUse ? '选用过的和上传的，换歌在这里选' : '成片页能用的就是这些'}
       aria-label="这部作品的音乐"
       className="music-library"
     >
@@ -49,11 +53,13 @@ export function Library({
       ) : (
         <ul className="pieces">
           {musics.map((music) => (
-            <Item key={music.id} {...{ music, cannotListen, onChanged }} />
+            <Item key={music.id} {...{ music, onUse, cannotListen, onChanged }} />
           ))}
         </ul>
       )}
-      <UploadMusic workId={workId} done="已经上传" onUploaded={onChanged} />
+      <div id={UPLOAD_ID} tabIndex={-1}>
+        <UploadMusic workId={workId} done="已经上传" onUploaded={onChanged} />
+      </div>
       <p className="hint">
         {MUSIC_FORMATS}，最长 {MUSIC_LIMITS.maxMs / 60_000} 分钟，不超过 {MUSIC_MAX_MB} MB。
         <strong className="plain">只能用你有权使用的音乐。</strong>
@@ -64,10 +70,12 @@ export function Library({
 
 function Item({
   music,
+  onUse,
   cannotListen,
   onChanged,
 }: {
   music: LibraryMusic;
+  onUse: UseSong;
   cannotListen: string | null;
   onChanged: () => Promise<void>;
 }) {
@@ -78,7 +86,9 @@ function Item({
   const [sungIndex, setSungIndex] = useState(-1);
   /** 没收到回答再点时用同一个，不会多做一次。词改过、或者做成了就换新的。 */
   const attempt = useRef({ id: crypto.randomUUID(), lyrics: '' });
-  const [isOpen, setOpen] = useState(false);
+  // 刚选来拍、还没有对过歌词的，自己打开：下一步就是写歌词。主人开过、收过的照他的。
+  const [toggled, setOpen] = useState<boolean | null>(null);
+  const isOpen = toggled ?? (onUse !== null && usedBy.length > 0 && timing === null);
   const [draft, setDraft] = useState<string | null>(null);
   useUnsaved(draft !== null && draft.trim() !== '' && draft !== lyrics);
   /** 在 studio 里出的配乐没有歌词；上传的不知道是不是歌，所以由主人决定要不要对。 */
@@ -103,6 +113,19 @@ function Item({
       }
     });
   }
+  /** 改一句几时唱，返回没有改成的原因。再来一次是一样的，所以没收到回答时再点就行。 */
+  const retime = async (time: LineTime): Promise<string> => {
+    try {
+      await api('PATCH', `/api/musics/${id}/lines`, { body: time });
+      return '';
+    } catch (error) {
+      if (!(error instanceof ApiFailure)) throw error;
+      const what = error.uncertain ? '不确定有没有改好，请再试一次' : '没有改';
+      return `${what}：${error.message}`;
+    } finally {
+      await onChanged();
+    }
+  };
   const listen = () =>
     run('开始对歌词', async () => {
       const words = draft ?? lyrics ?? '';
@@ -128,12 +151,28 @@ function Item({
         </strong>
         {timing && <Badge>{describeDoubts(timing)}</Badge>}
         {parts && <Badge icon={AudioLines}>分好了人声</Badge>}
-        {usedBy.map((episode) => (
-          <Link key={episode.id} to={finalPath(episode.id)}>
-            第 {episode.number} 集在用
-          </Link>
-        ))}
+        {onUse && usedBy.length > 0 && (
+          <Badge tone="ok" icon={Check}>
+            正用它拍
+          </Badge>
+        )}
+        {!onUse &&
+          usedBy.map((episode) => (
+            <Link key={episode.id} to={finalPath(episode.id)}>
+              第 {episode.number} 集在用
+            </Link>
+          ))}
         <div className="piece-actions">
+          {onUse && usedBy.length === 0 && !isScore && (
+            <Button
+              size="small"
+              icon={Check}
+              disabled={busy}
+              onClick={() => void run('换歌', () => onUse(id, name))}
+            >
+              用这首拍
+            </Button>
+          )}
           <IconButton
             icon={Trash2}
             label={`删掉“${name}”`}
@@ -185,6 +224,7 @@ function Item({
               timing={timing}
               sungIndex={sungIndex}
               onPlay={(ms) => player.current?.playFrom(ms)}
+              onRetime={retime}
             />
           )}
           {parts && (

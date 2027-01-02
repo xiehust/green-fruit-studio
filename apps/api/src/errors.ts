@@ -24,11 +24,15 @@ export class ApiError extends Error {
   }
 }
 
+/** 归档了的不能改。平常由数据库拦，后台也要写的那几张表，由接口自己说。 */
+export const archivedError = () =>
+  new ApiError(409, 'work_archived', '这部作品已归档，内容不能改。要改先取回来');
+
 /** 数据库拦住的写入：作品已经归档或者删掉了，见迁移 0032。别的错误原样返回。 */
 export function explainRefusal(error: unknown): unknown {
   if (!(error instanceof pg.DatabaseError)) return error;
   if (error.code === WORK_ARCHIVED) {
-    return new ApiError(409, 'work_archived', '这部作品已归档，内容不能改。要改先取回来');
+    return archivedError();
   }
   if (error.code === WORK_DELETED) {
     return new ApiError(404, 'not_found', '这部作品已经删掉了');

@@ -16,6 +16,7 @@ import {
   FileUp,
   type LucideIcon,
   Mic,
+  Scissors,
   UsersRound,
   Zap,
 } from 'lucide-react';
@@ -25,6 +26,7 @@ import { BudgetMissing } from '../BudgetSummary.tsx';
 import {
   attentionPath,
   comparePath,
+  cutPath,
   episodeShotsPath,
   IMPORTING,
   shotPagePath,
@@ -87,6 +89,7 @@ export function Overview({
   const counts = countStates(shots);
   // 作品归档了，没有下一步可做。
   const isLocked = useLocked(false);
+  const isMv = episode.work.kind === 'mv';
   /** 补齐整集时收费的是哪几个。早点提醒，不要等到最后才发现。 */
   const paid =
     quote && quote !== 'unread' && quote.budget.limitCents === null ? describePaidItems(quote) : '';
@@ -114,8 +117,10 @@ export function Overview({
           ))}
         </div>
         <p>
-          {describeShots(progress.spending)}
-          <span className="muted">。出图、拆剧本和已删除镜头的花费在作品的“生成记录”里</span>
+          {describeShots(progress.spending, isMv)}
+          <span className="muted">
+            。出图{!isMv && '、拆剧本'}和已删除镜头的花费在作品的“生成记录”里
+          </span>
         </p>
       </section>
       {!isLocked && (
@@ -144,9 +149,15 @@ export function Overview({
               ))}
             </div>
           )}
-          <ButtonLink to={episodeShotsPath(episode.id)} icon={Clapperboard} size="small">
-            新建、删除场和镜头
-          </ButtonLink>
+          {isMv ? (
+            <ButtonLink to={cutPath(episode.id)} icon={Scissors} size="small">
+              去照歌切
+            </ButtonLink>
+          ) : (
+            <ButtonLink to={episodeShotsPath(episode.id)} icon={Clapperboard} size="small">
+              新建、删除场和镜头
+            </ButtonLink>
+          )}
           {canvas.script && (
             <ButtonLink
               to={comparePath(episode.work.id, episode.id)}

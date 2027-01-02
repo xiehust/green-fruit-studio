@@ -1,6 +1,15 @@
 import { createHash } from 'node:crypto';
 import type { Database } from '@green-fruit/db';
-import type { Breakdown, Character, ImagePurpose, PlateSide, ShotJobs } from '@green-fruit/shared';
+import type {
+  Breakdown,
+  Character,
+  ImagePurpose,
+  PlateSide,
+  ShotJobs,
+  SongCut,
+  SongCutSaved,
+} from '@green-fruit/shared';
+import { removedFrom } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
 import { violatesForeignKey } from '../database-errors.ts';
 import { ApiError } from '../errors.ts';
@@ -42,6 +51,8 @@ const LABELS: Record<Editable, string> = {
  * - select：换回原来选用的，现在必须还选用着 agent 选的那个。
  * - place：图位里换回原来的图，before 为 null 就是拿掉。
  * - final：成片的几项设置换回原来的，现在必须还是 agent 写完的那一次保存。和 edit 一样，保存编号也用原来的。
+ * - cut：MV 的镜头换回原来切的那一版，现在必须还是 agent 写完的那一次。歌换过的也换回去。created 是它新加的镜头，主人之后动过
+ *   就不改。
  * - previz：白模换回之前的一版，before 为 null 就是去掉。现在必须还是 agent 存的那一版。
  * - pick：空景和开场图选的是哪一张。现在不再有新的，以前记下的照样能改回去。
  * - stage：以前摆的舞台。舞台去掉了（ADR 0037），存着的不再用，所以没有什么要换；它顺带写的开场站位另外用 edit 改回去。
@@ -97,6 +108,15 @@ export type UndoStep =
       before: Record<string, unknown>;
       beforeSaveId: string;
     }
+  | {
+      kind: 'cut';
+      episodeId: string;
+      saveId: string;
+      before: SongCutSaved['before'];
+      beforeSaveId: string;
+      created: string[];
+      seen: string;
+    }
   | { kind: 'previz'; segmentId: string; previzId: string | null; before: string | null }
   | {
       kind: 'stage';
@@ -135,6 +155,9 @@ export const completeUndo = (
     steps.map(async (step): Promise<UndoStep> => {
       if (step.kind === 'regroup') {
         return { ...step, seen: digest(await readSegmentStates(db, step.segments)) };
+      }
+      if (step.kind === 'cut') {
+        return { ...step, seen: digest(await readShotStates(db, step.created)) };
       }
       if (!isCreate(step)) return step;
       return { ...step, seen: (await describeState(db, step.what, step.id)) ?? '' };
@@ -210,6 +233,9 @@ export async function applyUndo(
         break;
       case 'final':
         await undoFinal(db, call, step);
+        break;
+      case 'cut':
+        await undoCut(db, call, step);
         break;
       case 'pick':
         await undoPick(db, step, userId);
@@ -343,6 +369,42 @@ async function undoFinal(
     // 例如原来用的音乐已经删掉了。
     if (!(error instanceof ApiError)) throw error;
     throw new ApiError(409, 'version_conflict', `没有改回去：${error.message}`);
+  });
+}
+
+const readShotStates = (db: Kysely<Database>, shotIds: readonly string[]) =>
+  Promise.all(shotIds.map((id) => readState(db, 'shots', id)));
+
+/** MV 换回原来切的那一版。 */
+async function undoCut(
+  db: Kysely<Database>,
+  call: Call,
+  { episodeId, saveId, before, beforeSaveId, created, seen }: Step<'cut'>,
+): Promise<void> {
+  const url = `/api/episodes/${episodeId}`;
+  const now = await call<SongCut>('GET', `${url}/song-cut`);
+  if (now.saveId !== saveId) {
+    throw new ApiError(409, 'version_conflict', '切点之后又改过了，没有改回去');
+  }
+  if (digest(await readShotStates(db, created)) !== seen) {
+    const message = '切好之后，新加的镜头又写过内容或者拍过，没有改回去。要改请到“照歌切”';
+    throw new ApiError(409, 'version_conflict', message);
+  }
+  let { version } = now;
+  if (before.musicId && before.musicId !== now.song?.musicId) {
+    const replaced = await call<SongCut>('POST', `${url}/song`, {
+      ...{ musicId: before.musicId, saveId: crypto.randomUUID() },
+      replaces: now.song?.musicId ?? null,
+    }).catch((error) => {
+      if (!(error instanceof ApiError)) throw error;
+      throw new ApiError(409, 'version_conflict', `没有改回去：${error.message}`);
+    });
+    ({ version } = replaced);
+  }
+  await call('POST', `${url}/song-cut`, {
+    ...{ version, saveId: beforeSaveId, shots: before.shots },
+    removes: removedFrom(now.shots, before.shots),
+    musicId: before.musicId ?? now.song?.musicId,
   });
 }
 
@@ -499,7 +561,10 @@ async function lockUndone(
   // 上传图之类的先锁造型，再写带作品外键的记录，所以不能用 for update，不然会互相等。要删掉作品时才用。
   await sql`select from works where id = ${workId} for no key update`.execute(db);
   await lock('works', 'id', idsOf('works'));
-  const episodes = await lock('episodes', 'id', idsOf('episodes'));
+  const episodes = await lock('episodes', 'id', [
+    ...idsOf('episodes'),
+    ...steps.flatMap((step) => (step.kind === 'cut' ? step.episodeId : [])),
+  ]);
   const { rows: scenes } = await sql<{ id: string }>`
     select id from scenes where episode_id = any(${episodes}::uuid[])
       or id = any(${[
@@ -588,7 +653,34 @@ async function remove(
   try {
     if (what === 'works') {
       // 网页上没有删除作品，只有刚建好、里面什么都没有的才能这样删。
-      await db.deleteFrom('works').where('id', '=', id).execute();
+      // MV 那一集是和作品一起建的，没有选过歌、切过镜头的一起删。写在一条语句里，删不掉时两样都还在。
+      await db
+        .with('gone', (trx) =>
+          trx
+            .deleteFrom('episodes')
+            .where('work_id', '=', id)
+            .where((eb) =>
+              eb.exists(
+                eb
+                  .selectFrom('works')
+                  .select('id')
+                  .where('id', '=', id)
+                  .where('work_kind', '=', 'mv'),
+              ),
+            )
+            .where(({ not, exists, selectFrom }) =>
+              not(
+                exists(
+                  selectFrom('final_cuts')
+                    .select('episode_id')
+                    .whereRef('final_cuts.episode_id', '=', 'episodes.id'),
+                ),
+              ),
+            ),
+        )
+        .deleteFrom('works')
+        .where('id', '=', id)
+        .execute();
       return true;
     }
     if (what === 'shots' && (await isMerged(db, id))) return false;

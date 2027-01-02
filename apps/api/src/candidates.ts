@@ -18,6 +18,7 @@ import {
   EXTRA_SOUND_MS,
   type HeardLine,
   heardAs,
+  importedMismatch,
   isTalking,
   judgeSpeech,
   type RequestMaterial,
@@ -28,6 +29,7 @@ import {
   type SpeechCheck,
   STYLE_TYPE_LABELS,
   seconds,
+  type TimeSpan,
 } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
 import { anyOf } from './any-of.ts';
@@ -147,6 +149,10 @@ export async function compareCandidates(
   const snapshots = [...inputs.values()].flatMap((one) => (one.imported ? [] : one.snapshot));
   const origins = await readOrigins(db, snapshots);
   const voices = await readVoices(db, snapshots);
+  const heads = await readHeads(
+    db,
+    [...inputs].flatMap(([id, { imported, snapshot }]) => (imported && snapshot.span ? id : [])),
+  );
   const acceptances = await readAcceptances(db, [...inputs.keys()]);
   /** 会带上哪几张参考图因模型而异，所以按候选自己的模型比较。只换模型不算过期。 */
   const nowFor = memoizeNow();
@@ -166,6 +172,7 @@ export async function compareCandidates(
       imageIds: then.opening ? approvedImages(then) : new Set(request.imageIds),
       readsEnglish: videoModelOf(row)?.readsEnglish === true,
       followsPreviz: request.previzId !== undefined,
+      videoMs: row.duration_ms ?? 0,
       speech: new Map(
         then.shots.flatMap((shot) =>
           shot.lines.flatMap(({ id, speech, durationMs }) => {
@@ -183,8 +190,13 @@ export async function compareCandidates(
       isSpoken: then.voice !== undefined,
       isOpened: then.opening !== undefined,
     });
-    // 导进来的不会过期：它和提示词、定稿没有关系。
-    const changes = imported ? [] : compareSegments(before, now);
+    // 导进来的和提示词、定稿没有关系，不会过期。MV 里的要看它还对不对得上歌。
+    const changes = imported
+      ? compareImported(content, then, {
+          videoMs: row.duration_ms ?? 0,
+          headMs: heads.get(row.id) ?? 0,
+        })
+      : compareSegments(before, now);
     const candidate: Candidate = {
       jobId: row.id,
       imported: imported ? { name: imported.name, isOriginal: imported.isOriginal } : null,
@@ -224,6 +236,48 @@ export async function compareCandidates(
     return [[row.id, { candidate, changes }] as const];
   });
   return new Map(compared);
+}
+
+/** 这几个视频在成片里开头裁掉多少。 */
+async function readHeads(
+  db: Kysely<Database>,
+  jobIds: readonly string[],
+): Promise<Map<string, number>> {
+  if (jobIds.length === 0) return new Map();
+  const { rows } = await sql<{ job_id: string; head_ms: number }>`
+    select cut ->> 'jobId' as job_id, (cut -> 'headMs')::int as head_ms
+    from final_cuts, jsonb_array_elements(settings -> 'shots') as cut
+    where (cut ->> 'jobId')::uuid = ${anyOf(jobIds)}`.execute(db);
+  return new Map(rows.map((row) => [row.job_id, row.head_ms]));
+}
+
+const MISMATCHES = {
+  song: '换了一首歌，导入的视频唱的是原来那首',
+  start: '切点挪早了，导入的视频没有前面那一截，嘴和歌对不上',
+  end: '切点挪了，导入的视频不够长',
+};
+/** 导进来的视频照着歌的哪一秒，导的时候就定了。之后切点挪了、换了歌，对不上的要说，不然嘴和歌错开了也看不出来。 */
+function compareImported(
+  { snapshot, singerId }: SegmentContent,
+  then: SegmentSnapshot,
+  length: { videoMs: number; headMs: number },
+): DetectedChange[] {
+  const [was, now] = [then.span, snapshot.span];
+  if (!was || !now) return [];
+  const why = importedMismatch({ ...now, singerId }, was, length);
+  if (!why) return [];
+  const describe = ({ startMs, endMs }: TimeSpan) =>
+    `歌里 ${seconds(startMs)} 到 ${seconds(endMs)} 秒`;
+  return [
+    {
+      key: 'imported.span',
+      value: JSON.stringify([why, now]),
+      what: `${MISMATCHES[why]}，要重拍或者重新导入`,
+      ...(why === 'song'
+        ? { before: '原来那首歌', after: '现在这首歌' }
+        : { before: describe(was), after: describe(now) }),
+    },
+  ];
 }
 
 /** 视频里的声音和发出去的录音比过之后，选用之前就该知道的。 */

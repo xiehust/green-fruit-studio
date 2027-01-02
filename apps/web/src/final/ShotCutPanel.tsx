@@ -41,6 +41,7 @@ export function ShotCutPanel({
   cuts,
   music,
   frameRate = DEFAULT_FRAME_RATE,
+  cutPage,
   onChange,
   player,
 }: {
@@ -49,6 +50,8 @@ export function ShotCutPanel({
   cuts: readonly ShotCut[];
   music: FinalSettings['music'];
   frameRate?: FrameRate | undefined;
+  /** MV 的长短由歌里的切点定，不在这里裁，写明去哪里改。漫剧为 null。 */
+  cutPage: string | null;
   onChange: (cuts: ShotCut[]) => void;
   player: RefObject<PreviewPlayer | null>;
 }) {
@@ -64,13 +67,22 @@ export function ShotCutPanel({
       </ButtonLink>
     </header>
   );
+  const bySong = cutPage && (
+    <p className="muted">
+      放 {describeLength(shot.endMs - shot.startMs, frameRate)}
+      ，从几时到几时由歌里的切点定。要改长改短，
+      <Link to={cutPage}>去“照歌切”</Link>。
+    </p>
+  );
   if (picture.kind !== 'video') {
     return (
       <div className="inspector-section">
         {header}
-        <p className="muted">
-          这个镜头还没有视频，先用地点图和配音代替，不能裁。生成并选用之后再来。
-        </p>
+        {bySong || (
+          <p className="muted">
+            这个镜头还没有视频，先用地点图和配音代替，不能裁。生成并选用之后再来。
+          </p>
+        )}
       </div>
     );
   }
@@ -129,70 +141,75 @@ export function ShotCutPanel({
   return (
     <div className="inspector-section">
       {header}
-      <p className="muted">
-        现在放 {describeLength(fullMs - cut.headMs - cut.tailMs, frameRate)}，镜头写的是{' '}
-        {seconds(fullMs)}
-        {hasLines && '。不能裁到台词'}
-      </p>
-      {picture.isOpened && spareMs >= SPARE_MIN_MS && (
-        <p className="hint">
-          拍出来的有 {seconds(picture.videoMs)}，这里只用了前 {seconds(fullMs)}。想用后面的，
-          <Link to={shotPagePath(shotId)}>去把镜头的时长改长</Link>
-          （最长 {Math.floor(picture.videoMs / 100) / 10} 秒，不用重拍），再回来裁掉不要的。
-        </p>
-      )}
-      {unused && (
-        <p className="hint" role="status">
-          换过候选。原来那个{describeCut(unused)}
-          ，画面不一样了，所以没有用上；换回去还在。
-        </p>
-      )}
-      <Trim
-        label="开头裁掉"
-        value={cut.headMs}
-        max={Math.min(limits.headMs, limits.totalMs + limits.moreMs - Math.max(0, cut.tailMs))}
-        frameRate={frameRate}
-        onChange={setHead}
-      />
-      <Trim
-        label="结尾裁掉"
-        value={Math.max(0, cut.tailMs)}
-        max={Math.max(0, Math.min(limits.tailMs, limits.totalMs - cut.headMs))}
-        frameRate={frameRate}
-        onChange={setTail}
-      />
-      {limits.moreMs >= 1000 / frameRate && (
-        <Trim
-          label="结尾多放"
-          value={Math.max(0, -cut.tailMs)}
-          max={limits.moreMs}
-          frameRate={frameRate}
-          note="视频后面还有"
-          onChange={(moreMs) => setTail(moreMs === 0 ? 0 : -moreMs)}
-        />
-      )}
-      {cut.tailMs + Math.min(cut.headMs, limits.moreMs) > 1000 / frameRate && cut.headMs > 0 && (
-        <div className="actions">
-          {/* 只想换一个开头、长短不变，是最常见的一种。 */}
-          <Button size="small" onClick={() => setTail(-Math.min(cut.headMs, limits.moreMs))}>
-            {limits.moreMs >= cut.headMs
-              ? `结尾补上，还是放 ${seconds(fullMs)}`
-              : '结尾补到视频放完为止'}
-          </Button>
-        </div>
-      )}
-      <div className="actions">
-        <Button size="small" icon={Scissors} onClick={() => cutHere('head')}>
-          从现在这一帧开始
-        </Button>
-        <Button size="small" icon={Scissors} onClick={() => cutHere('tail')}>
-          到现在这一帧结束
-        </Button>
-      </div>
-      {note && (
-        <p className="hint" role="status">
-          {note}
-        </p>
+      {bySong || (
+        <>
+          <p className="muted">
+            现在放 {describeLength(fullMs - cut.headMs - cut.tailMs, frameRate)}，镜头写的是{' '}
+            {seconds(fullMs)}
+            {hasLines && '。不能裁到台词'}
+          </p>
+          {picture.isOpened && spareMs >= SPARE_MIN_MS && (
+            <p className="hint">
+              拍出来的有 {seconds(picture.videoMs)}，这里只用了前 {seconds(fullMs)}。想用后面的，
+              <Link to={shotPagePath(shotId)}>去把镜头的时长改长</Link>
+              （最长 {Math.floor(picture.videoMs / 100) / 10} 秒，不用重拍），再回来裁掉不要的。
+            </p>
+          )}
+          {unused && (
+            <p className="hint" role="status">
+              换过候选。原来那个{describeCut(unused)}
+              ，画面不一样了，所以没有用上；换回去还在。
+            </p>
+          )}
+          <Trim
+            label="开头裁掉"
+            value={cut.headMs}
+            max={Math.min(limits.headMs, limits.totalMs + limits.moreMs - Math.max(0, cut.tailMs))}
+            frameRate={frameRate}
+            onChange={setHead}
+          />
+          <Trim
+            label="结尾裁掉"
+            value={Math.max(0, cut.tailMs)}
+            max={Math.max(0, Math.min(limits.tailMs, limits.totalMs - cut.headMs))}
+            frameRate={frameRate}
+            onChange={setTail}
+          />
+          {limits.moreMs >= 1000 / frameRate && (
+            <Trim
+              label="结尾多放"
+              value={Math.max(0, -cut.tailMs)}
+              max={limits.moreMs}
+              frameRate={frameRate}
+              note="视频后面还有"
+              onChange={(moreMs) => setTail(moreMs === 0 ? 0 : -moreMs)}
+            />
+          )}
+          {cut.tailMs + Math.min(cut.headMs, limits.moreMs) > 1000 / frameRate &&
+            cut.headMs > 0 && (
+              <div className="actions">
+                {/* 只想换一个开头、长短不变，是最常见的一种。 */}
+                <Button size="small" onClick={() => setTail(-Math.min(cut.headMs, limits.moreMs))}>
+                  {limits.moreMs >= cut.headMs
+                    ? `结尾补上，还是放 ${seconds(fullMs)}`
+                    : '结尾补到视频放完为止'}
+                </Button>
+              </div>
+            )}
+          <div className="actions">
+            <Button size="small" icon={Scissors} onClick={() => cutHere('head')}>
+              从现在这一帧开始
+            </Button>
+            <Button size="small" icon={Scissors} onClick={() => cutHere('tail')}>
+              到现在这一帧结束
+            </Button>
+          </div>
+          {note && (
+            <p className="hint" role="status">
+              {note}
+            </p>
+          )}
+        </>
       )}
       {/* 台词放的就是视频自己的声音时，没有什么可以叠的，见下面的“台词的声音”。 */}
       {!playsVideo(shot.voice) && (

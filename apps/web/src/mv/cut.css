@@ -1,0 +1,506 @@
+/* 照歌切：上面是画面和选中的镜头，下面是从左到右的时间线。 */
+.workspace.cut-workspace {
+  grid-template-columns: minmax(0, 1fr) 356px;
+}
+
+.cut-workspace > .workspace-main {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0;
+  overflow: hidden;
+}
+
+.cut-workspace > .workspace-main > :not(.preview) {
+  margin: 10px 20px 0;
+}
+
+.preview-cut {
+  border-top: 0;
+}
+
+.preview-cut .preview-footer {
+  padding: 8px 20px;
+}
+
+.preview-cut-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.preview-cut .preview-controls {
+  display: flex;
+}
+
+.cut-state {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  align-items: center;
+}
+
+/* 字数一直在变，固定宽度，后面的按钮才不会跟着动。 */
+.cut-bar {
+  min-width: 108px;
+  font-size: var(--size-small);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.cut-saved {
+  display: inline-flex;
+  justify-content: center;
+  min-width: 104px;
+}
+
+/* 时间线：左边一列名字不动，右边一起左右滚动。 */
+.cut-track {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  padding: 6px 20px 10px 16px;
+  background: var(--bg-page);
+  border-top: 1px solid var(--line-strong);
+
+  --bars-height: 20px;
+  --sections-height: 24px;
+  --wave-height: 60px;
+  --lyrics-height: 42px;
+  --picture-height: 84px;
+  --lane-gap: 7px;
+}
+
+.cut-names {
+  display: grid;
+  grid-template-rows: var(--bars-height) var(--sections-height) var(--wave-height) var(
+      --lyrics-height
+    ) auto;
+  gap: var(--lane-gap);
+  align-items: center;
+  color: var(--text-2);
+  font-size: var(--size-small);
+}
+
+.cut-names span {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+}
+
+.cut-scroller {
+  position: relative;
+  overflow: auto hidden;
+}
+
+.cut-lanes {
+  position: relative;
+  /* 最后一条线的把手和头上的编号要露得出来。 */
+  padding-bottom: 2px;
+  user-select: none;
+}
+
+.cut-seek {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-rows: var(--bars-height) var(--sections-height) var(--wave-height) var(
+      --lyrics-height
+    );
+  gap: var(--lane-gap);
+  padding-bottom: var(--lane-gap);
+  cursor: pointer;
+  touch-action: pan-x;
+}
+
+.cut-grid {
+  position: absolute;
+  inset: var(--bars-height) 0 0;
+  pointer-events: none;
+}
+
+.cut-grid i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--line);
+}
+
+.cut-bars-row,
+.cut-sections,
+.cut-lyrics {
+  position: relative;
+}
+
+.cut-bars-row span {
+  position: absolute;
+  bottom: 0;
+  padding-left: 4px;
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: var(--bars-height);
+  border-left: 1px solid var(--line-strong);
+}
+
+.cut-sections > span {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  padding: 0 8px;
+  color: var(--mark-1);
+  font-size: var(--size-small);
+  line-height: calc(var(--sections-height) - 2px);
+  background: color-mix(in srgb, currentcolor 11%, var(--bg-page));
+  border: 1px solid color-mix(in srgb, currentcolor 24%, transparent);
+  border-radius: var(--radius-small);
+}
+
+/* 唱的和不唱的段落一眼分得开。颜色之外都写着名字。 */
+.cut-sections > [data-kind="主歌"],
+.cut-sections > [data-kind="导歌"] {
+  color: var(--mark-3);
+}
+
+.cut-sections > [data-kind="副歌"],
+.cut-sections > [data-kind="桥段"] {
+  color: var(--mark-4);
+}
+
+.cut-wave {
+  width: 100%;
+  height: 100%;
+  background: var(--bg-card);
+  border-radius: var(--radius-small);
+}
+
+.cut-wave path {
+  fill: none;
+  stroke: var(--mark-1);
+  stroke-width: 1.6px;
+}
+
+.cut-lyrics > span {
+  position: absolute;
+  display: grid;
+  height: 100%;
+  padding: 0 4px;
+  overflow: hidden;
+  font-size: var(--size-small);
+  line-height: 1.35;
+  text-align: center;
+  background: var(--bg-control);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-small);
+  place-items: center;
+}
+
+.cut-lyrics > span > span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.cut-shots {
+  position: relative;
+  height: calc(var(--picture-height) + 44px);
+  padding: 0;
+  list-style: none;
+}
+
+.cut-shots > li {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  padding-right: 3px;
+}
+
+.cut-cell {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  overflow: hidden;
+  color: var(--text);
+  text-align: left;
+  background: var(--bg-card);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.cut-cell:hover {
+  border-color: var(--text-3);
+}
+
+.cut-cell.selected {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.cut-cell:focus-visible {
+  outline-offset: -3px;
+}
+
+.cut-picture {
+  position: relative;
+  min-height: 0;
+  background: var(--media-back);
+}
+
+.cut-picture.blank {
+  background: repeating-linear-gradient(-45deg, var(--bg-card) 0 6px, var(--bg-control) 6px 12px);
+}
+
+.cut-note {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 0 6px;
+  align-items: center;
+  height: 42px;
+  padding: 3px 8px;
+  font-size: var(--size-small);
+  line-height: 17px;
+}
+
+.cut-size,
+.cut-length {
+  overflow: hidden;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.cut-length {
+  grid-column: 1 / -1;
+}
+
+.cut-mic {
+  color: var(--accent-text);
+}
+
+/* 很窄的只写编号和在不在唱。 */
+.cut-cell.narrow .cut-note {
+  grid-template-columns: auto;
+  justify-content: center;
+  padding-inline: 2px;
+}
+
+.cut-cell.narrow :is(.cut-size, .cut-length) {
+  display: none;
+}
+
+/* 两个镜头中间的线。看得见的很细，能拖的地方宽一些。 */
+.cut-line {
+  position: absolute;
+  bottom: 2px;
+  z-index: 2;
+  display: grid;
+  width: 24px;
+  height: calc(var(--picture-height) + 44px);
+  margin-left: -14px;
+  cursor: ew-resize;
+  touch-action: none;
+  place-items: center;
+}
+
+.cut-line:focus-visible {
+  outline: none;
+}
+
+.cut-grip {
+  display: grid;
+  width: 13px;
+  height: 38px;
+  color: transparent;
+  border-radius: 7px;
+  transition: background 0.12s;
+  place-items: center;
+}
+
+.cut-line.near .cut-grip {
+  color: var(--text-2);
+  background: var(--bg-active);
+  box-shadow: 0 0 0 1px var(--line-strong);
+}
+
+.cut-line:is(:hover, .held, :focus-visible) .cut-grip {
+  color: var(--on-accent);
+  background: var(--accent);
+  box-shadow: none;
+}
+
+.cut-line:focus-visible .cut-grip {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
+/* 切断了字的，线一直标出来。 */
+.cut-line[data-place="letter"]::before {
+  position: absolute;
+  inset: 0 auto;
+  width: 2px;
+  background: var(--warn-bar);
+  content: "";
+}
+
+.cut-at {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  z-index: 4;
+  display: none;
+  gap: 1px;
+  padding: 4px 9px;
+  color: var(--text);
+  font-weight: 600;
+  font-size: var(--size-small);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  white-space: nowrap;
+  text-align: center;
+  background: var(--bg-active);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-small);
+  box-shadow: var(--shadow-small);
+  pointer-events: none;
+}
+
+.cut-at small {
+  color: var(--text-2);
+  font-weight: 400;
+  font-size: 11px;
+}
+
+.cut-line:is(.held, :focus-visible) .cut-at {
+  display: grid;
+}
+
+.cut-head {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 3;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--text);
+  pointer-events: none;
+}
+
+/* 选中的镜头。 */
+.cut-inspector {
+  display: grid;
+  gap: 16px;
+  align-content: start;
+}
+
+.cut-title {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.cut-title span {
+  font-size: var(--size-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.cut-action {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+
+.cut-action p {
+  overflow-wrap: anywhere;
+}
+
+.cut-fields {
+  display: grid;
+  gap: 14px;
+}
+
+.cut-singer {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  gap: 12px;
+  align-items: end;
+}
+
+.cut-singer .thumb {
+  width: 52px;
+  height: var(--control);
+}
+
+.cut-phrases {
+  display: grid;
+  gap: 2px;
+  padding: 0;
+  list-style: none;
+}
+
+.cut-tip {
+  display: flex;
+  gap: 9px;
+  font-size: var(--size-small);
+}
+
+.cut-tip svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+/* 矮的屏幕上，把高度多留给画面。 */
+@media (max-height: 860px) {
+  .cut-track {
+    --wave-height: 44px;
+    --picture-height: 56px;
+    --lane-gap: 5px;
+  }
+}
+
+@media (max-width: 1360px) {
+  .workspace.cut-workspace {
+    grid-template-columns: minmax(0, 1fr) 324px;
+  }
+}
+
+/* 现在看到的是什么，写在画面左上角：没有拍的先用定稿代替。 */
+.preview-cut-frame {
+  position: relative;
+}
+
+.preview-cut-frame.wide {
+  width: min(100cqw, 100cqh * 16 / 9);
+}
+
+.preview-cut-frame.tall {
+  width: min(100cqw, 100cqh * 9 / 16);
+}
+
+.preview-cut .preview-cut-frame .preview-stage {
+  width: 100%;
+}
+
+.preview-cut .preview-source {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  left: 8px;
+  z-index: 4;
+}
+
+.preview-cut .preview-source > strong {
+  padding: 1px 8px;
+  color: var(--on-media);
+  background: var(--media-shade);
+  border-radius: var(--radius-small);
+}
+
+/* 这里要看得出每个镜头在哪里，不像整集预演那样压暗。 */
+.cut-picture .timeline-poster[data-kind="still"] {
+  filter: none;
+}

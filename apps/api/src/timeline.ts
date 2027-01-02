@@ -11,6 +11,7 @@ import {
   EXTRA_SOUND_MS,
   episodeLabel,
   estimateSpeechMs,
+  followSong,
   frameRateOf,
   type HeardLine,
   isSong,
@@ -37,6 +38,7 @@ import { readFinalCut, readMusics } from './final-cuts.ts';
 import { readEpisodeProgressIn } from './progress.ts';
 import { readRevoiced } from './revoicing.ts';
 import { readSegments, type SegmentContent } from './segments.ts';
+import { readFilmedSpans, readSong, readSpans } from './song-cut.ts';
 import { canAddField, readBeds, readFieldSounds } from './sounds.ts';
 import { pickCandidates } from './stages.ts';
 
@@ -45,15 +47,21 @@ export const readEpisodeTimeline = (
   db: Kysely<Database>,
   runtime: ModelRuntime,
   episodeId: string,
-) =>
-  readConsistently(db, async (snapshot) => {
-    const timeline = await readTimelineIn(snapshot, runtime, episodeId);
-    const cut = await readFinalCut(snapshot, episodeId);
-    const applied = applyFinal(timeline, cut);
-    if (!isSong(cut.music)) return applied;
-    const song = musicOf(applied, cut.music, await readMusics(snapshot, applied.workId));
-    return song ? { ...applied, song } : applied;
-  });
+) => readConsistently(db, (snapshot) => readPreviewIn(snapshot, runtime, episodeId));
+
+/** 要在 readConsistently 里调用，平常用 readEpisodeTimeline。 */
+export async function readPreviewIn(
+  db: Kysely<Database>,
+  runtime: ModelRuntime,
+  episodeId: string,
+): Promise<EpisodeTimeline> {
+  const timeline = await readTimelineIn(db, runtime, episodeId);
+  const cut = await readFinalCut(db, episodeId);
+  const applied = applyFinal(timeline, cut);
+  if (!isSong(cut.music)) return applied;
+  const song = musicOf(applied, cut.music, await readMusics(db, applied.workId));
+  return song ? { ...applied, song } : applied;
+}
 
 /** 没有裁过的，声音也还没有照主人选的换。 */
 export async function readTimelineIn(
@@ -65,6 +73,7 @@ export async function readTimelineIn(
     .selectFrom('episodes')
     .innerJoin('works', 'works.id', 'episodes.work_id')
     .select(['episodes.id', 'episodes.title', 'works.id as work_id', 'works.aspect_ratio'])
+    .select('works.work_kind as kind')
     .select(
       sql<number>`(
         select count(*)::int from episodes as earlier
@@ -208,11 +217,11 @@ export async function readTimelineIn(
         : [],
     ),
   );
-  return {
+  const whole: EpisodeTimeline = {
     ...(frameRate === DEFAULT_FRAME_RATE ? {} : { frameRate }),
     episodeId: episode.id,
     workId: episode.work_id,
-    label: episodeLabel(episode.order, episode.title),
+    label: episodeLabel(episode.order, episode.title, episode.kind),
     aspectRatio: episode.aspect_ratio,
     durationMs: timeline.at(-1)?.endMs ?? 0,
     ...(beds.length > 0 ? { beds } : {}),
@@ -233,6 +242,16 @@ export async function readTimelineIn(
     }),
     shots: timeline,
   };
+  if (episode.kind !== 'mv') return whole;
+  const { music } = await readFinalCut(db, episodeId);
+  return followSong(whole, {
+    spans: await readSpans(db, { episodeId }),
+    filmed: await readFilmedSpans(
+      db,
+      [...videos.values()].map(({ jobId }) => jobId),
+    ),
+    timing: (await readSong(db, episode.work_id, music))?.timing ?? null,
+  });
 }
 
 /** 一段现在该看的视频。shots 是生成时的镜头和时长，由它知道每个镜头在哪一截。 */

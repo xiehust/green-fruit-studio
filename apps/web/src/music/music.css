@@ -236,3 +236,38 @@ li[aria-current] > .song-line {
     grid-column: 2;
   }
 }
+
+/* MV 的“歌”这一步最上面：选了哪一首。 */
+.mv-song p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+}
+
+/* 每句后面改时间的按钮，和打开之后的两个数。 */
+.song-lines > li {
+  position: relative;
+}
+
+.song-line {
+  padding-right: 40px;
+}
+
+.song-retime {
+  position: absolute;
+  right: 4px;
+  bottom: 2px;
+}
+
+.song-time-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  align-items: end;
+  padding: 10px 12px 14px 72px;
+}
+
+.song-time-form .field {
+  width: 132px;
+}

@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   CAMERA_MOVE_LABELS,
   type ContentChange,
+  cutInVideo,
   SHOT_SIZE_LABELS,
   SHOT_TEXT_FIELDS,
   SHOT_TEXT_LABELS,
@@ -38,6 +39,8 @@ export interface ComparedSegment {
   readsEnglish: boolean;
   /** 发不发白模的画面。模型不收参考视频时不发，这时只有写进提示词的按秒动作算数。 */
   followsPreviz: boolean;
+  /** 做出来的视频有多长。现在的那一份没有。 */
+  videoMs?: number;
   /** 每句台词的配音，按台词编号。 */
   speech: ReadonlyMap<string, LineSpeechState>;
 }
@@ -390,6 +393,22 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
     return [shot.action, ...shot.lines.map(spoken)].filter(Boolean).join('\n');
   }
 
+  /** 照歌切的，切点在拍好的范围里挪不算改。盖不住新的一截才要重拍。 */
+  function compareSpan(
+    was: NonNullable<SegmentSnapshot['span']>,
+    is: NonNullable<SegmentSnapshot['span']>,
+    shot: ShotSnapshot,
+    current: ShotSnapshot,
+    key: string,
+  ) {
+    const { videoMs = was.endMs - was.startMs } = before;
+    if (cutInVideo({ ...is, singerId: null }, was, videoMs)) return;
+    plain(`${key}.span`, '切点挪了，拍好的视频不够长', [
+      `${seconds(shot.durationMs)} 秒`,
+      `${seconds(current.durationMs)} 秒`,
+    ]);
+  }
+
   function compareShot(
     shot: ShotSnapshot,
     current: ShotSnapshot,
@@ -401,7 +420,8 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
     const isCovered =
       a.opening !== undefined &&
       current.durationMs <= filmedFrames(filmedSeconds(shot.durationMs)).seconds * 1000;
-    if (!isCovered) {
+    if (a.span && b.span) compareSpan(a.span, b.span, shot, current, key);
+    else if (!isCovered) {
       plain(`${key}.duration`, `${prefix}时长改了`, [
         `${seconds(shot.durationMs)} 秒`,
         `${seconds(current.durationMs)} 秒`,

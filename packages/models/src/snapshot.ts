@@ -1,6 +1,7 @@
 import { hash } from 'node:crypto';
 import type {
   AspectRatio,
+  FilmedSpan,
   PrevizBeat,
   PrevizPerson,
   PrevizShot,
@@ -131,6 +132,8 @@ export interface SegmentSnapshot {
    * 从开场图开始拍的才有，所以别的快照不变。有它时不带白模，也不带定稿的图：人和地方都照开场图里的样子。
    */
   opening?: FilmedOpening;
+  /** MV 的镜头才有：拍的是歌里的哪一截，见 ADR 0039。切点在拍好的范围里挪，只是换一截放，不算过期。 */
+  span?: FilmedSpan;
   /** 作品里全部角色的称呼，包括没有出场的，以及定稿时用过的旧名。 */
   names: NameEntry[];
 }

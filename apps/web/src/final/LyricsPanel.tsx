@@ -12,6 +12,7 @@ import { type RefObject, useMemo } from 'react';
 import { Link } from 'react-router';
 import { musicPath } from '../links.ts';
 import type { PreviewPlayer } from '../preview/player.ts';
+import { Badge } from '../ui/Badge.tsx';
 import { Button, IconButton } from '../ui/Button.tsx';
 import { Switch } from '../ui/Field.tsx';
 import { Notice } from '../ui/Notice.tsx';
@@ -30,7 +31,6 @@ export function LyricsPanel({
   song,
   music,
   lyrics,
-  savedSongId,
   onChange,
   player,
 }: {
@@ -39,8 +39,6 @@ export function LyricsPanel({
   song: TimedMusic;
   music: NonNullable<FinalSettings['music']>;
   lyrics: readonly Lyric[];
-  /** 保存过的是哪一首。和现在的不一样时，时间可能还是照那一首的。 */
-  savedSongId: string | null;
   onChange: (lyrics: Lyric[]) => void;
   player: RefObject<PreviewPlayer | null>;
 }) {
@@ -73,15 +71,17 @@ export function LyricsPanel({
     const endMs = Math.max(startMs + LYRIC_MIN_MS, inSong(from + (index + 1) * share));
     return { lineId, startMs, endMs };
   };
-  const set = (next: Lyric) =>
-    onChange([...lyrics.filter(({ lineId }) => lineId !== next.lineId), next]);
+  /** 重新写过的，就不再是照原来那首的。 */
+  const set = ({ lineId, startMs, endMs }: Lyric) =>
+    onChange([...lyrics.filter((one) => one.lineId !== lineId), { lineId, startMs, endMs }]);
   const rest = lines.filter(({ lineId }) => !lyricOf.has(lineId));
   /** 照歌词填会变的那几句。 */
   const fresh = found.filter(({ lineId, startMs, endMs }) => {
     const own = lyricOf.get(lineId);
     return own?.startMs !== startMs || own.endMs !== endMs;
   });
-  const isOld = !phrases && lyrics.length > 0 && savedSongId !== null && savedSongId !== song.id;
+  const own = new Set(lines.map(({ lineId }) => lineId));
+  const old = lyrics.filter(({ lineId, outdated }) => outdated && own.has(lineId)).length;
   const beyond = lyrics.filter(({ endMs }) => endMs > song.durationMs).length;
   return (
     <div className="inspector-section">
@@ -94,9 +94,10 @@ export function LyricsPanel({
           {phrases ? '和歌词一字不差的用对好的时间，别的先照镜头估。' : '没有调过的是照镜头估的。'}
         </p>
       )}
-      {(isOld || beyond > 0) && (
+      {(old > 0 || beyond > 0) && (
         <Notice tone="warning">
-          {isOld && '换了一首歌，下面的时间还是照原来那首的，要重新对。'}
+          {old > 0 &&
+            `换过歌，有 ${old} 句${phrases ? '在新的歌词里找不到，' : ''}时间还是照原来那首的，下面标出来了，要重新对。`}
           {beyond > 0 && `有 ${beyond} 句的时间超出了这首歌，歌放完了字幕还会出。`}
         </Notice>
       )}
@@ -147,6 +148,7 @@ export function LyricsPanel({
             </Switch>
             <span className="final-lyric-side">
               镜头 {line.shot.number}
+              {lyric?.outdated && <Badge tone="warn">照原来那首的</Badge>}
               {lyric && (
                 <IconButton
                   unlocked

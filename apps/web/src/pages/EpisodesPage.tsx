@@ -7,9 +7,9 @@ import {
 } from '@green-fruit/shared';
 import { Layers } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, Navigate, useNavigate, useParams } from 'react-router';
 import { LoadedView } from '../LoadedView.tsx';
-import { canvasPath, episodeShotsPath } from '../links.ts';
+import { canvasPath, cutPath, episodeShotsPath } from '../links.ts';
 import { OrderActions } from '../OrderActions.tsx';
 import { CreateProblems } from '../Problems.tsx';
 import { RefreshProblem } from '../RefreshProblem.tsx';
@@ -39,6 +39,9 @@ function Episodes({ loaded, url }: { loaded: WorkEpisodes; url: string }) {
   const { latest, read, refresh, problem } = useLatest(loaded, url);
   const { work, episodes } = latest;
   useKeepFresh(read, changesInWork(work.id, 'works', 'episodes', 'shots'), { loaded });
+  // MV 不分集，镜头在“照歌切”里。
+  const [only] = episodes;
+  if (work.kind === 'mv' && only) return <Navigate to={cutPath(only.id)} replace />;
   return (
     <Page title={work.name}>
       <WorkTabs workId={work.id} />

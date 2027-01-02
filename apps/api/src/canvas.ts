@@ -18,6 +18,7 @@ import { findEpisode } from './episodes.ts';
 import { readEpisodeProgressIn, readUnfinishedIds } from './progress.ts';
 import { readReferences } from './references.ts';
 import { findVoice } from './voices.ts';
+import { readSongState } from './work-summary.ts';
 
 /** 剧本的卡片上写开头这么多字。 */
 const EXCERPT_LENGTH = 80;
@@ -40,6 +41,9 @@ export const readCanvas = (
       aspectRatio: work.aspect_ratio,
       references: await readUsedReferences(snapshot, episode),
       script: await readScript(snapshot, episodeId),
+      ...(episode.work.kind === 'mv'
+        ? { song: await readSongState(snapshot, episode.work.id) }
+        : {}),
       progress: await readEpisodeProgressIn(snapshot, runtime, episodeId),
       previzes: await readPrevizes(snapshot, episode),
     };

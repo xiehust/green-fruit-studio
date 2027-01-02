@@ -15,6 +15,7 @@ import {
 import { SPEECH_PAUSE_MAX_MS, SPEECH_PAUSE_MS } from './speech-timing.ts';
 import { saveIdSchema, textSchema, versionSchema } from './text.ts';
 import { type VideoMode, type VideoModeOption, videoModelSchema } from './video-models.ts';
+import type { WorkKind } from './works.ts';
 
 /** 景别，从远到近。 */
 export const SHOT_SIZES = [
@@ -169,6 +170,10 @@ const shotFields = {
     .refine((lines) => isUnique(lines.map((line) => line.id)), '台词的编号重复'),
 };
 export const shotChangesSchema = changesOf(shotFields);
+/** 照歌切时新加的镜头。时长照切点，词在歌里，所以这两样不写。 */
+const { durationMs: _, lines: __, ...newShotFields } = shotFields;
+export const newShotContentSchema = z.strictObject(newShotFields).partial();
+export type NewShotContent = z.input<typeof newShotContentSchema>;
 
 export const segmentChangesSchema = changesOf({
   /** 开场站位：谁在左、谁在右、朝向、间距。 */
@@ -239,7 +244,7 @@ export interface Shot extends ShotContent, Versioned {
   english: ShotEnglish | null;
   /** 给人看的编号，作品内唯一，永久不变，删除后也不会再用。先后顺序另外保存。 */
   number: number;
-  work: { id: string; name: string };
+  work: { id: string; name: string; kind: WorkKind };
   episode: { id: string; label: string };
   scene: { id: string; label: string; time: string };
   /** 同一集里的上一个和下一个镜头，可以在别的场。 */
@@ -287,6 +292,8 @@ export type ShotSummary = Pick<Shot, 'id' | 'number' | 'durationMs' | 'size' | '
   spending: SpendingByMode;
   /** 整个生成段一共的，包括段里每个镜头的配音。各段的可以相加：拆开之前一起花的，只算在前面那一段里。 */
   segmentSpending: SpendingByMode;
+  /** 合成一组显示时才写：这个镜头在哪里，见 bySection。 */
+  locationId?: string;
 };
 
 export interface Scene extends Versioned {
@@ -295,15 +302,20 @@ export interface Scene extends Versioned {
   location: { name: string; status: ApprovalStatus; disabledAt: string | null };
   time: string;
   shots: ShotSummary[];
+  /** MV 按歌的段落合成的一组才有，见 bySection：写的是“副歌”，里面的镜头在哪几个地点。 */
+  section?: string;
+  locationIds?: string[];
 }
 
 export interface Episode extends Versioned {
   id: string;
-  work: { id: string; name: string };
+  work: { id: string; name: string; kind: WorkKind };
   /** 第几集，随顺序变化。 */
   order: number;
   title: string;
   scenes: Scene[];
+  /** MV 才有：歌的每一段里是哪几场，按先后。一场正好一个镜头。 */
+  sections?: { label: string; sceneIds: string[] }[];
 }
 
 export interface EpisodeSummary {
@@ -315,14 +327,42 @@ export interface EpisodeSummary {
 }
 
 export interface WorkEpisodes {
-  work: { id: string; name: string };
+  work: { id: string; name: string; kind: WorkKind };
   episodes: EpisodeSummary[];
 }
 
-export const episodeLabel = (order: number, title: string) =>
-  `第 ${order} 集${title ? ` · ${title}` : ''}`;
+/** MV 只有一集，不写“第 1 集”。 */
+export const episodeLabel = (order: number, title: string, kind: WorkKind = 'series') =>
+  kind === 'mv' ? 'MV' : `第 ${order} 集${title ? ` · ${title}` : ''}`;
 export const sceneLabel = (order: number, location: string, time: string) =>
   `第 ${order} 场 · ${location}${time ? ` · ${time}` : ''}`;
+
+/**
+ * 一集的镜头怎样分组给人看：漫剧按场；MV 的一场只有一个镜头，所以按歌的段落合起来，编号用里面第一场的。只用来显示，合过的不能
+ * 拿去改场。
+ */
+export function bySection(episode: Episode): Episode {
+  const { sections, scenes } = episode;
+  if (!sections) return episode;
+  return {
+    ...episode,
+    scenes: sections.flatMap(({ label, sceneIds }) => {
+      const own = scenes.filter(({ id }) => sceneIds.includes(id));
+      const [first] = own;
+      if (!first) return [];
+      return [
+        {
+          ...first,
+          section: label,
+          locationIds: [...new Set(own.map(({ locationId }) => locationId))],
+          shots: own.flatMap((scene) =>
+            scene.shots.map((shot) => ({ ...shot, locationId: scene.locationId })),
+          ),
+        },
+      ];
+    }),
+  };
+}
 
 /** 毫秒写成秒，例如 4500 写成 4.5。 */
 export const seconds = (ms: number) => String(Math.round(ms / 100) / 10);

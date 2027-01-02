@@ -1,4 +1,10 @@
-import { fillLyrics, lyricsFrom, phrasesOf, sungCharacters } from '@green-fruit/shared';
+import {
+  carryLyrics,
+  fillLyrics,
+  lyricsFrom,
+  phrasesOf,
+  sungCharacters,
+} from '@green-fruit/shared';
 import { expect, test } from 'vitest';
 
 /** 每个字唱 100 毫秒，一行接着一行。 */
@@ -75,4 +81,15 @@ test('很长的歌也马上算完；填的时候可以不动已经有的', () =>
   ];
   expect(fillLyrics([own, other], found)).toEqual([other, ...found]);
   expect(fillLyrics([own, other], found, { keeps: true })).toEqual([own, other, found[1]]);
+});
+
+test('换了一首歌：找不到的那几句留着原来的时间，标出来；再换一次找到了就不标', () => {
+  const [one, two] = [
+    { lineId: '1', startMs: 0, endMs: 500 },
+    { lineId: '2', startMs: 600, endMs: 900 },
+  ];
+  const found = [{ lineId: '2', startMs: 4000, endMs: 4500 }];
+  const moved = carryLyrics([one, two], found);
+  expect(moved).toEqual([{ ...one, outdated: true }, ...found]);
+  expect(carryLyrics(moved, [one])).toEqual([{ ...found[0], outdated: true }, one]);
 });

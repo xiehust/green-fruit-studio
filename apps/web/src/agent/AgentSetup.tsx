@@ -68,6 +68,17 @@ export function AgentCanWriteSong({ makes }: { makes: MusicMakes }) {
   );
 }
 
+/** 照歌切的一版也能由它来提：拍什么、谁在唱一起写好。 */
+export function AgentCanCut() {
+  const say = '照我正在看的这首歌切一版镜头，拍什么、谁在唱也写好';
+  return (
+    <AgentCan say={say}>
+      <strong>也可以让 agent 提一版：</strong>在 Claude Code 或 Codex 里说“{say}
+      ”。切好了你在这里接着改，不花钱。
+    </AgentCan>
+  );
+}
+
 /** 写英文的声音，再补上：不懂英文的主人交给它。 */
 export function AgentCanWriteSounds() {
   const say = '把我正在看的这一集要有的声音写好，补上现场声';

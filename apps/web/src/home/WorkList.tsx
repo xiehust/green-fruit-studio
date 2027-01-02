@@ -11,13 +11,14 @@ import {
   Ellipsis,
   Layers,
   ListChecks,
+  Music,
   Settings,
   SquareCheck,
   Upload,
 } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { positionPath } from '../links.ts';
+import { musicPath, positionPath } from '../links.ts';
 import { Badge } from '../ui/Badge.tsx';
 import { Button, IconButton } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
@@ -166,7 +167,7 @@ function WorkCard({
   onArchive: () => void;
 }) {
   const { id, name, coverId, position, spending } = work;
-  const path = positionPath(id, position);
+  const path = positionPath(id, position, work.kind);
   const real = describeAmount(spending.real);
   const simulated = describeAmount(spending.simulated);
   return (
@@ -205,21 +206,29 @@ function WorkCard({
         <MenuLink to={`/works/${id}`} icon={Settings}>
           作品设置
         </MenuLink>
-        <MenuLink to={`/works/${id}/episodes`} icon={Layers}>
-          集和镜头
-        </MenuLink>
+        {work.kind === 'mv' ? (
+          <MenuLink to={musicPath(id)} icon={Music}>
+            歌
+          </MenuLink>
+        ) : (
+          <MenuLink to={`/works/${id}/episodes`} icon={Layers}>
+            集和镜头
+          </MenuLink>
+        )}
         <MenuLink to={`/works/${id}/jobs`} icon={ListChecks}>
           生成记录
         </MenuLink>
-        <MenuItem icon={Upload} onSelect={onImport}>
-          导入剧本
-        </MenuItem>
+        {work.kind !== 'mv' && (
+          <MenuItem icon={Upload} onSelect={onImport}>
+            导入剧本
+          </MenuItem>
+        )}
         <MenuItem icon={Archive} onSelect={onArchive}>
           归档
         </MenuItem>
       </Menu>
       <div className="work-facts">
-        <span>{describePosition(position)}</span>
+        <span>{describePosition(position, work.kind)}</span>
         <span className="muted">
           {[real, simulated && `${simulated}（模拟）`].filter(Boolean).join('，')}
         </span>

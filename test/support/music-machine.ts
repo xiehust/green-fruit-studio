@@ -115,6 +115,8 @@ export async function startMusicMachine(
     isGone: false,
     /** 交回来的歌。换成别的时，listening 也要一起换。 */
     song: await makeRecording({ format: 'flac', seconds: SONG_SECONDS }),
+    /** 分出来的人声。不写就和歌一样。 */
+    vocals: null as Buffer | null,
   };
   const allowed: Record<string, string[]> =
     kind === 'yue2'
@@ -135,7 +137,7 @@ export async function startMusicMachine(
     if (path === '/v1/listen') {
       return packZip({
         'listening.json': listening,
-        'vocals.flac': state.song,
+        'vocals.flac': state.vocals ?? state.song,
         'accompaniment.flac': state.song,
       });
     }

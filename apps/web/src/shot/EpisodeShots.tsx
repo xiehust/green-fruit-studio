@@ -1,9 +1,10 @@
-import type {
-  Episode,
-  EpisodeProgress,
-  Scene,
-  ShotProgress,
-  ShotSummary,
+import {
+  bySection,
+  type Episode,
+  type EpisodeProgress,
+  type Scene,
+  type ShotProgress,
+  type ShotSummary,
 } from '@green-fruit/shared';
 import {
   createContext,
@@ -52,13 +53,15 @@ export function useEpisodeShots(): EpisodeShots {
 export function EpisodeShotsProvider({ children }: { children: ReactNode }) {
   const { workId, episodeId, progress } = usePlace();
   const {
-    data: episode,
+    data: found,
     failed,
     retry,
   } = useBackground<Episode>(
     episodeId && `/api/episodes/${episodeId}`,
     changesInEpisode(workId, episodeId, 'episodes', 'shots', 'settings'),
   );
+  // MV 按歌的段落分组，不按场。
+  const episode = useMemo(() => found && bySection(found), [found]);
   // 每个镜头的花费在这一份里。总数变了，就是有的结算了，重新读一次。
   const total = progress && JSON.stringify(progress.spending);
   const seen = useRef(total);

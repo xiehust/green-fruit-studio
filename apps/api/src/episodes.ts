@@ -5,22 +5,27 @@ import {
   completeLineDelivery,
   type Episode,
   episodeLabel,
+  groupBySection,
   type Line,
   type Scene,
   type Shot,
   type ShotLink,
+  type SongSpan,
   type SpendingByMode,
   sceneLabel,
+  sectionsOf,
   type WorkEpisodes,
 } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
 import { ApiError } from './errors.ts';
+import { readFinalCut } from './final-cuts.ts';
 import { readReferences } from './references.ts';
+import { readSong, readSpans } from './song-cut.ts';
 
 /** 一部作品的全部集，按顺序。 */
 export async function readWorkEpisodes(
   db: Kysely<Database>,
-  work: { id: string; name: string },
+  work: WorkEpisodes['work'],
 ): Promise<WorkEpisodes> {
   const episodes = await db
     .selectFrom('episodes')
@@ -45,7 +50,7 @@ export async function findEpisode(db: Kysely<Database>, id: string): Promise<Epi
     .selectFrom('episodes')
     .innerJoin('works', 'works.id', 'episodes.work_id')
     .selectAll('episodes')
-    .select('works.name as work_name')
+    .select(['works.name as work_name', 'works.work_kind as kind'])
     .select(
       sql<number>`(
         select count(*)::int from episodes as earlier
@@ -55,20 +60,65 @@ export async function findEpisode(db: Kysely<Database>, id: string): Promise<Epi
     .where('episodes.id', '=', id)
     .executeTakeFirst();
   if (!row) throw new ApiError(404, 'not_found', '没有这一集');
+  const isMv = row.kind === 'mv';
+  const spans = isMv ? await readSpans(db, { episodeId: row.id }) : null;
+  const scenes = await readScenes(db, row, spans);
   return {
     id: row.id,
-    work: { id: row.work_id, name: row.work_name },
+    work: { id: row.work_id, name: row.work_name, kind: row.kind },
     order: row.order,
     title: row.title,
     version: row.version,
     saveId: row.save_id,
-    scenes: await readScenes(db, row),
+    scenes,
+    ...(spans ? { sections: await readSections(db, row, scenes, spans) } : {}),
   };
+}
+
+/** MV 的每一场在歌的哪一段，写成一组的样子：同一段的共用第一场的编号。 */
+export async function readSectionOf(
+  db: Kysely<Database>,
+  episodeId: string,
+): Promise<Map<string, { sceneId: string; sceneLabel: string }>> {
+  const { sections = [] } = await findEpisode(db, episodeId);
+  return new Map(
+    sections.flatMap(({ label: sceneLabel, sceneIds }) =>
+      sceneIds.map((id) => [id, { sceneId: sceneIds[0] ?? id, sceneLabel }] as const),
+    ),
+  );
+}
+
+const lengthIn = (spans: ReadonlyMap<string, SongSpan> | null, shotId: string) => {
+  const span = spans?.get(shotId);
+  return span && span.endMs - span.startMs;
+};
+
+/** MV 的镜头在歌的哪一段。还没有选歌、没有对过歌词的合成一组。 */
+async function readSections(
+  db: Kysely<Database>,
+  episode: { id: string; work_id: string },
+  scenes: readonly Scene[],
+  spans: ReadonlyMap<string, SongSpan>,
+): Promise<NonNullable<Episode['sections']>> {
+  if (scenes.length === 0) return [];
+  const { music } = await readFinalCut(db, episode.id);
+  const song = await readSong(db, episode.work_id, music);
+  const sections = song?.timing ? sectionsOf(song.timing) : [];
+  const groups = groupBySection(
+    scenes.map(({ shots: [shot] }) => spans.get(shot?.id ?? '') ?? { startMs: 0, endMs: 0 }),
+    sections,
+  );
+  return groups.map(({ label, indexes }) => ({
+    label: label || '整首歌',
+    sceneIds: indexes.flatMap((index) => scenes[index]?.id ?? []),
+  }));
 }
 
 async function readScenes(
   db: Kysely<Database>,
   episode: { id: string; work_id: string },
+  /** MV 的切点。列表里写的是成片里放多久，不是要拍多久。 */
+  spans: ReadonlyMap<string, SongSpan> | null,
 ): Promise<Scene[]> {
   const rows = await db
     .selectFrom('scenes')
@@ -129,7 +179,7 @@ async function readScenes(
         .map((shot) => ({
           id: shot.id,
           number: shot.number,
-          durationMs: shot.duration_ms,
+          durationMs: lengthIn(spans, shot.id) ?? shot.duration_ms,
           size: shot.size,
           action: shot.action,
           segmentId: shot.segment_id,
@@ -177,6 +227,7 @@ export async function findShot(db: Kysely<Database>, id: string): Promise<Shot> 
   const scene = episode.scenes[index];
   if (!scene) throw new ApiError(404, 'not_found', '没有这个镜头');
   const order = episode.scenes.flatMap((one) => one.shots);
+  const section = episode.sections?.find(({ sceneIds }) => sceneIds.includes(scene.id))?.label;
   const at = order.findIndex((shot) => shot.id === id);
   const linkTo = (shot: ShotLink | undefined) =>
     shot ? { id: shot.id, number: shot.number } : null;
@@ -195,10 +246,15 @@ export async function findShot(db: Kysely<Database>, id: string): Promise<Shot> 
     id: row.id,
     number: row.number,
     work: episode.work,
-    episode: { id: episode.id, label: episodeLabel(episode.order, episode.title) },
+    episode: {
+      id: episode.id,
+      label: episodeLabel(episode.order, episode.title, episode.work.kind),
+    },
     scene: {
       id: scene.id,
-      label: sceneLabel(index + 1, scene.location.name, scene.time),
+      label: section
+        ? `${section} · ${scene.location.name}`
+        : sceneLabel(index + 1, scene.location.name, scene.time),
       time: scene.time,
     },
     previous: linkTo(order[at - 1]),

@@ -1,6 +1,7 @@
 import type { Database } from '@green-fruit/db';
 import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
+  lineTimeSchema,
   type Music,
   type MusicStudio,
   musicChoiceSchema,
@@ -13,7 +14,14 @@ import { currentUser } from '../access.ts';
 import { readConsistently } from '../consistent-read.ts';
 import { violatesUnique } from '../database-errors.ts';
 import { ApiError } from '../errors.ts';
-import { chooseMusic, isPartsPending, planMusic, planParts, readMusicStudio } from '../music.ts';
+import {
+  changeLineTime,
+  chooseMusic,
+  isPartsPending,
+  planMusic,
+  planParts,
+  readMusicStudio,
+} from '../music.ts';
 import { submit, submitOnce } from '../submission.ts';
 import { idParamsSchema } from './settings.ts';
 
@@ -72,6 +80,12 @@ export function musicRoutes(
     if (isNew) reply.code(201);
     return read(workId);
   });
+  /** 主人听着改一句几时唱。字幕、切点吸到哪里，都照它。 */
+  app.patch('/api/musics/:id/lines', async (request): Promise<MusicStudio> => {
+    const { id } = idParamsSchema.parse(request.params);
+    return read(await changeLineTime(db, id, lineTimeSchema.parse(request.body)));
+  });
+
   const pending = () => new ApiError(409, 'not_ready', '这首歌正在对，等它做好再说');
 
   async function requireWork(id: string) {

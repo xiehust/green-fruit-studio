@@ -34,6 +34,7 @@ import { readConsistently } from './consistent-read.ts';
 import { ApiError } from './errors.ts';
 import { fingerprintOf } from './freshness.ts';
 import { findWork } from './routes/settings.ts';
+import { requireSeries } from './song-cut.ts';
 import { type ChosenTextModel, chooseTextModel } from './text-model.ts';
 import { readVideoDefaults } from './video-models.ts';
 
@@ -56,6 +57,11 @@ export async function importScript(
   const { requestId, name, format, content, notes } = script;
   const existing = await findByRequestId(db, requestId);
   if (existing) return { id: existing.id, created: false };
+  await requireSeries(
+    db,
+    { works: workId },
+    'MV 跟着歌走，没有剧本。先在“歌”里写词、选歌，再照歌切镜头',
+  );
 
   // 数据库存不了这两种，悄悄换掉又会改动原文，所以不收。
   if (content.includes('\0') || !content.isWellFormed()) {

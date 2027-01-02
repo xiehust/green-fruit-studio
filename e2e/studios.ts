@@ -51,9 +51,12 @@ export const SPEECH_KEY = 'sk-minimax-e2e-only-7f3a';
 export const OPEN = studioAt('no_sign_in', 110);
 /** 接上了真的音色和自部署的 H3，给角色定音色，见 character-voices.test.ts。只用到 H3 的连接，不连机器。 */
 export const VOICES = studioAt('voices', 120);
+/** 做 MV，音乐机器是本机的假服务，见 mv.test.ts。 */
+export const MV = studioAt('mv', 130);
+export const MV_SONG_PORT = port + 131;
 export const STUDIOS = [
   ...[MAIN, MODELS, SPLITTING, HOME, IMAGES],
-  ...[PICKING, SELF_HOSTED, AGENT, SPEECH, OPEN, VOICES],
+  ...[PICKING, SELF_HOSTED, AGENT, SPEECH, OPEN, VOICES, MV],
 ];
 
 /** 测试文件用 test.use(inStudio(MODELS)) 换到另一套。 */

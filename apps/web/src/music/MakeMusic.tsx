@@ -69,25 +69,30 @@ export function MakeMusic({
   models,
   pieces,
   read,
+  onlySong,
 }: {
   url: string;
   models: readonly MusicModelOption[];
   pieces: readonly MusicPiece[];
   read: () => Promise<boolean>;
+  /** MV 照着一首歌拍，用不上配乐。 */
+  onlySong: boolean;
 }) {
   const [makes, setMakes] = useState<MusicMakes>('song');
   return (
-    <Panel className="make-music" title="做一首" aria-label="做一首">
-      <Segmented
-        label="做什么"
-        hideLabel
-        value={makes}
-        options={[
-          { value: 'song', label: '歌，有人唱', icon: MicVocal },
-          { value: 'score', label: '配乐，没有人声', icon: Music },
-        ]}
-        onChange={setMakes}
-      />
+    <Panel className="make-music" title={onlySong ? '歌词和风格' : '做一首'} aria-label="做一首">
+      {!onlySong && (
+        <Segmented
+          label="做什么"
+          hideLabel
+          value={makes}
+          options={[
+            { value: 'song', label: '歌，有人唱', icon: MicVocal },
+            { value: 'score', label: '配乐，没有人声', icon: Music },
+          ]}
+          onChange={setMakes}
+        />
+      )}
       {(['song', 'score'] as const).map((one) => (
         <div key={one} hidden={one !== makes}>
           <MakeForm

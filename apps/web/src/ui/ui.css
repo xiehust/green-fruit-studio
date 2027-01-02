@@ -939,3 +939,85 @@ body:has(.modal) .layer {
   outline: 2px solid var(--accent-text);
   outline-offset: 2px;
 }
+
+/* 带图标的几张卡片里选一张，见 PickCards。 */
+.pick-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+}
+
+.pick-cards.large > legend {
+  color: var(--text);
+  font-weight: 600;
+  font-size: 18px;
+}
+
+.pick-cards.large > .hint {
+  margin-bottom: 4px;
+}
+
+.pick-card {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 12px;
+}
+
+.pick-cards.large .pick-card {
+  padding: 18px 20px;
+}
+
+.pick-icon {
+  margin-top: 2px;
+  color: var(--text-2);
+}
+
+.pick-card:has(:checked) .pick-icon {
+  color: var(--accent-text);
+}
+
+.pick-body {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+}
+
+.pick-cards.large strong {
+  font-size: 15px;
+}
+
+.pick-note {
+  color: var(--text-2);
+  font-size: var(--size-small);
+}
+
+.pick-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  align-items: center;
+  margin-top: 8px;
+}
+
+.pick-steps b {
+  padding: 1px 8px;
+  color: var(--text-2);
+  font-weight: 500;
+  background: var(--bg-control);
+  border-radius: var(--radius-small);
+}
+
+.pick-steps svg {
+  color: var(--text-3);
+}
+
+/* 选中了哪一张，颜色之外还有一个点。 */
+.pick-dot {
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid var(--text-3);
+  border-radius: 50%;
+}
+
+.pick-card:has(:checked) .pick-dot {
+  border: 5.5px solid var(--accent);
+}

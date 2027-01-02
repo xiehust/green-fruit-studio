@@ -58,7 +58,7 @@ export async function readHome(
 ): Promise<Home> {
   const rows = await db
     .selectFrom('works')
-    .select(['id', 'name', 'aspect_ratio', 'style_type'])
+    .select(['id', 'name', 'work_kind', 'aspect_ratio', 'style_type'])
     .where('archived_at', 'is', null)
     .execute();
   const changedAt = await readChangedAt(db);
@@ -112,6 +112,7 @@ export async function readHome(
       (work): HomeWork => ({
         id: work.id,
         name: work.name,
+        kind: work.work_kind,
         aspectRatio: work.aspect_ratio,
         styleType: work.style_type,
         coverId: covers.get(work.id) ?? null,
@@ -203,6 +204,7 @@ async function readChangedAt(db: Kysely<Database>): Promise<Map<string, Date>> {
       union all select work_id, max(created_at) from breakdown_versions group by work_id
       union all select work_id, max(updated_at) from final_cuts group by work_id
       union all select work_id, max(created_at) from musics group by work_id
+      union all select work_id, max(updated_at) from song_cuts group by work_id
       union all select work_id, max(updated_at) from previzes group by work_id
       union all select work_id, max(updated_at) from stages group by work_id
       union all select work_id, max(created_at) from picture_choices group by work_id
@@ -224,6 +226,7 @@ async function readEpisodes(db: Kysely<Database>): Promise<EpisodeRow[]> {
       union all select episode_id, updated_at from scenes
       union all select episode_id, at from inside
       union all select episode_id, updated_at from final_cuts
+      union all select episode_id, updated_at from song_cuts
       union all
         select scenes.episode_id, stages.updated_at from stages
         join scenes on scenes.id = stages.scene_id

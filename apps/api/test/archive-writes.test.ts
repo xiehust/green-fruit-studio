@@ -107,6 +107,10 @@ const ELSEWHERE = [
   'POST /api/works/:id/music/pieces',
   'POST /api/works/:id/music/choices',
   'POST /api/musics/:id/parts',
+  // 要是一支选好歌的 MV，在 song-cut.test.ts 里。
+  'POST /api/episodes/:id/song-cut',
+  'POST /api/episodes/:id/song',
+  'PATCH /api/musics/:id/lines',
   // 要有真的配音，在 revoicing.test.ts 里。
   'POST /api/characters/:id/reference-voices',
   'POST /api/characters/:id/reference-voices/:voiceId/approve',

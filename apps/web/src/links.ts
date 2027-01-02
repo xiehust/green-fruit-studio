@@ -7,6 +7,7 @@ import {
   type RecordsPlace,
   type Reference,
   type ShotProgress,
+  type WorkKind,
   type WorkPosition,
 } from '@green-fruit/shared';
 import type { ModelKind } from './models/kinds.ts';
@@ -18,6 +19,12 @@ export const canvasPath = (episodeId: string, shotId?: string) =>
 /** 一集的成片页。 */
 export const finalPath = (episodeId: string) => `/episodes/${episodeId}/final`;
 
+/** 一支 MV 照歌切的那一页，可以直接选中一个镜头。 */
+export const cutPath = (episodeId: string, shotId?: string) =>
+  `/episodes/${episodeId}/cut${shotId ? `?shot=${shotId}` : ''}`;
+
+/** “音乐”页上传的那一处。 */
+export const UPLOAD_ID = 'upload';
 /** 一部作品的音乐：出歌、出配乐、选用和上传。 */
 export const musicPath = (workId: string) => `/works/${workId}/music`;
 
@@ -64,7 +71,14 @@ type AnyReference = Pick<Reference, 'kind' | 'id'>;
 export const referencePath = ({ kind, id }: AnyReference) =>
   `/${kind === 'look' ? 'looks' : 'locations'}/${id}`;
 /** 上次停下的地方。为 null 时还没有剧本，要打开导入对话框。 */
-export function positionPath(workId: string, position: WorkPosition): string | null {
+export function positionPath(
+  workId: string,
+  position: WorkPosition,
+  kind: WorkKind,
+): string | null {
+  // MV 还没有切镜头时，画布是空的。
+  if (kind === 'mv' && position.kind === 'episode' && position.shots === 0)
+    return musicPath(workId);
   if (position.kind === 'episode') return canvasPath(position.episode.id);
   if (position.state === 'none') return null;
   return scriptPath(workId, position.scriptEpisodeId);
@@ -193,6 +207,8 @@ export function agentPath(target: AgentTarget): string {
       return oldStagePath(target.id);
     case 'final':
       return finalPath(target.episodeId);
+    case 'cut':
+      return cutPath(target.episodeId);
     case 'music':
       return musicPath(target.workId);
     case 'jobs':

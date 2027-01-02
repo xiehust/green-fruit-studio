@@ -153,6 +153,11 @@ test('选用的歌设成这一集的歌：和歌词一样的台词自动有了�
   const plain = await music.upload(await makeRecording({ seconds: 3 }));
   const other = await edit({ music: { musicId: plain.id, role: 'song' } });
   expect(other.text).toContain('还没有对过歌词');
+  // 时间还是照原来那首的，标出来，读的时候和网页上都提醒。
+  expect((await view()).cut.lyrics.map(({ outdated }) => outdated)).toEqual([true, true]);
+  const reminded = await agent.use('read_final', { episodeId: episode.id });
+  expect(reminded.text).toContain('时间还是照原来那首歌的');
+  expect(reminded.data.shots[0].sung[0]).toMatchObject({ lineId: first, outdated: true });
   expect((await view()).musics.map(({ phrases }) => phrases?.length ?? null)).toEqual([null, 3]);
   // 换回对过的那一首，全部照它的。
   await edit({ music: { musicId: chosen.id, role: 'song' } });

@@ -2788,3 +2788,12 @@ label.work-name input {
 .cut-name {
   overflow-wrap: anywhere;
 }
+
+/* 新建作品：要比较的卡片宽一些，填写的不用那么宽。 */
+.new-work {
+  max-width: 900px;
+}
+
+.new-work > .field:not(.pick-cards) {
+  max-width: 600px;
+}

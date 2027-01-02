@@ -28,9 +28,12 @@ import { moveAfter, nextPosition } from '../ordering.ts';
 import { quoteVideo } from '../quotes.ts';
 import { lockSegments, readShotIds, requireIdle, tidySegments } from '../regroup.ts';
 import { findSegment, readSegment, snapshotToFilm } from '../segments.ts';
+import { CUT_BY_SONG, requireSeries } from '../song-cut.ts';
 import { requireVideoModel } from '../video-models.ts';
 import { changedByOthers } from './episodes.ts';
 import { idParamsSchema } from './settings.ts';
+
+const NO_LINES = 'MV 里唱的词在歌里，字幕照歌出，镜头里不写台词。要改词，请到“歌”那一步';
 
 /** 镜头、台词和生成段。 */
 export function shotRoutes(
@@ -40,6 +43,7 @@ export function shotRoutes(
   app.post('/api/scenes/:id/shots', async (request, reply): Promise<Shot> => {
     const { id: sceneId } = idParamsSchema.parse(request.params);
     const { requestId } = newShotInputSchema.parse(request.body);
+    await requireSeries(db, { scenes: sceneId }, CUT_BY_SONG);
     const findExisting = (from: Kysely<Database>) =>
       from.selectFrom('shots').select('id').where('request_id', '=', requestId).executeTakeFirst();
     const { row, created } = await createOnce(
@@ -66,6 +70,8 @@ export function shotRoutes(
     const { id } = idParamsSchema.parse(request.params);
     const { version, saveId, cast, lines, english, ...own } = shotChangesSchema.parse(request.body);
     const { durationMs, cameraMove, cameraPosition, ...fields } = own;
+    if (durationMs !== undefined) await requireSeries(db, { shots: id }, CUT_BY_SONG);
+    if (lines && lines.length > 0) await requireSeries(db, { shots: id }, NO_LINES);
     const updated = await db
       .transaction()
       .execute(async (trx) => {
@@ -101,6 +107,7 @@ export function shotRoutes(
 
   app.post('/api/shots/:id/move', async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params);
+    await requireSeries(db, { shots: id }, CUT_BY_SONG);
     await moveAfter(db, 'shots', id, moveInputSchema.parse(request.body).after);
     return reply.code(204).send();
   });
@@ -108,6 +115,7 @@ export function shotRoutes(
   // 有过生成记录的也可以删。任务、花费和结果都留着，在作品的“生成记录”里看。
   app.delete('/api/shots/:id', async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params);
+    await requireSeries(db, { shots: id }, CUT_BY_SONG);
     await db.transaction().execute(async (trx) => {
       const shot = await trx
         .selectFrom('shots')

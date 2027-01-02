@@ -17,6 +17,7 @@ import {
   ArchivedPage,
   CanvasPage,
   CharacterPage,
+  CutPage,
   EditWorkPage,
   EpisodeShotsPage,
   EpisodesPage,
@@ -167,6 +168,7 @@ function Frame({ onSignOut }: { onSignOut: () => void }) {
                 <Route path="/works/:id/music" element={<MusicPage />} />
                 <Route path="/works/:id/jobs" element={<WorkJobsPage />} />
                 <Route path="/episodes/:id" element={<CanvasPage />} />
+                <Route path="/episodes/:id/cut" element={<CutPage />} />
                 <Route path="/episodes/:id/final" element={<FinalPage />} />
                 <Route
                   element={

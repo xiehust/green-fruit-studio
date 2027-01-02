@@ -28,9 +28,20 @@ const ms = z
   .max(24 * 60 * 60_000);
 /** 一句唱的台词，时间从歌的开头算起。 */
 export const lyricSchema = z
-  .strictObject({ lineId: z.uuid(), startMs: ms, endMs: ms })
+  .strictObject({
+    lineId: z.uuid(),
+    startMs: ms,
+    endMs: ms,
+    /** 换过歌，这一句在新的歌词里找不到，时间还是照原来那首的。重新写过时间就没有了。 */
+    outdated: z.literal(true).optional(),
+  })
   .refine(({ startMs, endMs }) => endMs - startMs >= LYRIC_MIN_MS, '唱完要在开口之后');
-export type Lyric = z.infer<typeof lyricSchema>;
+export interface Lyric {
+  lineId: string;
+  startMs: number;
+  endMs: number;
+  outdated?: true | undefined;
+}
 
 /** 唱的不排在镜头里，也不会为了念完把镜头延长，所以后面的镜头会往前移。sung 是哪几句。 */
 export function layOutSung(

@@ -35,6 +35,7 @@ export function Drawer({
 }) {
   const [isOpen, setOpen] = useRemembered('canvas-drawer', window.innerHeight >= TALL_ENOUGH);
   const [tab, setTab] = useState<DrawerTab>('preview');
+  const isMv = usePlace().summary?.work.kind === 'mv';
   const waiting = progress.shots.filter(({ attentionJobId }) => attentionJobId).length;
   const { going, idle } = countActive(progress.shots);
   const show = (next: DrawerTab) => {
@@ -55,7 +56,7 @@ export function Drawer({
   const tabs = (
     // biome-ignore lint/a11y/useSemanticElements: 只是把两个按钮归在一起，不是表单
     <div className="tabs canvas-drawer-tabs" role="group" aria-label="下面显示什么">
-      {tabOf('preview', '整集预演')}
+      {tabOf('preview', isMv ? '整支预演' : '整集预演')}
       {tabOf(
         'tasks',
         '任务',

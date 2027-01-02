@@ -212,7 +212,7 @@ test('顶栏的摘要：集的先后、定稿进度和预算；停用的不算�
     (await member.send('GET', `/api/works/${work.id}/summary`)).json();
   const none = { reservedCents: 0, settledCents: 0 };
   expect(await summary()).toEqual({
-    work: { id: work.id, name: '摘要' },
+    work: { id: work.id, name: '摘要', kind: 'series' },
     archived: null,
     episodes: [],
     references: { approved: 0, total: 0 },

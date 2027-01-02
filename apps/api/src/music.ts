@@ -14,6 +14,7 @@ import { checkVideoModel, type ModelRuntime } from '@green-fruit/models/sand-ai'
 import {
   isSelfHosted,
   type LibraryMusic,
+  type lineTimeSchema,
   MUSIC_MAKES_LABELS,
   MUSICS_MAX,
   type Music,
@@ -22,13 +23,15 @@ import {
   type MusicPiece,
   type MusicStudio,
   type musicRequestSchema,
+  retimeLine,
 } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
 import type { z } from 'zod';
 import { anyOf } from './any-of.ts';
 import { createOnce } from './create-once.ts';
-import { ApiError } from './errors.ts';
+import { ApiError, archivedError } from './errors.ts';
 import { readMusics } from './final-cuts.ts';
+import { readCarried } from './song-cut.ts';
 
 /*
  * 在 studio 里做音乐，见 ADR 0040：出歌、出配乐，选用，给歌对歌词、分人声。都不属于哪个镜头，只属于作品。
@@ -63,7 +66,7 @@ export async function readMusicStudio(
 ): Promise<MusicStudio> {
   const work = await db
     .selectFrom('works')
-    .select(['id', 'name'])
+    .select(['id', 'name', 'work_kind'])
     .where('id', '=', workId)
     .where('deleted_at', 'is', null)
     .executeTakeFirst();
@@ -105,10 +108,25 @@ export async function readMusicStudio(
   return {
     workId: work.id,
     workName: work.name,
+    mv: work.work_kind === 'mv' ? await readMv(db, workId) : null,
     models: await readMusicModels(db, runtime),
     pieces,
     musics: await readLibrary(db, workId, details),
   };
+}
+
+async function readMv(db: Db, workId: string): Promise<MusicStudio['mv']> {
+  const row = await db
+    .selectFrom('episodes')
+    .select('id')
+    .select(
+      sql<number>`(select count(*)::int from song_spans where episode_id = episodes.id)`.as(
+        'shots',
+      ),
+    )
+    .where('work_id', '=', workId)
+    .executeTakeFirst();
+  return row ? { episodeId: row.id, shots: row.shots, ...(await readCarried(db, row.id)) } : null;
 }
 
 async function readDetails(db: Db, workId: string) {
@@ -314,6 +332,42 @@ export async function planParts(
       },
     ],
   };
+}
+
+/** 改一句几时唱，返回是哪部作品的。时间跟着声音文件走，后台也写那张表，所以归档了没有要在这里看。 */
+export async function changeLineTime(
+  db: Db,
+  musicId: string,
+  { index, was, startMs, endMs }: z.output<typeof lineTimeSchema>,
+): Promise<string> {
+  return db.transaction().execute(async (trx) => {
+    const row = await trx
+      .selectFrom('musics')
+      .innerJoin('works', 'works.id', 'musics.work_id')
+      .innerJoin('song_details as own', 'own.media_id', 'musics.media_id')
+      .select(['musics.work_id', 'works.archived_at', 'own.media_id', 'own.timing'])
+      .where('musics.id', '=', musicId)
+      .forUpdate('own')
+      // 正在归档的，等它归档完再看。
+      .forShare('works')
+      .executeTakeFirst();
+    if (!row?.timing) throw notReady('这首歌还没有对过歌词，没有时间可以改');
+    if (row.archived_at) throw archivedError();
+    const now = row.timing.lines[index];
+    if (now?.startMs === startMs && now.endMs === endMs) return row.work_id;
+    if (now?.startMs !== was.startMs || now.endMs !== was.endMs) {
+      const message = '这一句的时间刚在别处改过，没有改。请看过现在的再决定';
+      throw new ApiError(409, 'version_conflict', message);
+    }
+    const timing = retimeLine(row.timing, index, { startMs, endMs });
+    if (typeof timing === 'string') throw new ApiError(400, 'invalid_input', timing);
+    await trx
+      .updateTable('song_details')
+      .set({ timing: JSON.stringify(timing), updated_at: new Date() })
+      .where('media_id', '=', row.media_id)
+      .execute();
+    return row.work_id;
+  });
 }
 
 /** 正在对的那一次还没有结果。 */

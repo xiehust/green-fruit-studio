@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { GeneratePanel } from '../generate/GeneratePanel.tsx';
 import { JobCard } from '../JobCard.tsx';
+import { cutPath } from '../links.ts';
 import { ImageThumb } from '../MediaPlayer.tsx';
 import { describeBoth } from '../money.ts';
 import { expiredCandidate, NextSteps } from '../NextSteps.tsx';
@@ -43,13 +44,14 @@ export function ShotInspector({ shotId }: { shotId: string }) {
 /** 同一页里还有候选时用它，和候选放在同一个 ShotProvider 里。 */
 export function ShotTabs() {
   const { jobs, preview, unsaved, running, paused, tab, openTab } = useShot();
-  const { stale, isOutdated, refresh } = useShot();
+  const { stale, isOutdated, refresh, shot } = useShot();
+  const isMv = shot.work.kind === 'mv';
   const finished = useFinished(running.length + paused.length > 0, jobs?.candidates.length ?? 0);
   const waiting = jobs?.jobs.filter(needsPerson).length ?? 0;
   const tabs: TabItem<ShotTab>[] = [
     {
       value: 'content',
-      label: '画面和台词',
+      label: isMv ? '画面' : '画面和台词',
       note: unsaved && <Dot text="，有没保存的改动" />,
       children: <ContentTab />,
     },
@@ -139,6 +141,8 @@ function ContentTab() {
   const fields = { form: editor.form, onChange: editor.edit };
   const count = jobs?.candidates.length ?? 0;
   const cameraNote = useCameraNote();
+  /** MV 唱的词在歌里，长短由切点定，也不合成一段。 */
+  const isMv = shot.work.kind === 'mv';
   return (
     <>
       <Missing />
@@ -151,10 +155,17 @@ function ContentTab() {
           void editor.save();
         }}
       >
-        <MainFields {...fields} cameraNote={cameraNote} />
-        <Lines />
+        <MainFields {...fields} cameraNote={cameraNote} hasDuration={!isMv} />
+        {isMv ? (
+          <p className="hint">
+            长短和谁在唱，在<Link to={cutPath(shot.episode.id, shot.id)}>“照歌切”</Link>
+            里改。唱的词在歌里，这里不写台词。
+          </p>
+        ) : (
+          <Lines />
+        )}
         <CastFields {...fields} characters={characters} />
-        <PlaceField references={preview?.references ?? []} />
+        <PlaceField references={preview?.references ?? []} isMv={isMv} />
         <DetailFields {...fields} />
         <EnglishFields />
         {count > 0 && (
@@ -165,7 +176,7 @@ function ContentTab() {
         )}
         <SaveSection editor={editor} describe={(saved) => describeShot(saved, characters)} />
       </form>
-      <SegmentBox shot={shot} unsaved={unsaved} onChanged={reload} />
+      {!isMv && <SegmentBox shot={shot} unsaved={unsaved} onChanged={reload} />}
       <BlockingFields />
     </>
   );
@@ -194,7 +205,13 @@ function Missing() {
 }
 
 /** 镜头在哪里。地点属于这一场，在左边的列表里改。 */
-function PlaceField({ references }: { references: readonly SegmentReference[] }) {
+function PlaceField({
+  references,
+  isMv,
+}: {
+  references: readonly SegmentReference[];
+  isMv: boolean;
+}) {
   const place = references.find(({ kind }) => kind === 'location');
   if (!place) return null;
   return (
@@ -211,7 +228,9 @@ function PlaceField({ references }: { references: readonly SegmentReference[] })
           </Badge>
         )}
       </Link>
-      <p className="hint">地点跟着这一场走，在分镜页左边场的菜单里改。</p>
+      <p className="hint">
+        {isMv ? '在“照歌切”里换地点。' : '地点跟着这一场走，在分镜页左边场的菜单里改。'}
+      </p>
     </div>
   );
 }

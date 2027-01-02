@@ -44,10 +44,13 @@ export function describeBoth({ simulated, real }: SpendingByMode): string {
 }
 
 /** 一集里镜头的花费。出图和拆剧本不算在里面，所以写明是哪两样，不能像整部作品没有花钱。 */
-export const describeShots = (spending: SpendingByMode): string =>
-  spentCents(spending.simulated) + spentCents(spending.real) === 0
-    ? '视频和配音还没有花费'
-    : `视频和配音：${describeBoth(spending)}`;
+export function describeShots(spending: SpendingByMode, isMv = false): string {
+  // MV 唱的是歌，没有配音。
+  const what = isMv ? '视频' : '视频和配音';
+  return spentCents(spending.simulated) + spentCents(spending.real) === 0
+    ? `${what}还没有花费`
+    : `${what}：${describeBoth(spending)}`;
+}
 
 /** 放在列表里的一小段，只写总数。真的花过钱的只写真的，全部的用 describeBoth。没有花过时为空。 */
 export function describeBriefly({ simulated, real }: SpendingByMode): string {

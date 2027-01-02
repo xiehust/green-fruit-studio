@@ -37,6 +37,7 @@ import { violatesForeignKey } from '../database-errors.ts';
 import { ApiError } from '../errors.ts';
 import { readFinalCut, readFinalView, readMusics } from '../final-cuts.ts';
 import { onClosed } from '../on-closed.ts';
+import { requireSameSong } from '../song-cut.ts';
 import { limitBytes, storeUpload } from '../uploads.ts';
 import { idParamsSchema } from './settings.ts';
 
@@ -56,6 +57,7 @@ export function finalCutRoutes(
     const { id } = idParamsSchema.parse(request.params);
     const { version, saveId, ...given } = finalCutChangesSchema.parse(request.body);
     const before = await readFinalCut(db, id);
+    await requireSameSong(db, id, before.music, given.music);
     if (before.version === version) {
       await save(db, id, { version, saveId, settings: { ...settingsOf(before), ...clean(given) } });
     }

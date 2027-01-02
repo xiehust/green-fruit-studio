@@ -23,6 +23,9 @@ export type ScriptNode = Node<
   {
     workId: string;
     script: EpisodeCanvas['script'];
+    /** MV 的歌，漫剧为 undefined。 */
+    song: EpisodeCanvas['song'];
+    episodeId: string;
     scenes: number;
     shots: number;
     totalMs: number;
@@ -34,6 +37,8 @@ export type ReferenceNode = Node<
     reference: CanvasReference;
     color: string;
     uses: number;
+    /** MV 里没有人说话，不写音色。 */
+    hasVoice: boolean;
     selected: boolean;
     emphasis: Emphasis;
   },
@@ -143,6 +148,8 @@ export function buildNodes({
       data: {
         workId: episode.work.id,
         script,
+        song: canvas.song,
+        episodeId: episode.id,
         scenes: scenes.length,
         shots: allShots.length,
         totalMs: totalOf(allShots),
@@ -161,6 +168,7 @@ export function buildNodes({
         reference,
         color: colors.get(key) ?? SCRIPT_COLOR,
         uses: shotsUsing(canvas, reference).length,
+        hasVoice: canvas.song === undefined,
         selected: selection?.kind === 'reference' && selection.reference === reference,
         emphasis: emphasize(used, key),
       },
@@ -182,7 +190,8 @@ export function buildNodes({
         totalMs: totalOf(shots),
         counts: countStates(shots.flatMap(({ id }) => progressOf.get(id) ?? [])),
         episodeId: episode.id,
-        fill: priceOf(quotes.own[scene.id] ?? quotes.scenes, scene.id),
+        // 合起来的一组不是一场，没有自己的报价。
+        fill: scene.section ? null : priceOf(quotes.own[scene.id] ?? quotes.scenes, scene.id),
       },
     });
     for (const segment of layout.segments) {

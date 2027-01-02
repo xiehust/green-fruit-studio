@@ -9,7 +9,7 @@ import type {
 } from './jobs.ts';
 import type { ReferenceKind } from './settings.ts';
 import type { ShotLink } from './shots.ts';
-import type { AspectRatio, StyleType, WorkSummary } from './works.ts';
+import type { AspectRatio, StyleType, WorkKind, WorkSummary } from './works.ts';
 
 /** 首页读到的数据，一次读完。 */
 export interface Home {
@@ -65,6 +65,7 @@ export function dismissalOf(todo: HomeTodo): Dismissal | null {
 export interface HomeWork {
   id: string;
   name: string;
+  kind: WorkKind;
   aspectRatio: AspectRatio;
   styleType: StyleType;
   /** 封面用最近定稿的地点全景。还没有时为 null。 */

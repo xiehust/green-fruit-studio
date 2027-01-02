@@ -20,6 +20,7 @@ function toWork(row: Selectable<WorksTable>): Work {
   return {
     id: row.id,
     name: row.name,
+    kind: row.work_kind,
     aspectRatio: row.aspect_ratio,
     styleType: row.style_type,
     styleDescription: row.style_description,
@@ -85,24 +86,38 @@ export function workRoutes(
     if (input.videoModel) await requireVideoModel(db, runtime, input.videoModel);
     // 没有写明时照整个 studio 的默认。它现在用不了也照样记下，生成时会说明原因，不悄悄换成模拟的。
     const video = input.videoModel ? input : await readVideoDefault(db);
-    const created = await db
-      .insertInto('works')
-      .values({
-        request_id: input.requestId,
-        name: input.name,
-        aspect_ratio: input.aspectRatio,
-        style_type: input.styleType,
-        style_description: input.styleDescription,
-        budget_limit_cents: input.budgetLimitCents ?? null,
-        video_model: video.videoModel,
-        video_mode: input.videoMode ?? video.videoMode,
-        fills_sound_since: input.fillsSound ? new Date() : null,
-        ...(input.speaking ? { speaking: input.speaking } : {}),
-        save_id: input.requestId,
-      })
-      .onConflict((conflict) => conflict.column('request_id').doNothing())
-      .returningAll()
-      .executeTakeFirst();
+    const created = await db.transaction().execute(async (trx) => {
+      const work = await trx
+        .insertInto('works')
+        .values({
+          request_id: input.requestId,
+          name: input.name,
+          work_kind: input.kind,
+          aspect_ratio: input.aspectRatio,
+          style_type: input.styleType,
+          style_description: input.styleDescription,
+          budget_limit_cents: input.budgetLimitCents ?? null,
+          video_model: video.videoModel,
+          video_mode: input.videoMode ?? video.videoMode,
+          fills_sound_since: input.fillsSound ? new Date() : null,
+          ...(input.speaking ? { speaking: input.speaking } : {}),
+          save_id: input.requestId,
+        })
+        .onConflict((conflict) => conflict.column('request_id').doNothing())
+        .returningAll()
+        .executeTakeFirst();
+      // 一支 MV 正好一集，界面上不让人另外建。
+      if (work?.work_kind === 'mv') {
+        await trx
+          .insertInto('episodes')
+          .values({
+            ...{ request_id: input.requestId, save_id: input.requestId, work_id: work.id },
+            ...{ position: 1, title: '' },
+          })
+          .execute();
+      }
+      return work;
+    });
     if (created) {
       reply.code(201);
       return toWork(created);

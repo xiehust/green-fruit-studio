@@ -17,6 +17,7 @@ import {
   Lock,
   MapPin,
   Mic,
+  Music,
   Play,
   TriangleAlert,
   UserRound,
@@ -26,9 +27,10 @@ import {
 import { createContext, memo, useContext, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { APPROVAL_LOOKS } from '../ApprovalBadge.tsx';
-import { episodeShotsPath, previzPath, scriptPath } from '../links.ts';
+import { cutPath, episodeShotsPath, musicPath, previzPath, scriptPath } from '../links.ts';
 import { Picture } from '../MediaPlayer.tsx';
 import { STATE_TONES } from '../preview/words.ts';
+import { usePlace } from '../shell/place.tsx';
 import { lookOfShot } from '../stages.ts';
 import { Badge } from '../ui/Badge.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -66,8 +68,29 @@ function useBoard() {
 }
 
 const ScriptCard = memo(function ScriptCard({
-  data: { workId, script, scenes, shots, totalMs },
+  data: { workId, script, song, episodeId, scenes, shots, totalMs },
 }: NodeProps<ScriptNode>) {
+  if (song !== undefined) {
+    return (
+      <article className="canvas-card" aria-label="歌">
+        <header>
+          <Music size={14} strokeWidth={2.1} className="canvas-script-icon" aria-hidden />
+          <Link to={musicPath(workId)} className="strong-link">
+            歌
+          </Link>
+          {song?.isTimed && (
+            <Badge tone="ok" icon={Check}>
+              对过歌词
+            </Badge>
+          )}
+        </header>
+        <p className="canvas-excerpt">{song?.name ?? '还没有选歌。'}</p>
+        <p className="muted">
+          <Link to={cutPath(episodeId)}>{shots} 个镜头</Link> · {seconds(totalMs)} 秒
+        </p>
+      </article>
+    );
+  }
   return (
     <article className="canvas-card" aria-label="剧本">
       <header>
@@ -94,7 +117,7 @@ const ScriptCard = memo(function ScriptCard({
 });
 
 const ReferenceCard = memo(function ReferenceCard({
-  data: { reference, color, uses, selected, emphasis },
+  data: { reference, color, uses, hasVoice, selected, emphasis },
 }: NodeProps<ReferenceNode>) {
   const { onSelect, onReach } = useBoard();
   const { kind, id, name, approvedNumber, status, voice } = reference;
@@ -120,7 +143,7 @@ const ReferenceCard = memo(function ReferenceCard({
         <ReferencePictures reference={reference} />
       </span>
       <span className="muted cut">
-        {kind === 'look' && `${voice ?? '还没选音色'} · `}用在 {uses} 个镜头
+        {kind === 'look' && hasVoice && `${voice ?? '还没选音色'} · `}用在 {uses} 个镜头
       </span>
     </button>
   );
@@ -141,7 +164,7 @@ const SceneFrame = memo(function SceneFrame({
   data: { scene, number, shots, totalMs, counts, episodeId, fill },
 }: NodeProps<SceneNode>) {
   const { onFill } = useBoard();
-  const label = sceneLabel(number, scene.location.name, scene.time);
+  const label = scene.section ?? sceneLabel(number, scene.location.name, scene.time);
   return (
     <section className="canvas-scene" aria-label={label}>
       <header>
@@ -212,6 +235,8 @@ const ShotCard = memo(function ShotCard({
   const { id, number, size, durationMs, action } = shot;
   const look = progress && lookOfShot(progress);
   const marks = progress && marksOf(progress);
+  /** MV 唱的是歌，没有配音。 */
+  const isMv = usePlace().summary?.work.kind === 'mv';
   const videoId = progress?.videoId;
   const { isHovering, ...hover } = useHover();
   const sizeLabel = size && SHOT_SIZE_LABELS[size];
@@ -274,7 +299,9 @@ const ShotCard = memo(function ShotCard({
         <span className="canvas-shot-action">{action || '还没有填写动作'}</span>
         {marks && (
           <span className="canvas-shot-marks">
-            <MarkIcon icon={Mic} mark={marks.speech ?? { tone: undefined, text: '没有台词' }} />
+            {!isMv && (
+              <MarkIcon icon={Mic} mark={marks.speech ?? { tone: undefined, text: '没有台词' }} />
+            )}
             <MarkIcon icon={Video} mark={marks.video} />
             <MarkIcon icon={CircleCheck} mark={marks.selection} />
           </span>

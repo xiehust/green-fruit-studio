@@ -180,6 +180,13 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 收到的整份先存进数据库，再由 `apps/worker/src/music.ts` 拆开。zip 只用 `readZip` 读，写明要哪几个、各多大；每句的时间只用 `readListening` 读，不对就当作没有对成，歌照样留下。
   - 存的都是和上传的音乐一样的 WAV，所以选用就是在 `musics` 里加一行，和任务的结果是**同一个文件**：删音乐时不能删还有任务引用的。歌词的时间、人声和伴奏在 `song_details`，主键是声音文件，候选和选用之后是同一份。
   - 可疑的字由 `packages/shared/src/music.ts` 的 `findDoubts` 算，网页和 agent 同一份，都写成“可能”。歌词存主人写的，发出去才用 `toModelLyrics` 换写法。
+- MV（[设计](docs/mv.md)，[ADR 0039](docs/adr/0039-a-music-video-follows-its-song.md)）是另一种作品，`Work.kind` 是 `mv`，数据库里叫 `works.work_kind`：
+  - 切点的规矩都在 `packages/shared/src/song-cut.ts`，网页、接口和 agent 同一份：首尾怎样接、吸到哪里、算不算切断字、要拍几秒、唱的是哪几句、换歌时怎样挪、拍好的视频放哪一截（`cutInVideo`）。写只用 `apps/api/src/song-cut.ts` 的 `writeSongCut` 和 `chooseSong`，总是整支一起写，返回的 `before` 交回去就能撤销。要去掉的镜头写进 `removes`（用 `removedFrom`），带着看到的 `seen`；镜头、场或段上加了主人会写的、会花钱的内容，也要算进 `readCutShots` 的 `seen`，加了引用它们的表，也要在 `readLinks` 和 `restoreShot` 里接回来。页面发的版本号是改之前看到的那一版（`useCutting` 的 `change` 自己记着），不能换成最新的。
+  - 一个镜头独占一场。漫剧才有的事，在接口里用 `requireSeries` 拒绝，写明在 MV 里去哪里做；加了会新建、挪动或删除集、场、镜头和台词的接口，也要想好 MV 能不能用。给人看时用 `bySection` 按歌的段落分组，不说第几场、第几集；集的名字用 `episodeLabel`，第三个参数写 `kind`。
+  - 时间表由 `followSong` 照切点排，镜头不跟着台词延长，也不跟着裁切变短（`EpisodeTimeline.followsSong`）；歌词在那里现算成“唱的台词”，不写进 `lines`。
+  - 用哪首歌照旧在成片的设置里，只能由 `chooseSong` 换，成片页改不了（`requireSameSong`）。
+  - 照着歌的哪一截拍的记在快照的 `span` 里，切点在拍好的范围里挪不算过期。导进来的平常不会过期，在 MV 里要看它对不对得上歌，由 `importedMismatch` 算。
+  - 顶栏的步骤在 `shell/steps.ts` 的 `MV_STEPS`，页面在 `apps/web/src/mv`。改切点都经过 `useCutting`：先在页面上改，再一版一版地发，没收到回答的用同一个编号再发。
 - 一集的时间怎么排，只写在 `packages/shared/src/timeline.ts`：每句说之前停多久由主人写（`pauseMs`，快照里和平常一样时不写），台词念不完时镜头延长，视频长了裁掉、短了停在最后一帧，合成一段的各用自己那一截。整集预演和成片用同一份，视频请求里台词的时间也由它的 `layOutLines` 排，不要在别处另算。没有选用时该看哪个候选，用 `stages.ts` 的 `pickCandidates`。
 - 视频里的人声是不是我们的配音，由后台比（`apps/worker/src/voices.ts`，算法在 `packages/media/src/voice-match.ts`），记在 `heard_voices`；以前的视频也由它自己补上（[ADR 0004](docs/adr/0004-voice-before-picture.md)）。改了算法就把 `VERSION` 加 1，全部重新比。波形对不上的，再由 `voice-respoken.ts` 当作照着重新说了一遍找一次，算不算由 `isRespoken` 决定，界线怎么量的写在 ADR 0004，改了要重新量。声音用视频的还是用配音，由 `timeline.ts` 的 `voiceOf` 认，整段一起；主人自己选的由 `final-cut.ts` 的 `applyVoices` 换上，看时间表之前都要先过它（`applyFinal` 连裁切一起做）。别处只用 `playsVideo(voice)` 看放的是不是视频的，不要另外判断；一句录音是完整的、只剩一部分，还是不是它，用 `heardAs`。候选上的 `soundNotes` 写明没有说完的。没有台词的视频由 `talking.ts` 听有没有人说话，记在 `talk_ms`；拿不准的算没有，照样放，吼叫、哭笑和喘气不算说话，算不算由 `timeline.ts` 的 `isTalking` 决定。哪些镜头没有声音用 `isQuiet`，成片里放不放由 `playsOwnSound` 决定（`ambienceOf` 是 `clear` 的平常就放），别处不另外判断。`playsVideo` 时，放 `picture.soundId`，不再放台词的 `speech`；一句话可能说到下一个镜头里去。测试只用程序合成的声音（`test/support/voice.ts`），真人的录音不能放进仓库。
 - 现场声和环境声（[ADR 0030](docs/adr/0030-location-sound-is-another-job.md)）是任务表里的 `sound`，不另开一套提交、批准和取消：
