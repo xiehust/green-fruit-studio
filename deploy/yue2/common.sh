@@ -22,6 +22,13 @@ SOURCE=https://github.com/multimodal-art-projection/YuE
 SOURCE_COMMIT=1116bea76032bee5668e5f097294d082fa0b84f0
 PYTHON=3.12.16
 digest() { python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest()[:16])'; }
+# of a large file, with whatever python3 this computer has: 3.9 on many, and no sha256sum on a Mac
+sha256() { python3 -c 'import hashlib,sys
+found = hashlib.sha256()
+with open(sys.argv[1], "rb") as file:
+    for part in iter(lambda: file.read(1 << 20), b""):
+        found.update(part)
+print(found.hexdigest())' "$1"; }
 # What the packed environment and the models are made of; anything else here, and prepare.sh makes new ones.
 ENV_KEY="env/$( { cat "$HERE/requirements.txt"; echo "$SOURCE_COMMIT $PYTHON"; } | digest).tar.zst"
 MODEL_KEY="models/$(echo "$MODELS" | digest)"

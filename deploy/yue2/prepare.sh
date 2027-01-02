@@ -33,6 +33,17 @@ if ! has "$ENV_KEY"; then
   compile "$WORK/env"
   put "$WORK/env" "$ENV_KEY"
 fi
+if ! has "$MODEL_KEY.complete"; then
+  for one in $MODELS; do
+    echo "downloading ${one%=*}"
+    # the code in these repositories is left out: the machine runs the copy packed above
+    uvx -q --from huggingface-hub==0.36.2 hf download "m-a-p/${one%=*}" --revision "${one#*=}" --include '*.json' '*.tiktoken' '*.safetensors' '*LICENSE*' '*NOTICES*' --exclude 'examples/*' 'assets/*' --local-dir "$WORK/models/${one%=*}" >/dev/null
+    aws_r s3 sync --only-show-errors --exclude '.cache/*' "$WORK/models/${one%=*}" "s3://$BUCKET/$MODEL_KEY/${one%=*}/"
+    has "$MODEL_KEY/${one%=*}/model.safetensors" || { echo "${one%=*} did not arrive whole; run this again" >&2; exit 1; }
+  done
+  echo "$MODELS" | aws_r s3 cp --only-show-errors - "s3://$BUCKET/$MODEL_KEY.complete"
+fi
+# last, so that the machine can sing even if this fails
 if ! has "$LISTEN_KEY"; then
   echo "packing what listening needs"
   L="$WORK/listen"; rm -rf "$L"; mkdir -p "$L/torch/hub/checkpoints"
@@ -49,18 +60,8 @@ if ! has "$LISTEN_KEY"; then
     echo "downloading $name"
     file="$L/torch/hub/checkpoints/$name"
     curl -fsSL --retry 3 -o "$file" "$address"
-    [ "$(python3 -c 'import hashlib,sys; print(hashlib.file_digest(open(sys.argv[1], "rb"), "sha256").hexdigest())' "$file")" = "$sum" ] || { echo "$name is not what it should be" >&2; exit 1; }
+    [ "$(sha256 "$file")" = "$sum" ] || { echo "$name is not what it should be" >&2; exit 1; }
   done <<<"$LISTEN_FILES"
   put "$L" "$LISTEN_KEY"
-fi
-if ! has "$MODEL_KEY.complete"; then
-  for one in $MODELS; do
-    echo "downloading ${one%=*}"
-    # the code in these repositories is left out: the machine runs the copy packed above
-    uvx -q --from huggingface-hub==0.36.2 hf download "m-a-p/${one%=*}" --revision "${one#*=}" --include '*.json' '*.tiktoken' '*.safetensors' '*LICENSE*' '*NOTICES*' --exclude 'examples/*' 'assets/*' --local-dir "$WORK/models/${one%=*}" >/dev/null
-    aws_r s3 sync --only-show-errors --exclude '.cache/*' "$WORK/models/${one%=*}" "s3://$BUCKET/$MODEL_KEY/${one%=*}/"
-    has "$MODEL_KEY/${one%=*}/model.safetensors" || { echo "${one%=*} did not arrive whole; run this again" >&2; exit 1; }
-  done
-  echo "$MODELS" | aws_r s3 cp --only-show-errors - "s3://$BUCKET/$MODEL_KEY.complete"
 fi
 echo "environment and models are in the bucket; next: up.sh. $WORK can be deleted"

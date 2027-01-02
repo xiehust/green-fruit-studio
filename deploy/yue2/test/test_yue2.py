@@ -2,6 +2,7 @@
 
 import base64
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -157,6 +158,53 @@ class ScriptTest(unittest.TestCase):
         self.set_state(NETWORK, exists=["env/.*"])
         self.assertIn("prepare.sh", self.run_script("up.sh")[1])
         self.assertEqual(self.things(), NETWORK)
+
+    def prepare(self, wrong=False):
+        """prepare.sh with programs that only make files: nothing is downloaded. Returns (status, said, what was sent)."""
+        scripts = self.home / "scripts"
+        shutil.rmtree(scripts, ignore_errors=True)
+        shutil.copytree(SCRIPTS, scripts)
+        common = (scripts / "common.sh").read_text()
+        good = hashlib.sha256(b"weights").hexdigest()
+        # the address is all that the stand-in for curl knows
+        common, count = re.subn(r"(\.pt|\.ckpt)=[0-9a-f]{64}=", rf"\1={'0' * 64 if wrong else good}=", common)
+        self.assertEqual(count, 2)
+        (scripts / "common.sh").write_text(common)
+        for name, script in {
+            "uv": """case "$1 $2" in
+              "python install") mkdir -p "$UV_PYTHON_INSTALL_DIR/$5/lib";;
+              "python find") echo /bin/true;;
+              *) while [ "$1" != --target ]; do shift; done; mkdir -p "$2"; echo made > "$2/package.py";; esac""",
+            "uvx": """while [ $# -gt 0 ]; do [ "$1" != --local-dir ] || { mkdir -p "$2"; echo w > "$2/model.safetensors"; }; shift; done
+              [ -z "$HF_HOME" ] || mkdir -p "$HF_HOME"; """,
+            "git": """[ "$1" != init ] || { mkdir -p "$3/src/yue2"; }""",
+            "curl": """while [ "$1" != -o ]; do shift; done; printf weights > "$2"; """,
+            "zstd": """while [ "$1" != -o ]; do shift; done; cat > "$2"; """,
+        }.items():
+            (self.bin / name).write_text(f"#!/bin/bash\n{script}\n")
+            (self.bin / name).chmod(0o755)
+        self.set_state(NETWORK, exists=["green-fruit-yue2-.*", r"models/.*\.safetensors"])
+        work = self.home / "work"
+        env = {"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": str(self.home), "FAKE_AWS": str(self.home), "YUE_WORK": str(work)}
+        done = subprocess.run(["bash", str(scripts / "prepare.sh")], env=env, capture_output=True, text=True, timeout=60)
+        sent = [re.sub(r"[0-9a-f]{16}", "*", call[-1].split("/", 3)[-1]) for call in self.calls("s3") if "s3://" in call[-1]]
+        return done.returncode, done.stdout + done.stderr, sent
+
+    def test_everything_is_packed_once(self):
+        status, said, sent = self.prepare()
+        self.assertEqual(status, 0, said)
+        # the singing first, so that it does not wait for the listening
+        self.assertEqual(sent, ["env/*.tar.zst", "models/*/YuE2-3B/", "models/*/YuE2-Vae/", "models/*.complete", "env/listen-*.tar.zst"])
+        pack = subprocess.run(["tar", "-tf", str(self.home / "work" / "packed.tar.zst")], capture_output=True, text=True, check=True).stdout
+        for one in ("./torch/hub/checkpoints/model.pt", "./torch/hub/checkpoints/beat_this-final0.ckpt", "./hf/hub/models--Qwen--Qwen3-ASR-1.7B/refs/main", "./env/lib/python3.12/site-packages/package.py"):
+            self.assertIn(one, pack)
+
+    def test_a_wrong_download_is_not_packed(self):
+        status, said, sent = self.prepare(wrong=True)
+        self.assertEqual(status, 1)
+        self.assertIn("model.pt is not what it should be", said)
+        self.assertNotIn("Traceback", said)
+        self.assertNotIn("env/listen-*.tar.zst", sent)
 
     def test_a_bucket_from_before_listening_still_sings(self):
         self.set_state(NETWORK, exists=[r"env/\w+\.tar\.zst", r"models/.*"])
