@@ -38,7 +38,7 @@ function Lists({ loaded }: { loaded: ApprovalList }) {
       <RefreshProblem problem={problem} refresh={refresh} />
       {pending.length === 0 ? (
         <EmptyState icon={ListTodo}>
-          没有等你批准的。agent 要花真钱，或者用你自己的机器时，会先在这里等你点头。
+          没有等你批准的。agent 要花真钱时，会先在这里等你点头；用你自己的机器不收费，不用批准。
         </EmptyState>
       ) : (
         <Panel aria-label="等你批准">

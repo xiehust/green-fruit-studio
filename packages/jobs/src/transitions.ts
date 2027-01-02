@@ -43,14 +43,9 @@ const FRESH = { attempts: 0, next_attempt_at: NOW, problem: '', ...NOT_STALLED }
 
 const yuan = (cents: number) => `${(cents / 100).toFixed(2)} 元`;
 
-/** 做这个任务的自己部署的模型。模拟的、要花钱的都没有。 */
-export const freeModelOf = (job: { model: string; simulated: boolean }) => {
-  const video = videoModelOf(job);
-  return video?.free && !video.simulated ? video : freeImageModelOf(job);
-};
 /** 用自己部署的模型做的，不收钱。只用来写给人看；能不能不经过主人，用 findPaid 认。 */
 export const isFreeJob = (job: { model: string; simulated: boolean }): boolean =>
-  freeModelOf(job) !== undefined;
+  videoModelOf(job)?.free === true || freeImageModelOf(job) !== undefined;
 
 /** 发出请求时的任务。供应商的回答说的是那时的编号，不一定是现在的。 */
 export type Sent = Pick<Selectable<Database['jobs']>, 'id' | 'status' | 'provider_job_id'>;

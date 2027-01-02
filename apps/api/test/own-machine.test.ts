@@ -1,24 +1,41 @@
-import { type AgentSource, findPaid, submitJobs, transitions } from '@green-fruit/jobs';
-import { findVideoModel, type VideoInput } from '@green-fruit/models';
+import { type AgentSource, findPaid, readPaid, submitJobs, transitions } from '@green-fruit/jobs';
+import { findVideoModel, IMAGE_MODELS, VIDEO_MODELS, type VideoInput } from '@green-fruit/models';
 import { modelRuntimeFromEnv } from '@green-fruit/models/sand-ai';
-import type {
-  Approval,
-  BatchOptions,
-  BatchQuote,
-  ImageGeneration,
-  Job,
-  ModelSettings,
-  Provider,
-  Shot,
-  Work,
+import {
+  type AgentOverview,
+  type Approval,
+  type BatchOptions,
+  type BatchQuote,
+  type ImageGeneration,
+  JOB_KINDS,
+  type Job,
+  type JobKind,
+  type ModelSettings,
+  PROTOCOLS,
+  type Protocol,
+  type Provider,
+  type Shot,
+  type Work,
 } from '@green-fruit/shared';
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from 'vitest';
+import { z } from 'zod';
 import { type AgentClient, connectAgent } from '../../../test/support/agent.ts';
 import { chooseImages, chooseOwnImages } from '../../../test/support/image-settings.ts';
 import { overlap, slowly } from '../../../test/support/overlap.ts';
 import { type SandAi, startSandAi } from '../../../test/support/sand-ai.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
 import { callAs } from '../src/agent/gate.ts';
+import { TOOLS } from '../src/agent/tools/index.ts';
+import { type Tool, writeTool } from '../src/agent/tools/tool.ts';
 import { settingsClient } from './support.ts';
 
 /** 用主人自己的机器和模拟的不收费：不用预算，agent 也不用等批准；有一个收费的，整份照旧。见 ADR 0036。 */
@@ -339,7 +356,7 @@ test('收不收费照模型表和主人填了地址的机器认：少一样、�
     estimatedCents = 0,
     simulated = false,
   ) => ({
-    ...{ model: { model, simulated }, providerId, estimatedCents },
+    ...{ kind: 'video' as JobKind, model: { model, simulated }, providerId, estimatedCents },
   });
   const free = [job(OWN, machine.id), job(OWN, null, 250, true), job('随便', null, 0, true)];
   expect(await findPaid(studio.db, free)).toEqual([]);
@@ -358,8 +375,82 @@ test('收不收费照模型表和主人填了地址的机器认：少一样、�
     job('speech-2.8-hd', null),
     // 不收钱的模型，却有价格。
     job(OWN, machine.id, 1),
+    // 自己的机器不做的事：拆剧本、配音，写着自己机器的模型也不算。
+    { ...job(OWN, machine.id), kind: 'breakdown' as const },
+    { ...job(OWN, machine.id), kind: 'speech' as const },
+    { ...job(OWN, machine.id), kind: 'image' as const },
   ];
   expect(await findPaid(studio.db, [...free, ...paid])).toEqual(paid);
+});
+
+test('数据库和程序认得一样严：每种任务、每个模型、每种接口和地址都比一遍', async () => {
+  const providers: (string | null)[] = [null, crypto.randomUUID()];
+  const auths: Partial<Record<Protocol, string>> = { sand_ai: 'bearer', minimax: 'bearer' };
+  await studio.pool.query('alter table providers disable trigger user');
+  await studio.pool.query(`delete from providers;
+    alter table providers drop constraint if exists providers_auth_of_protocol`);
+  // 每种接口各一个，有地址的、空地址的、没有地址的。只看认不认，所以不管别的限制。
+  await studio.pool.query(`do $$ declare one record; begin
+    for one in select conname from pg_constraint where conrelid = 'providers'::regclass
+        and contype = 'c' loop
+      execute format('alter table providers drop constraint %I', one.conname);
+    end loop; end $$;
+    drop index providers_one_per_video_protocol`);
+  for (const protocol of PROTOCOLS) {
+    for (const url of [MACHINE, '', null]) {
+      const id = crypto.randomUUID();
+      providers.push(id);
+      await studio.pool.query(
+        `insert into providers (id, request_id, name, protocol, auth, base_url, save_id)
+           values ($1, $1, $2, $3, $4, $5, $1)`,
+        [id, id, protocol, auths[protocol] ?? 'none', url],
+      );
+    }
+  }
+  const models = [
+    ...new Set([
+      ...VIDEO_MODELS.filter(({ simulated }) => !simulated).map(({ model }) => model),
+      ...IMAGE_MODELS.flatMap(({ operations }) =>
+        Object.values(operations).flatMap((endpoint) => endpoint?.model ?? []),
+      ),
+      ...['speech-2.8-hd', 'fake-model', 'self-hosted-magi-2-pro'],
+    ]),
+  ];
+  const all = JOB_KINDS.flatMap((kind) =>
+    models.flatMap((model) =>
+      providers.flatMap((providerId) =>
+        [0, 1].map((estimatedCents) => ({
+          ...{ kind, model: { model, simulated: false }, providerId, estimatedCents },
+        })),
+      ),
+    ),
+  );
+  const paid = new Set(await findPaid(studio.db, all));
+  const { rows } = await studio.pool.query<{ own: boolean }>(
+    `select is_on_own_machine(kind, model, null, provider, cents) as own
+       from unnest($1::text[], $2::text[], $3::uuid[], $4::integer[])
+         with ordinality as one (kind, model, provider, cents, at) order by at`,
+    [
+      all.map(({ kind }) => kind),
+      all.map(({ model }) => model.model),
+      all.map(({ providerId }) => providerId),
+      all.map(({ estimatedCents }) => estimatedCents),
+    ],
+  );
+  const nameOf = ({ kind, model, providerId }: (typeof all)[number]) =>
+    `${kind} ${model.model} ${providerId}`;
+  const byProgram = all.filter((one) => !paid.has(one)).map(nameOf);
+  const byDatabase = all.filter((_, index) => rows[index]?.own).map(nameOf);
+  expect(byDatabase).toEqual(byProgram);
+  // 三个视频模型各能拍和做声音，一个图片模型。
+  expect(byProgram).toHaveLength(7);
+  // 写着用哪个语言模型的，别的都对得上也不算。
+  const text = await studio.pool.query(
+    `select is_on_own_machine('video', $1, gen_random_uuid(), id, 0) as own from providers
+       where protocol = 'self_hosted_magi' and base_url <> ''`,
+    [OWN],
+  );
+  expect(text.rows).toEqual([{ own: false }]);
 });
 
 test('直接写数据库也一样：agent 的任务没有批准，只有交给自己机器、一分钱不记的写得进去', async () => {
@@ -394,6 +485,13 @@ test('直接写数据库也一样：agent 的任务没有批准，只有交给�
   await expect(insert(vendor.id, 0)).rejects.toThrow('jobs_agent_needs_approval');
   await expect(insert(machine.id, 1)).rejects.toThrow('jobs_agent_needs_approval');
   await insert(machine.id, 0);
+  // 地址是空的，不算主人填过。
+  await studio.pool.query(`update providers set base_url = '' where id = $1`, [machine.id]);
+  await expect(insert(machine.id, 0)).rejects.toThrow('jobs_agent_needs_approval');
+  await studio.pool.query('update providers set base_url = $2 where id = $1', [
+    machine.id,
+    MACHINE,
+  ]);
   await expect(
     studio.pool.query('update jobs set cost_cents = 5 where id = $1', [row?.id]),
   ).rejects.toThrow('jobs_agent_needs_approval');
@@ -446,13 +544,126 @@ test('不收费的提不了“等你批准”：请 agent 直接做', async () =
   const job = await me.submitVideo(shots[0]);
   await agent.use('quote', scopeOf(shots)).catch(() => {});
   await generate(shots);
-  for (const body of [{ kind: 'cancel', jobIds: [job.id] }]) {
-    const refused = await asAgent('/api/approvals', body);
-    expect([refused.statusCode, refused.json().message]).toEqual([
-      400,
-      expect.stringContaining('都不收费，不用主人批准'),
-    ]);
-  }
+  const refused = await asAgent('/api/approvals', { kind: 'cancel', jobIds: [job.id] });
+  expect([refused.statusCode, refused.json().message]).toEqual([
+    400,
+    expect.stringContaining('都不收费，不用主人批准'),
+  ]);
+  // 提生成要在它的一步里才做得了，所以临时加一个工具，原样去提，不先分收不收费。
+  const { shots: others } = await newShots([OWN, null], 10_000);
+  (TOOLS as Tool[]).push(
+    writeTool({
+      ...{ name: 'propose_anyway', title: '照样去提', description: '', input: z.strictObject({}) },
+      run: async ({ call }) => {
+        await call('POST', '/api/approvals', { kind: 'submit', shots: scopeOf(others) });
+        return { text: '提了', activity: null };
+      },
+    }),
+  );
+  onTestFinished(() => void (TOOLS as Tool[]).pop());
+  const proposed = await agent.tryUse('propose_anyway');
+  expect([proposed.isError, proposed.text]).toEqual([
+    true,
+    expect.stringContaining('都不收费，不用主人批准，直接用 generate 提交'),
+  ]);
+  expect((await studio.pool.query('select 1 from agent_approvals')).rows).toEqual([]);
+});
+
+test('提交时锁住机器的设置：认完收不收费、还没有写进去，主人改地址要等它', async () => {
+  const { shots } = await newShots([OWN]);
+  const [said, changed] = await slowly(studio.pool, 'insert on jobs', () =>
+    overlap(
+      () => generate(shots),
+      () =>
+        me.send('PATCH', `/api/providers/${machine.id}`, {
+          body: {
+            ...{ version: machine.version, saveId: crypto.randomUUID() },
+            baseUrl: 'http://127.0.0.1:10',
+          },
+        }),
+    ),
+  );
+  expect([said.isError, changed.statusCode]).toEqual([false, 200]);
+  expect(await jobs()).toHaveLength(1);
+});
+
+test('记着花过钱的，写着自己的机器也当作收费：agent 不能直接取消', async () => {
+  const { shots } = await newShots([OWN], 10_000);
+  const job = await me.submitVideo(shots[0]);
+  await generate([shots[0]]);
+  await studio.pool.query('update jobs set cost_cents = 5 where id = $1', [job.id]);
+  expect(await readPaid(studio.db, { ids: [job.id] })).toEqual([job.id]);
+  const refused = await asAgent(`/api/jobs/${job.id}/cancel`, {});
+  expect(refused.json()).toMatchObject({ error: 'forbidden' });
+  expect((await me.readJob(job.id)).status).toBe('queued');
+});
+
+test('混着提了一份，再单独提里面不收费的：当场说清楚原来那一份不能批准了', async () => {
+  const { shots, workId } = await newShots([OWN, PAID, OWN], 10_000);
+  const { data } = await generate(shots.slice(0, 2));
+  // 和那一份没有关系的，不提它。
+  const apart = await generate(shots.slice(2));
+  expect(apart.text).not.toContain('注意');
+  expect(apart.data.outdatedApprovals).toBeUndefined();
+  const said = await generate(shots.slice(0, 1));
+  expect(said.text).toContain(
+    '等主人批准的“做 2 个视频”里也有这几个，现在对不上了，他已经不能批准',
+  );
+  expect(said.data.outdatedApprovals).toEqual([data.approvalId]);
+  expect((await readApproval(data.approvalId)).changes).not.toEqual([]);
+  const { activities } = (
+    await me.send('GET', `/api/agent?workId=${workId}`)
+  ).json<AgentOverview>();
+  expect(activities[0]?.summary).toContain('等你批准的“做 2 个视频”里也有这几个，不能再批准了');
+  // 收费的重新提一份，原来那一份跟着作废，不用另外撤回。
+  const again = await generate(shots.slice(1, 2));
+  expect((await readApproval(data.approvalId)).status).toBe('withdrawn');
+  expect((await approve(again.data.approvalId)).statusCode).toBe(200);
+});
+
+test('一次取消几部作品的：每一部里都留一条记录，只写自己的那几个；再来问一次不会多记', async () => {
+  const [one, two] = [await newShots([OWN, OWN]), await newShots([OWN])];
+  const made = [];
+  for (const shot of [...one.shots, ...two.shots]) made.push(await me.submitVideo(shot));
+  const callId = crypto.randomUUID();
+  const input = { do: 'cancel', jobIds: made.map(({ id }) => id), ...WORDS };
+  const said = await agent.use('change_jobs', input, callId);
+  expect(said.text).toContain('取消了 3 个不收费的任务，分在 2 部作品里');
+  await agent.use('change_jobs', input, callId);
+  const activitiesOf = async (workId: string) =>
+    (await me.send('GET', `/api/agent?workId=${workId}`)).json<AgentOverview>().activities;
+  const common = { tool: 'change_jobs', status: 'done', quote: WORDS.owner_words, undo: 'no' };
+  expect(await activitiesOf(one.workId)).toMatchObject([
+    {
+      ...{ ...common, summary: '取消了 2 个还没有做完的不收费的任务' },
+      target: { page: 'jobs', workId: one.workId },
+    },
+  ]);
+  expect(await activitiesOf(two.workId)).toMatchObject([
+    {
+      ...{ ...common, summary: '取消了 1 个还没有做完的不收费的任务' },
+      target: { page: 'jobs', workId: two.workId },
+    },
+  ]);
+});
+
+test('让它停下之后：自己机器的不说成照常扣费，混着的分开说', async () => {
+  const { shots } = await newShots([OWN, PAID], 10_000);
+  await generate(shots.slice(0, 1));
+  await me.send('POST', '/api/agent/stop');
+  const free = await generate(shots.slice(0, 1));
+  expect(free.text).toContain('1 个还没有交给主人自己的机器（不收费），会照常交，主人不要的话');
+  expect(free.text).not.toContain('扣费');
+  const read = await agent.use('quote', scopeOf(shots.slice(1)));
+  expect(read.text).toContain('已经提交的任务照常做完，收费的照常扣费');
+  await me.send('POST', '/api/agent/resume');
+  const { data } = await generate(shots.slice(1));
+  await approve(data.approvalId);
+  await me.send('POST', '/api/agent/stop');
+  const mixed = await generate(shots.slice(0, 1));
+  expect(mixed.text).toContain(
+    '2 个还没有交给供应商（占用 1.50 元，其中 1 个用主人自己的机器，不收费），会照常交、照常扣费',
+  );
 });
 
 test('设了预算上限、已经用满了，不收费的也照样能做', async () => {

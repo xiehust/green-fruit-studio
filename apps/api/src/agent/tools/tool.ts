@@ -26,6 +26,8 @@ export interface Activity {
   changes?: ActivityChange[];
   /** 不写就是不能改回去。 */
   undo?: UndoDraft[];
+  /** 这一步还动了别的作品，每一部各记一条，不能改回去。 */
+  others?: Pick<Activity, 'workId' | 'summary' | 'target'>[];
 }
 
 export interface ToolAnswer {

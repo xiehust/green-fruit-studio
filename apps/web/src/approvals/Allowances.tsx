@@ -127,12 +127,17 @@ function Item({
   const takeBack = async () => {
     await run('收回', async () => {
       const { unsent, sent } = await api<AgentUnfinished>('GET', unfinishedUrl(work.id));
-      const left = [unsent, sent].reduce((sum, { jobs }) => sum + jobs, 0);
+      const left = unsent.jobs + sent.jobs;
+      const free = unsent.free + sent.free;
+      const charge =
+        free === left
+          ? '，都用你自己的机器，不收费'
+          : `、照常扣费${free > 0 ? `（其中 ${free} 个用你自己的机器，不收费）` : ''}`;
       const isSure = await confirm({
         title: `收回《${work.name}》的额度吗？`,
         body: `收回之后，每次花真钱都要你批准。${
           left > 0
-            ? `已经提交的 ${left} 个照常做、照常扣费；收回之后，还没交给供应商的 ${unsent.jobs} 个可以在这里一起取消。`
+            ? `已经提交的 ${left} 个照常做${charge}；收回之后，还没交给供应商的 ${unsent.jobs} 个可以在这里一起取消。`
             : ''
         }`,
         confirm: '收回',

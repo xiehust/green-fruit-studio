@@ -4,6 +4,7 @@ import {
   ACTIVE_STATUSES,
   type Allowance,
   type Approval,
+  type ApprovalList,
   activityOf,
   BATCH_CANDIDATES_MAX,
   type BatchProgress,
@@ -250,10 +251,14 @@ export const generateTools: Tool[] = [
       if (shots && (!shots.fingerprint || shots.simulated.jobs + shots.real.jobs === 0)) {
         throw new ApiError(409, 'not_ready', `没有能做的。${describeBlocked(shots)}`);
       }
-      const batch = shots && (await submitShots(call, options, shots));
-      const jobs: Job[] = [];
-      for (const image of images) jobs.push(...(await submitImage(call, image)));
-      for (const own of pictures) jobs.push(...(await submitPictures(call, own)));
+      const { made, outdated } = await withOutdated(call, async () => {
+        const batch = shots && (await submitShots(call, options, shots));
+        const jobs: Job[] = [];
+        for (const image of images) jobs.push(...(await submitImage(call, image)));
+        for (const own of pictures) jobs.push(...(await submitPictures(call, own)));
+        return { batch, jobs };
+      });
+      const { batch, jobs } = made;
       const workId = batch?.workId ?? jobs[0]?.workId ?? null;
       const what = [
         batch && batch.speech > 0 && `${batch.speech} 句配音`,
@@ -273,14 +278,16 @@ export const generateTools: Tool[] = [
             : `${isMixed ? `${onOwn} 个用主人自己的机器，别的是模拟的` : '用主人自己的机器'}，都不收费，不用批准。`,
           '用 check_jobs 等结果。',
           later > 0 ? `有 ${later} 段这次只做配音，配音好了之后再提交一次，才会做视频。` : '',
+          tellOutdated(outdated),
         ].join(''),
         data: {
           ...(batch ? { batchId: batch.requestId, jobs: batch.jobs } : {}),
           ...(jobs.length > 0 ? { jobIds: jobs.map(({ id }) => id) } : {}),
+          ...listOutdated(outdated),
         },
         activity: {
           workId,
-          summary: `提交了${what.join('、')}（${onOwn === 0 ? '模拟，没有花钱' : isMixed ? '自己的机器和模拟的，没有花钱' : '用自己的机器，没有花钱'}）`,
+          summary: `提交了${what.join('、')}（${onOwn === 0 ? '模拟，没有花钱' : isMixed ? '自己的机器和模拟的，没有花钱' : '用自己的机器，没有花钱'}）${noteOutdated(outdated)}`,
           ...(only && !batch && pictures.length === 0
             ? { target: { page: only.kind, id: only.id } }
             : workId
@@ -448,7 +455,7 @@ const NEXT_SIMULATED = '参数不变，用 generate 提交。';
 const NEXT_FREE =
   '都不收费，不用预算、额度，也不用主人在网页上批准。告诉他要做几个、用他的哪台机器，他说要做，再用 generate（参数不变），直接就提交。';
 const NEXT_PAID =
-  '里面有收费的，整份都要主人同意：把模型和金额告诉他，他说要做，再用 generate（参数不变）。额度够的直接提交，不够的由他在网页上批准。不收费的单独提，就不用等。';
+  '里面有收费的，整份都要主人同意：把模型和金额告诉他，他说要做，再用 generate（参数不变）。额度够的直接提交，不够的由他在网页上批准。不收费的现在就分开提，不用跟着等；混着提了再单独提，原来那一份就不能批准了。';
 const NEEDS_WORDS =
   '真的生成或者取消，要主人先说过。把要做几个、用什么模型和金额告诉他，等他说了，把原话填进 owner_words 再来。这一次什么都没有做，也没有花钱';
 function requireWords(words: string) {
@@ -607,23 +614,58 @@ function describeApproval(approval: Approval): ToolAnswer {
   };
 }
 
+/**
+ * 直接提交的这几个，等主人批准的里面可能也有：提交之后那一份就对不上了，主人点了也没有用。提交前还好好的、提交后变
+ * 了的就是，要当场说清楚，不能等主人点了才发现。
+ */
+async function withOutdated<T>(
+  call: Call,
+  submit: () => Promise<T>,
+): Promise<{ made: T; outdated: Approval[] }> {
+  const { pending } = await call<ApprovalList>('GET', '/api/approvals');
+  const read = async (ids: readonly string[]) => {
+    const all: Approval[] = [];
+    for (const id of ids) all.push(await call<Approval>('GET', `/api/approvals/${id}`));
+    return all;
+  };
+  const usable = (await read(pending.map(({ id }) => id))).filter(
+    ({ changes }) => changes.length === 0,
+  );
+  const made = await submit();
+  const now = await read(usable.map(({ id }) => id));
+  return { made, outdated: now.filter(({ changes }) => changes.length > 0) };
+}
+const namesOf = (approvals: readonly Approval[]) =>
+  approvals.map(({ what }) => `“${what}”`).join('、');
+const tellOutdated = (outdated: readonly Approval[]): string =>
+  outdated.length > 0
+    ? `注意：等主人批准的${namesOf(outdated)}里也有这几个，现在对不上了，他已经不能批准。把这个告诉主人；里面别的还要做，就重新报价再提一份，不要了用 withdraw_approval 撤回。`
+    : '';
+const listOutdated = (outdated: readonly Approval[]) =>
+  outdated.length > 0 ? { outdatedApprovals: outdated.map(({ id }) => id) } : {};
+/** 写给主人看的。 */
+const noteOutdated = (outdated: readonly Approval[]): string =>
+  outdated.length > 0 ? `。等你批准的${namesOf(outdated)}里也有这几个，不能再批准了，要重新提` : '';
+
 /** 补声音用主人自己的机器，不收费，直接提交。 */
 async function submitSounds(
   call: Call,
   options: Options,
   { fingerprint }: SoundQuote,
 ): Promise<ToolAnswer & { activity: Activity }> {
-  const batch = await call<BatchProgress>('POST', '/api/sounds', {
-    ...toSoundOptions(options),
-    ...{ requestId: crypto.randomUUID(), fingerprint },
-  });
+  const { made: batch, outdated } = await withOutdated(call, () =>
+    call<BatchProgress>('POST', '/api/sounds', {
+      ...toSoundOptions(options),
+      ...{ requestId: crypto.randomUUID(), fingerprint },
+    }),
+  );
   const what = `${batch.jobs} 条声音`;
   return {
-    text: `提交了 ${what}，用主人自己的机器，不收费，不用批准。用 check_jobs 等结果。`,
-    data: { batchId: batch.requestId, jobs: batch.jobs },
+    text: `提交了 ${what}，用主人自己的机器，不收费，不用批准。用 check_jobs 等结果。${tellOutdated(outdated)}`,
+    data: { batchId: batch.requestId, jobs: batch.jobs, ...listOutdated(outdated) },
     activity: {
       workId: batch.workId,
-      summary: `提交了 ${what}（用自己的机器，没有花钱）`,
+      summary: `提交了 ${what}（用自己的机器，没有花钱）${noteOutdated(outdated)}`,
       target: { page: 'jobs', workId: batch.workId },
     },
   };
@@ -845,24 +887,26 @@ async function cancelFree(
     }
   }
   const reasons = [...new Set(stuck)].join('；');
-  const [first] = done;
-  if (!first) throw new ApiError(409, 'not_ready', `一个都没有取消到：${reasons}`);
   // 已经在机器上的，要等机器答应。
   const asked = done.filter(({ status }) => status !== 'cancelled').length;
   const isSimulated = jobs.every(({ simulated }) => simulated);
+  // 几部作品的一起取消时，每一部里都要看得到是谁取消的。
+  const byWork = [...Map.groupBy(done, ({ workId }) => workId)];
+  const [own, ...others] = byWork.map(([workId, cancelled]) => ({
+    workId,
+    summary: `取消了 ${cancelled.length} 个还没有做完的${cancelled.every(({ simulated }) => simulated) ? '模拟' : '不收费的'}任务`,
+    target: { page: 'jobs' as const, workId },
+  }));
+  if (!own) throw new ApiError(409, 'not_ready', `一个都没有取消到：${reasons}`);
   return {
     text: [
-      `取消了 ${done.length} 个${isSimulated ? '模拟的' : '不收费的'}任务。`,
+      `取消了 ${done.length} 个${isSimulated ? '模拟的' : '不收费的'}任务${byWork.length > 1 ? `，分在 ${byWork.length} 部作品里` : ''}。`,
       asked > 0 && `其中 ${asked} 个已经交给机器，正在请它停下。`,
       stuck.length > 0 && `有 ${stuck.length} 个没有取消到：${reasons}。`,
     ]
       .filter(Boolean)
       .join(''),
-    activity: {
-      workId: first.workId,
-      summary: `取消了 ${done.length} 个还没有做完的${isSimulated ? '模拟' : '不收费的'}任务`,
-      target: { page: 'jobs', workId: first.workId },
-    },
+    activity: { ...own, others },
   };
 }
 

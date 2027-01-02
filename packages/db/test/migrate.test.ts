@@ -236,6 +236,7 @@ test('只放开了自己机器、没有给钱的额度，升级时结束；给�
   await other.query(`
     delete from kysely_migration where name = '0042_own_machine';
     drop function require_approval_of_agent cascade;
+    drop function is_on_own_machine;
     alter table jobs add constraint jobs_agent_needs_approval check (
       simulated or agent_activity_id is null or approval_id is not null);
     alter table agent_allowances drop constraint agent_allowances_has_money,

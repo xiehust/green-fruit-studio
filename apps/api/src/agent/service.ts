@@ -8,6 +8,7 @@ import {
   agentName,
   type CurrentUser,
   formatAgentData,
+  type JobCount,
   type StoppedExports,
   type UndoState,
   type Viewing,
@@ -53,17 +54,24 @@ export interface ToolResult {
 const STOPPED =
   '主人在网页上让你停下了，这一步没有做。不要重试，也不要换别的办法做。已经做好的都还在，提交了的任务会照常做完。';
 const STOPPED_NEXT = '告诉主人你停在哪里，等他放开；这时你仍然可以读和回答问题。';
-const STOPPED_NOTE = '（主人让你停下了，现在只能看，不能改。已经提交的任务照常做完、照常扣费。）';
+const STOPPED_NOTE =
+  '（主人让你停下了，现在只能看，不能改。已经提交的任务照常做完，收费的照常扣费。）';
 /** 每个读的工具都写着下一步做什么，作品归档之后都做不了。写在最前面，不让它先去问主人，问完再被拒绝。 */
 const ARCHIVED_NOTE =
   '（这部作品已归档，只能看，不能改，也不能生成。下面写的下一步都不要做，也不用问主人选哪个。他说要接着做，再用 save_work 取回来：archived 填 false，owner_words 填他的原话。）';
+const whoDoes = ({ jobs, free }: JobCount) => (free === jobs ? '主人自己的机器' : '供应商');
+/** 用主人自己机器的不收费，不能说成会扣费。 */
+const describeCost = ({ jobs, free, cents }: JobCount, before = '') =>
+  free === jobs
+    ? '不收费'
+    : `${before}${yuan(cents)}${free > 0 ? `，其中 ${free} 个用主人自己的机器，不收费` : ''}`;
 /** 停下之后还会花多少，照实告诉主人。 */
 function describeUnfinished({ unsent, sent }: AgentUnfinished): string {
   if (unsent.jobs + sent.jobs === 0) return '你提的真实任务都有结果了，不会再花钱。';
   const parts = [
     unsent.jobs > 0 &&
-      `${unsent.jobs} 个还没有交给供应商（占用 ${yuan(unsent.cents)}），会照常交、照常扣费，主人不要的话，可以在网页“agent 在做什么”那里取消`,
-    sent.jobs > 0 && `${sent.jobs} 个已经交给供应商（${yuan(sent.cents)}），会做完`,
+      `${unsent.jobs} 个还没有交给${whoDoes(unsent)}（${describeCost(unsent, '占用 ')}），会照常交${unsent.free < unsent.jobs ? '、照常扣费' : ''}，主人不要的话，可以在网页“agent 在做什么”那里取消`,
+    sent.jobs > 0 && `${sent.jobs} 个已经交给${whoDoes(sent)}（${describeCost(sent)}），会做完`,
   ].filter((part) => part !== false);
   return `你提的真实任务里，${parts.join('；')}。把这个也告诉主人。`;
 }
@@ -231,6 +239,18 @@ export function createAgentService({
             })
             .where('id', '=', callId)
             .execute();
+          // 一步动了几部作品的，别的每一部里也要看得到。再来问时只认 callId 那一条，所以不会多记。
+          for (const other of activity.others ?? []) {
+            await db
+              .insertInto('agent_activities')
+              .values({
+                ...{ ...row, id: crypto.randomUUID(), status: 'done', answer: '' },
+                work_id: other.workId,
+                summary: cut(other.summary, SUMMARY_MAX_LENGTH),
+                target: other.target ? JSON.stringify(other.target) : null,
+              })
+              .execute();
+          }
           return result;
         }),
       );
