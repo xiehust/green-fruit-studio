@@ -167,7 +167,7 @@ async function describe(call: Call, stage: Stage, from: number) {
 
 /** 左右反了的，和画面里的人与出场对不上的。 */
 function notesOf(stage: Stage, nameOf: (id: string) => string): string[] {
-  const { seen, flips } = reviewStage(stage, stage.aspectRatio);
+  const { seen, inFrame, flips } = reviewStage(stage, stage.aspectRatio);
   const numberOf = (id: string) => stage.infos.find(({ shotId }) => shotId === id)?.number;
   return [
     ...flips.map(
@@ -177,12 +177,14 @@ function notesOf(stage: Stage, nameOf: (id: string) => string): string[] {
     ...stage.infos.flatMap(({ shotId, number, cast }) => {
       const visible = (seen.get(shotId) ?? []).map(({ characterId }) => characterId);
       const missing = cast.filter((id) => !visible.includes(id));
-      const extra = visible.filter((id) => !cast.includes(id));
+      const extra = (inFrame.get(shotId) ?? []).flatMap(({ characterId }) =>
+        cast.includes(characterId) ? [] : characterId,
+      );
       return [
         ...(missing.length > 0 ? [`镜头 ${number} 里看不到${missing.map(nameOf).join('、')}`] : []),
         ...(extra.length > 0
           ? [
-              `镜头 ${number} 会拍到${extra.map(nameOf).join('、')}，出场里没有写。真的在就写进出场，不在就写 away`,
+              `镜头 ${number} 照得到${extra.map(nameOf).join('、')}站的地方，出场里没有写，所以图上没画。真的在就写进出场，不在就写 away`,
             ]
           : []),
       ];

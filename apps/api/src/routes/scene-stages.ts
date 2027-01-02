@@ -6,6 +6,7 @@ import {
   PREVIZ_FRAMES_MAX,
   PREVIZ_SIZES,
   type SavedStage,
+  type SegmentStanding,
   type Stage,
   stageChangesSchema,
 } from '@green-fruit/shared';
@@ -14,6 +15,7 @@ import type { Kysely } from 'kysely';
 import { z } from 'zod';
 import { orBusy } from '../previzes.ts';
 import { readStage, saveStage, stillsOf } from '../scene-stages.ts';
+import { readStandings } from '../standings.ts';
 import { idParamsSchema } from './settings.ts';
 
 const sheetQuerySchema = z.strictObject({
@@ -32,6 +34,11 @@ export function stageRoutes(app: FastifyInstance, { db }: { db: Kysely<Database>
   app.patch('/api/scenes/:id/stage', async (request): Promise<SavedStage> => {
     const { id } = idParamsSchema.parse(request.params);
     return saveStage(db, id, stageChangesSchema.parse(request.body));
+  });
+
+  /** 现在拍的话，各段的站位靠什么告诉模型。和舞台分开读：换模型、选开场图都会变，舞台的版本不变。 */
+  app.get('/api/scenes/:id/stage/standing', async (request): Promise<SegmentStanding[]> => {
+    return readStandings(db, idParamsSchema.parse(request.params).id);
   });
 
   /** rows 是每一行各是哪几个镜头，写的是镜头的编号。 */

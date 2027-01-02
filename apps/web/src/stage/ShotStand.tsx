@@ -122,6 +122,7 @@ export function ShotStand({
           name={characters.find((one) => one.characterId === person.characterId)?.name ?? ''}
           person={person}
           shot={shot}
+          isOut={!info.cast.includes(person.characterId)}
           onShot={onShot}
           onPerson={onPerson}
         />
@@ -226,12 +227,15 @@ function Actor({
   name,
   person,
   shot,
+  isOut,
   onShot,
   onPerson,
 }: {
   name: string;
   person: StagePerson;
   shot: StageShot;
+  /** 这个镜头的出场里没有他。 */
+  isOut: boolean;
   onShot: (shot: StageShot) => void;
   onPerson: (person: StagePerson) => void;
 }) {
@@ -254,6 +258,9 @@ function Actor({
         <span className="previz-swatch" style={{ backgroundColor: colorOf(person.color) }} />
         {name}
       </legend>
+      {isOut && !away && (
+        <p className="hint">这个镜头的出场里没有他，站位图上不画；站在哪里照样能摆。</p>
+      )}
       {!away && (
         <>
           <div className="stand-pair">

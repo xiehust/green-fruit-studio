@@ -1,4 +1,5 @@
 import type { Database } from '@green-fruit/db';
+import { standingSourceOf } from '@green-fruit/models';
 import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   type CastMember,
@@ -6,10 +7,10 @@ import {
   type Line,
   moveInputSchema,
   newShotInputSchema,
+  type OpenedSegmentPreview,
   type OpeningUse,
   openingUseSchema,
   type Segment,
-  type SegmentPreview,
   type Shot,
   segmentChangesSchema,
   shotChangesSchema,
@@ -26,7 +27,7 @@ import { ApiError } from '../errors.ts';
 import { moveAfter, nextPosition } from '../ordering.ts';
 import { quoteVideo } from '../quotes.ts';
 import { lockSegments, readShotIds, requireIdle, tidySegments } from '../regroup.ts';
-import { findSegment, readSegment } from '../segments.ts';
+import { findSegment, readSegment, snapshotToFilm } from '../segments.ts';
 import { requireVideoModel } from '../video-models.ts';
 import { changedByOthers } from './episodes.ts';
 import { idParamsSchema } from './settings.ts';
@@ -234,11 +235,16 @@ export function shotRoutes(
     return latest;
   });
 
-  app.get('/api/segments/:id/preview', async (request): Promise<SegmentPreview> => {
+  app.get('/api/segments/:id/preview', async (request): Promise<OpenedSegmentPreview> => {
     const { id } = idParamsSchema.parse(request.params);
     // agent 平常不用开场图，还差什么照老办法说。
     const options = { withoutOpenings: request.agent !== null };
-    return (await quoteVideo(db, runtime, await readSegment(db, id, options))).preview;
+    const content = await readSegment(db, id, options);
+    const { preview } = await quoteVideo(db, runtime, content);
+    return {
+      ...preview,
+      standing: standingSourceOf(content.videoModel, snapshotToFilm(content)),
+    };
   });
 }
 

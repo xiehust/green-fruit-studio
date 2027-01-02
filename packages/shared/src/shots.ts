@@ -13,6 +13,7 @@ import {
   type ShotTextField,
 } from './shot-texts.ts';
 import { SPEECH_PAUSE_MAX_MS, SPEECH_PAUSE_MS } from './speech-timing.ts';
+import type { StandingSource } from './stage.ts';
 import { saveIdSchema, textSchema, versionSchema } from './text.ts';
 import { type VideoMode, type VideoModeOption, videoModelSchema } from './video-models.ts';
 
@@ -405,6 +406,11 @@ export interface UnrecordedLine {
   shotId: string;
   shotNumber: number;
   text: string;
+}
+
+/** 打开一个镜头时看到的，多一项站位靠什么告诉模型。 */
+export interface OpenedSegmentPreview extends SegmentPreview {
+  standing: StandingSource;
 }
 
 export interface SegmentPreview {

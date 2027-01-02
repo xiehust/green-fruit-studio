@@ -35,6 +35,9 @@ const shot = (
   },
   actors,
 });
+/** 每个镜头的出场都写着两个人。 */
+const listed = (shots: readonly StageShot[], cast = ['甲', '乙']) =>
+  shots.map(({ shotId }) => ({ shotId, cast }));
 const namesIn = (one: StageShot, people = PAIR) =>
   seenIn(stageTrack(people, one, '16:9'), people, one).map(({ characterId }) => characterId);
 
@@ -147,16 +150,42 @@ test('换成“开场站位”的写法：左右、远近、朝向都照画面�
 
 test('左右反了的写明是和哪个镜头比；叠在一起分不出左右的不算', () => {
   const shots = [shot('1'), shot('2', { angle: 40 }), shot('3', { angle: 170 })];
-  expect(reviewStage({ people: PAIR, shots }, '16:9').flips).toEqual([
+  expect(reviewStage({ people: PAIR, shots, infos: listed(shots) }, '16:9').flips).toEqual([
     { a: '甲', b: '乙', shotId: '1', flipped: '3', byCamera: true },
   ]);
   // 机位没有动，是人自己走到了另一边。
   const walked = shot('2', {}, [{ characterId: '甲', pose: 'stand', x: 1.6, z: 0, facing: 180 }]);
-  expect(reviewStage({ people: PAIR, shots: [shot('1'), walked] }, '16:9').flips).toMatchObject([
-    { flipped: '2', byCamera: false },
-  ]);
+  const both = [shot('1'), walked];
+  expect(
+    reviewStage({ people: PAIR, shots: both, infos: listed(both) }, '16:9').flips,
+  ).toMatchObject([{ flipped: '2', byCamera: false }]);
   const side = [shot('1'), shot('2', { angle: 90 })];
-  expect(reviewStage({ people: PAIR, shots: side }, '16:9').flips).toEqual([]);
+  expect(reviewStage({ people: PAIR, shots: side, infos: listed(side) }, '16:9').flips).toEqual([]);
+});
+
+test('站位图上只有写了出场的人：同场照得到的另外记着，左右反了也不拿他来比', () => {
+  const shots = [shot('1'), shot('2', { aims: ['乙'] }), shot('3', { angle: 180 }), shot('4')];
+  const infos = [
+    { shotId: '1', cast: ['甲', '乙'] },
+    { shotId: '2', cast: ['乙'] },
+    { shotId: '3', cast: ['乙'] },
+    { shotId: '4', cast: [] },
+  ];
+  const { seen, inFrame, flips } = reviewStage({ people: PAIR, shots, infos }, '16:9');
+  const names = (own: typeof seen) =>
+    [...own.values()].map((people) => people.map(({ characterId }) => characterId));
+  expect(names(seen)).toEqual([['甲', '乙'], ['乙'], ['乙'], []]);
+  expect(names(inFrame)).toEqual([
+    ['甲', '乙'],
+    ['甲', '乙'],
+    ['乙', '甲'],
+    ['甲', '乙'],
+  ]);
+  expect(flips).toEqual([]);
+  // 空镜头也画得出来，里面一个人都没有。
+  const empty = stageTrack(PAIR, shot('4'), '16:9', { shows: [] });
+  expect(empty.parts.some(({ person: own }) => own !== undefined)).toBe(false);
+  expect(decodeTrack(encodeTrack(empty))).toEqual(empty);
 });
 
 test('程序先排的：没有越轴，写了出场的都看得到；几个人、横竖屏、哪种景别都是', () => {
@@ -169,7 +198,7 @@ test('程序先排的：没有越轴，写了出场的都看得到；几个人�
         { shotId: `${size} 一个`, size, cast: cast.slice(-1) },
       ]);
       const stage = completeStage(null, { shots, aspectRatio });
-      const { seen, flips } = reviewStage(stage, aspectRatio);
+      const { seen, flips } = reviewStage({ ...stage, infos: shots }, aspectRatio);
       expect(flips).toEqual([]);
       for (const one of shots) {
         const visible = seen.get(one.shotId)?.map(({ characterId }) => characterId);

@@ -226,6 +226,26 @@ export interface Stage extends StageContent {
   /** 这一场的全部镜头，先后和 shots 一样。 */
   infos: StageShotInfo[];
 }
+/**
+ * 现在拍的话，开场谁站哪里靠什么告诉视频模型。站位图本身从来不发：
+ * - opening：从选好的开场图开始拍，照那张图。
+ * - previz：照着白模拍。
+ * - text：写成一句“开场站位”，放进提示词。
+ * - english：写了“开场站位”，可是这一次的提示词只能有英文，那一句不发。
+ * - empty：“开场站位”是空的，什么都没有告诉它。
+ */
+export type StandingSource = 'opening' | 'previz' | 'text' | 'english' | 'empty';
+/** 一段的站位怎样告诉模型。 */
+export interface SegmentStanding {
+  /** 这一段的镜头，先后和舞台上的一样。“开场站位”只说第一个镜头。 */
+  shotIds: string[];
+  source: StandingSource;
+  /** 存着的“开场站位”。 */
+  blocking: string;
+  /** 从第几张开场图开始拍，不从它开始的是 null。 */
+  opening: number | null;
+}
+
 /** 存好之后，顺带写了哪几段的开场站位。before 和两个编号给“改回去”用。 */
 export interface SavedStage extends Stage {
   /** 存之前的整份。 */

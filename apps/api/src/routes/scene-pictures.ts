@@ -113,6 +113,7 @@ export function scenePictureRoutes(
     };
     const figures = await orBusy(
       drawStills(
+        // 这里的是出图时照着画的那一张：没有写出场的也在上面，才对得上人数。
         shown.map(({ shot }) => encodeTrack(stageTrack(stage.people, shot, stage.aspectRatio))),
         // 没有空景的，看灰色的地面。
         { ...size, isCutout: shown.every(({ opening }) => opening.plate !== null) },

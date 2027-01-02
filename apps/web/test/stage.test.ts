@@ -30,11 +30,14 @@ const isInside = ({ x, z }: Spot, corners: readonly Spot[]) => {
   });
   return signs.every((one) => one === signs[0]);
 };
+/** 每个镜头的出场都写着两个人。 */
+const listed = (shots: readonly StageShot[]) =>
+  shots.map(({ shotId }) => ({ shotId, cast: ['甲', '乙'] }));
 const isRed = ({ people, shots }: StageContent, own: StageShot) => {
   const axis = axisOf(
     people,
     own,
-    reviewStage({ people, shots }, '16:9'),
+    reviewStage({ people, shots, infos: listed(shots) }, '16:9'),
     boundsOf(people, own, 1.2),
   );
   return axis && isInside(cameraSpot(own.camera, standingIn(people, own)), axis.wrong);
@@ -49,7 +52,9 @@ test('提醒左右反了的镜头，机位一定在红的那一边；没有反�
     shot('4', { angle: 170 }),
   ];
   const stage = { note: '', people: PEOPLE, shots };
-  expect(reviewStage(stage, '16:9').flips).toMatchObject([{ shotId: '2', flipped: '4' }]);
+  expect(reviewStage({ ...stage, infos: listed(shots) }, '16:9').flips).toMatchObject([
+    { shotId: '2', flipped: '4' },
+  ]);
   expect(shots.slice(1).map((own) => isRed(stage, own))).toEqual([false, false, true]);
 });
 
@@ -71,7 +76,7 @@ test('随便怎么摆，提醒和红的那一边都对得上', () => {
         distance: random(1.2, 6),
       }),
     );
-    const { flips, sides } = reviewStage({ people, shots }, '16:9');
+    const { flips, sides } = reviewStage({ people, shots, infos: listed(shots) }, '16:9');
     if (sides.size === 0) continue;
     for (const own of shots) {
       const flip = flips.find((one) => one.flipped === own.shotId);
@@ -94,7 +99,10 @@ test('从正面看，站在左边的在左边', () => {
     shots: [{ shotId: '1', size: 'wide', cast: ['甲', '乙'] }],
     aspectRatio: '16:9',
   });
-  expect(reviewStage(plain, '16:9').sides.get('乙 甲')).toEqual({ left: '甲', shotId: '1' });
+  expect(reviewStage({ ...plain, infos: listed(plain.shots) }, '16:9').sides.get('乙 甲')).toEqual({
+    left: '甲',
+    shotId: '1',
+  });
 });
 
 test('机位往外拖，越拖越远；往里拖越近；一次拖不出太远', () => {

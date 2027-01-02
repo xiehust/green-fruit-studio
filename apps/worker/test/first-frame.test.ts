@@ -219,6 +219,15 @@ test('有台词的带着标准音一起拍；选了照配音拍的，说明要�
   }
 });
 
+test('舞台页写的站位去向：从开场图开始拍的写明第几张，改成照老办法拍的写回那句站位', async () => {
+  const { me, shot } = context;
+  const standings = async () =>
+    (await me.send('GET', `/api/scenes/${shot.scene.id}/stage/standing`)).json();
+  expect(await standings()).toMatchObject([{ shotIds: [shot.id], source: 'opening', opening: 1 }]);
+  await use({ fromOpening: false });
+  expect(await standings()).toMatchObject([{ source: 'empty', opening: null }]);
+});
+
 test('换了开场图才算过期；改时长只要拍好的够长就不算，换拍法、带不带空景都不算', async () => {
   await start();
   await film();

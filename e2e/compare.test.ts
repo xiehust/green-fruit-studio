@@ -427,6 +427,9 @@ test('开场站位：拖动和方向键都会写成文字，存下来还能读�
   await page.keyboard.press('ArrowUp');
   await page.keyboard.press('Enter');
   await expect(text).toHaveValue('阿栀在左侧靠后，背对镜头。');
+  const form = page.locator('form').filter({ has: text });
+  // 图不发给模型。有没有写那句话，说法不一样。
+  await expect(form).toContainText('图只给你看，不会发给模型。下面写了话，才会告诉它谁站哪里。');
   const stage = page.locator('.blocking-stage');
   await stage.scrollIntoViewIfNeeded();
   const box = await stage.boundingBox();
@@ -437,9 +440,9 @@ test('开场站位：拖动和方向键都会写成文字，存下来还能读�
   await page.mouse.move(box.x + box.width * 0.86, box.y + box.height * 0.6, { steps: 6 });
   await page.mouse.up();
   await expect(text).toHaveValue('阿栀在最右边，背对镜头。');
-  const form = page.locator('form').filter({ has: text });
   await form.getByRole('button', { name: '保存' }).click();
   await expect(form.getByRole('status')).toHaveText('已保存');
+  await expect(form).toContainText('图只给你看，不会发给模型。发给它的是下面这句话。');
   await page.reload();
   await expect(person).toHaveAttribute('aria-valuetext', '最右边，背对镜头');
 

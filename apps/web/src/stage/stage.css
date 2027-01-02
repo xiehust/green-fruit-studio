@@ -244,6 +244,12 @@
   border: 2px dashed var(--text-3);
 }
 
+/* 这个镜头没有出场的：照样能拖，看得出站位图上没有他。 */
+.stand-person.out > i {
+  border-style: dashed;
+  opacity: 0.55;
+}
+
 /* 转身的箭头：尖头朝着人看的方向。 */
 .stand-arrow {
   z-index: 2;
@@ -331,6 +337,17 @@
   inset: 0;
   width: 100%;
   height: 100%;
+}
+
+/* 图发不发给模型。就在图的下面，第一句最要紧。 */
+.stand-sent {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--size-small);
+}
+
+.stand-sent > strong {
+  color: var(--text);
 }
 
 /* 空景放大之后，露出来的正好是取景框里的那一块，见 Still.tsx。 */
@@ -603,6 +620,11 @@
     width: auto;
     height: 26vh;
     margin-inline: auto;
+  }
+
+  /* 下面多了写发不发给模型的两行，图矮一点，固定在上面时不多占地方。 */
+  .stand-both :is(.stand-still, .stand-opening)[data-ratio="9:16"] {
+    height: 30vh;
   }
 
   .stand-plates {

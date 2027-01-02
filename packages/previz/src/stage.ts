@@ -405,8 +405,10 @@ function fitCrop({ x, y, width }: PlateCrop, tallOf: (width: number) => number):
 
 /** 看舞台时要写明的。 */
 export interface StageNotes {
-  /** 每个镜头里看得到谁，按镜头，先后和 shots 一样。 */
+  /** 每个镜头的站位图上看得到谁：只有写了出场的。按镜头，先后和 shots 一样。 */
   seen: Map<string, SeenPerson[]>;
+  /** 机位照得到的全部人，没有写出场的也在里面。站位图不画他们，出开场图时照样画，见 ADR 0034。 */
+  inFrame: Map<string, SeenPerson[]>;
   /**
    * 左右反了的：a 平常在 b 的左边（在 shotId 里是这样），在 flipped 里到了右边。byCamera：机位过了轴线；不是的，是人在
    * 那个镜头里换了边，机位没有错。
@@ -436,13 +438,29 @@ export function cameraSpot(
 /** 两个人在画面里离得这么近，分不出谁左谁右。 */
 const CLEARLY = 0.12;
 
-/** 全场看一遍：谁在画面里，谁和谁的左右在哪个镜头里反了。先出现的镜头为准。 */
+/**
+ * 全场看一遍：谁在画面里，谁和谁的左右在哪个镜头里反了。先出现的镜头为准。infos 写着每个镜头的出场；左右只比站位图上
+ * 看得到的人，不在图上的说他反了，主人看不懂。
+ */
 export function reviewStage(
-  { people, shots }: Pick<StageContent, 'people' | 'shots'>,
+  {
+    people,
+    shots,
+    infos,
+  }: Pick<StageContent, 'people' | 'shots'> & {
+    infos: readonly { shotId: string; cast: readonly string[] }[];
+  },
   aspectRatio: AspectRatio,
 ): StageNotes {
-  const seen = new Map(
+  const inFrame = new Map(
     shots.map((shot) => [shot.shotId, seenIn(stageTrack(people, shot, aspectRatio), people, shot)]),
+  );
+  const castOf = new Map(infos.map(({ shotId, cast }) => [shotId, cast]));
+  const seen = new Map(
+    [...inFrame].map(([shotId, own]) => [
+      shotId,
+      own.filter(({ characterId }) => castOf.get(shotId)?.includes(characterId)),
+    ]),
   );
   const sides: StageNotes['sides'] = new Map();
   const flips: StageNotes['flips'] = [];
@@ -461,7 +479,7 @@ export function reviewStage(
       }
     }
   }
-  return { seen, flips, sides };
+  return { seen, inFrame, flips, sides };
 }
 
 /** 人要是还站在原来那个镜头里的地方，从这个机位看左右也是反的，就是机位的事。 */

@@ -294,10 +294,7 @@ async function planSpots(
     const [first] = infos;
     const row = rows.find(({ id }) => id === segmentId);
     if (!first || !row) return [];
-    const people = (seen.get(first.shotId) ?? []).filter(({ characterId }) =>
-      first.cast.includes(characterId),
-    );
-    const text = writeBlocking(spotsOf(people, nameOf));
+    const text = writeBlocking(spotsOf(seen.get(first.shotId) ?? [], nameOf));
     if (text === row.blocking || text.length > BLOCKING_MAX_LENGTH) return [];
     // 分法变过的，合成一段和拆开时已经带过来了，见 regroup.ts。
     const isOurs = row.blocking === '' || blockings[segmentId] === row.blocking;
@@ -350,8 +347,12 @@ async function writeSpots(
   return { wrote, kept, written };
 }
 
-/** 几个镜头的站位图，各是白模里的一帧。 */
+/** 几个镜头的站位图，各是白模里的一帧。和网页上一样，只画写了出场的人。 */
 export const stillsOf = (
-  { people, aspectRatio }: Pick<Stage, 'people' | 'aspectRatio'>,
+  { people, infos, aspectRatio }: Pick<Stage, 'people' | 'infos' | 'aspectRatio'>,
   shots: readonly StageShot[],
-): Uint8Array[] => shots.map((shot) => encodeTrack(stageTrack(people, shot, aspectRatio)));
+): Uint8Array[] =>
+  shots.map((shot) => {
+    const shows = infos.find(({ shotId }) => shotId === shot.shotId)?.cast ?? [];
+    return encodeTrack(stageTrack(people, shot, aspectRatio, { shows }));
+  });

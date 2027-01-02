@@ -248,12 +248,13 @@ export async function planPictures(
 
   // ---- 开场图 ----
 
-  const { seen } = reviewStage(stage, stage.aspectRatio);
+  // 照得到的都画，没有写出场的也画，所以比站位图上的人可能多。
+  const { inFrame } = reviewStage(stage, stage.aspectRatio);
   const openings = stage.infos.map((info, index): ShotOpening => {
     const { shotId } = info;
     const shot = stage.shots[index];
     if (!shot) throw new Error('舞台上少了一个镜头');
-    const visible = (seen.get(shotId) ?? []).map(({ characterId }) => characterId);
+    const visible = (inFrame.get(shotId) ?? []).map(({ characterId }) => characterId);
     const people = visible.map((characterId) => ({
       characterId,
       name: nameOf(stage, characterId),

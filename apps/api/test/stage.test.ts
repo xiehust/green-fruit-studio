@@ -4,7 +4,9 @@ import {
   type AgentOverview,
   type EpisodeProgress,
   englishSourceOf,
+  type OpenedSegmentPreview,
   type SavedStage,
+  type SegmentStanding,
   type Shot,
   STAGE_COLORS,
   STAGE_ITEMS,
@@ -408,7 +410,7 @@ const overview = async (workId: string): Promise<AgentOverview> =>
   (await me.send('GET', `/api/agent?workId=${workId}`)).json();
 
 test('agent 用名字和镜头编号摆：看得到拼图和要留意的，主人能改回去，之后又摆过的不硬改', async () => {
-  const { work, scene, shots, b } = await tell();
+  const { work, scene, shots, b, cast } = await tell();
   await save(scene.id, 1, { note: '陆沉坐着，阿栀站着看他' });
   const seen = await agent.use('view_previz', { sceneId: scene.id });
   expect(seen.text).toContain('程序先排的');
@@ -431,9 +433,17 @@ test('agent 用名字和镜头编号摆：看得到拼图和要留意的，主�
   expect(done.text).toContain('开场站位也跟着写了');
   expect(done.data).toMatchObject({ version: 3 });
   expect(done.data.notes).toEqual([
-    '镜头 1 里阿栀在陆沉左边，镜头 3 里反了：机位过了轴线',
-    expect.stringMatching(/^镜头 3 会拍到阿栀，出场里没有写/),
+    expect.stringMatching(/^镜头 3 照得到阿栀站的地方，出场里没有写，所以图上没画/),
   ]);
+  // 图上和 sees 是同样的人。加进出场之后，才说他和别的镜头左右反了。
+  const third = ({ data }: typeof done) =>
+    data.shots.find(({ number }: { number: number }) => number === 3);
+  expect(third(done).sees).toEqual(['陆沉']);
+  await me.saveShot(await me.readShot(shots[2].id), { cast });
+  const listed = await agent.use('view_previz', { sceneId: scene.id });
+  expect(third(listed).sees).toEqual(['陆沉', '阿栀']);
+  expect(listed.data.notes).toEqual(['镜头 1 里阿栀在陆沉左边，镜头 3 里反了：机位过了轴线']);
+
   const now = await read(scene.id);
   // 只写了要改的，别的不变。
   expect(now.people[1]).toMatchObject({ characterId: b, x: 1.2, facing: 180 });
@@ -486,7 +496,9 @@ test('agent 写错了说明怎么办，什么都不存', async () => {
 test('说明里的例子真的能用，能用的词都写在里面', async () => {
   const skill = '../../../plugins/green-fruit/skills/green-fruit-studio/references/stage.md';
   const guide = readFileSync(join(import.meta.dirname, skill), 'utf8');
-  const { scene } = await tell();
+  const { scene, shots, cast } = await tell();
+  // 过肩的镜头，近处的人也要写进出场。
+  await me.saveShot(shots[1], { cast });
   const [, example = ''] = /```json\n([\s\S]*?)```/.exec(guide) ?? [];
   const stage = { ...JSON.parse(example), sceneId: scene.id };
   const { data } = await agent.use('save_previz', { stage });
@@ -497,4 +509,71 @@ test('说明里的例子真的能用，能用的词都写在里面', async () =>
   ]);
   const words = [...STAGE_COLORS, ...STAGE_POSES, ...STAGE_ITEMS, 'joints'];
   expect(words.filter((word) => !new RegExp(`\\b${word}\\b`).test(guide))).toEqual([]);
+});
+
+const standingOf = async (sceneId: string): Promise<SegmentStanding[]> =>
+  (await me.send('GET', `${urlOf(sceneId)}/standing`)).json();
+
+test('站位靠什么告诉模型，照真的会发的说：空的、写了的、合成一段的、只发英文的、照白模的', async () => {
+  const { scene, shots } = await tell();
+  const [one, two, three] = shots;
+  const plain = { blocking: '', opening: null };
+  expect(await standingOf(scene.id)).toEqual(
+    shots.map(({ id }) => ({ ...plain, shotIds: [id], source: 'empty' })),
+  );
+  // 存一次舞台就写上了，和提示词里的是同一句。
+  await save(scene.id, 1, nudge(await read(scene.id)));
+  const blocking = await blockingOf(one);
+  expect(blocking).not.toBe('');
+  expect((await standingOf(scene.id))[0]).toEqual({
+    ...{ shotIds: [one.id], source: 'text', blocking, opening: null },
+  });
+
+  // 合成一段的只说第一个镜头。
+  const ids = [two, three].map(({ segment }) => segment.id);
+  await me.post('/api/segments/regroup', { segments: ids, groups: [[two.id, three.id]] });
+  expect((await standingOf(scene.id)).map(({ shotIds }) => shotIds)).toEqual([
+    [one.id],
+    [two.id, three.id],
+  ]);
+
+  for (const protocol of ['self_hosted_h3', 'self_hosted_magi']) {
+    await me.post('/api/providers', {
+      ...{ requestId: crypto.randomUUID(), name: protocol, protocol },
+      ...{ auth: 'none', baseUrl: 'http://127.0.0.1:9' },
+    });
+  }
+  // 看英文的模型，写齐了英文，中文的那一句就不发了。
+  const pick = (videoModel: string, replaces: string | null) =>
+    me.post(`/api/segments/${one.segment.id}/video-model`, { videoModel, replaces });
+  const sourceOf = async () => {
+    const { standing } = (
+      await me.send('GET', `/api/segments/${one.segment.id}/preview`)
+    ).json<OpenedSegmentPreview>();
+    const [first] = await standingOf(scene.id);
+    expect(standing).toBe(first?.source);
+    return standing;
+  };
+  await pick('self-hosted-h3', null);
+  expect(await sourceOf()).toBe('text');
+  const now = await me.readShot(one.id);
+  await me.saveShot(now, {
+    english: {
+      ...{ text: 'They look at each other.', sound: 'rain' },
+      source: englishSourceOf(now, { time: now.scene.time, blocking: now.segment.blocking }),
+    },
+  });
+  expect(await sourceOf()).toBe('english');
+
+  // 有白模的：能照着拍的照白模，不能的仍然发那一句。
+  await me.post(`/api/segments/${one.segment.id}/previz`, {
+    ...{ requestId: crypto.randomUUID(), replaces: null },
+    code: "person('阿栀', { at: [0, 0] }); camera(1, { look: [0, 1, 0], distance: 4 })",
+  });
+  expect(await sourceOf()).toBe('previz');
+  await pick('self-hosted-magi-2', 'self-hosted-h3');
+  expect(await sourceOf()).toBe('text');
+
+  const missing = await me.send('GET', `${urlOf(crypto.randomUUID())}/standing`);
+  expect(missing.statusCode).toBe(404);
 });

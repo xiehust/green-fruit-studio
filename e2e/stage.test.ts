@@ -58,6 +58,8 @@ const tile = (page: Page, number: number) =>
   page
     .getByRole('list', { name: '整场的站位图' })
     .getByRole('button', { name: new RegExp(`^镜头 ${number} `) });
+/** 站位图下面写着发不发给模型的那几句。 */
+const sent = (page: Page) => page.locator('.stand-sent');
 const drawn = (canvas: Locator) => canvas.evaluate((one) => Number(one.dataset.drawn ?? 0));
 
 async function drag(page: Page, target: Locator, x: number, y: number) {
@@ -107,6 +109,47 @@ test('拖人，站位图马上跟着变；保存之后重新打开还在，开�
   expect(shot.segment.blocking).toMatch(/^陆沉在/);
 });
 
+test('只有一个人出场的镜头：图上只画他，同场的人在俯视图里照样能摆，别的镜头跟着变；写明图不发给模型', async ({
+  page,
+}) => {
+  const { read } = await openStage(page, '舞台出场');
+  await expect(sent(page)).toContainText('这张图只给你看，不会发给模型。');
+  await expect(sent(page)).toContainText('“开场站位”还是空的');
+  await tile(page, 2).click();
+  await expect.poll(async () => (await whereIs(still(page, 2))).tan).not.toBeNull();
+  // 拉远、对着中间：陆沉也在镜头照得到的地方，照样不画。
+  await page.getByRole('group', { name: '陆沉' }).getByLabel('镜头对着他').check();
+  await page.getByRole('slider', { name: '远近' }).focus();
+  for (let step = 0; step < 5; step += 1) await page.keyboard.press('PageUp');
+  await expect(page.getByText('陆沉也站在镜头照得到的地方')).toBeVisible();
+  const before = await drawn(still(page, 2));
+  await expect.poll(async () => (await whereIs(still(page, 2))).tan).not.toBeNull();
+  expect((await whereIs(still(page, 2))).navy).toBeNull();
+  await expect(page.getByRole('list', { name: '画面里从左到右' })).toHaveText(/^阿栀[^陆]*$/);
+
+  const person = page.getByRole('slider', { name: '陆沉的位置' });
+  await expect(person).toContainText('陆沉（没出场）');
+  await expect(page.getByRole('group', { name: '陆沉' })).toContainText('站位图上不画');
+  const was = (await read()).people[1];
+  // 点了下面的镜头，页面滚下去了。
+  await person.scrollIntoViewIfNeeded();
+  await drag(page, person, 50, 0);
+  await expect.poll(() => drawn(still(page, 2))).toBeGreaterThan(before);
+  expect((await whereIs(still(page, 2))).navy).toBeNull();
+  await expect(sent(page)).toContainText('没有保存的不算');
+  await save(page);
+  await expect(page.getByText('已保存')).toBeVisible();
+  const stored = await read();
+  expect(stored.people[1]?.x).toBeGreaterThan(was?.x ?? 0);
+  expect(stored.people).toHaveLength(2);
+  // 存好之后，发给模型的就是那一句，只说出场的人。
+  await expect(sent(page)).toContainText(/站位只用“开场站位”这句话告诉它：“阿栀在[^；陆]*”/);
+  await expect(sent(page)).not.toContainText('没有保存的不算');
+  // 两个人都出场的镜头里他还在。
+  await tile(page, 1).click();
+  await expect.poll(async () => (await whereIs(still(page, 1))).navy).not.toBeNull();
+});
+
 test('只用键盘：走一步、转身、换姿势、挪机位；放弃的时候会先问', async ({ page }) => {
   const { read } = await openStage(page, '舞台键盘');
   const actor = page.getByRole('group', { name: '陆沉' });
@@ -146,8 +189,8 @@ test('只用键盘：走一步、转身、换姿势、挪机位；放弃的时�
   await expect(page.getByRole('textbox', { name: '想怎么站' })).toHaveValue('陆沉坐着');
 });
 
-test('越了轴、拍到没写出场的人，都说明；点一下就能写成不在', async ({ page }) => {
-  const { read } = await openStage(page, '舞台提醒');
+test('越了轴、照得到没写出场的人，都说明；点一下就能写成不在', async ({ page }) => {
+  const { read, change, shotId } = await openStage(page, '舞台提醒');
   await tile(page, 3).click();
   const actor = page.getByRole('group', { name: '阿栀' });
   await actor.getByLabel('镜头对着他').check();
@@ -157,12 +200,25 @@ test('越了轴、拍到没写出场的人，都说明；点一下就能写成�
   await page.keyboard.press('Home');
   await page.getByRole('slider', { name: '远近' }).focus();
   for (let step = 0; step < 5; step += 1) await page.keyboard.press('PageUp');
+  // 出场里只有陆沉：图上、图例里都没有阿栀，另外提醒他也在镜头照得到的地方。
+  await expect(page.getByText('阿栀也站在镜头照得到的地方')).toBeVisible();
+  await expect.poll(async () => (await whereIs(still(page, 3))).navy).not.toBeNull();
+  expect((await whereIs(still(page, 3))).tan).toBeNull();
+  await expect(page.getByRole('list', { name: '画面里从左到右' })).toHaveText(/^陆沉[^阿]*$/);
+  await expect(page.getByText('机位过了轴线')).toHaveCount(0);
+  // 加进出场就画出来，左右反了也说。
+  const added = (await read()).infos[2]?.shotId ?? '';
+  const shot = await (await page.request.get(`/api/shots/${added}`)).json();
+  const first = await (await page.request.get(`/api/shots/${shotId}`)).json();
+  await change(`/api/shots/${added}`, shot.version, { cast: first.cast });
+  await expect.poll(async () => (await whereIs(still(page, 3))).tan).not.toBeNull();
   await expect(page.getByText('机位过了轴线：镜头 1 里阿栀在陆沉左边')).toBeVisible();
-  await expect(page.getByText('会拍到阿栀，可是这个镜头的出场里没有')).toBeVisible();
+  const again = await (await page.request.get(`/api/shots/${added}`)).json();
+  await change(`/api/shots/${added}`, again.version, { cast: shot.cast });
+  await expect(page.getByText('阿栀也站在镜头照得到的地方')).toBeVisible();
   await expect(tile(page, 3).and(page.getByRole('button', { name: /有要留意的$/ }))).toBeVisible();
   await page.getByRole('button', { name: '这个镜头里他不在' }).click();
-  await expect(page.getByText('会拍到阿栀')).toHaveCount(0);
-  await expect(page.getByText('机位过了轴线')).toHaveCount(0);
+  await expect(page.getByText('阿栀也站在镜头照得到的地方')).toHaveCount(0);
   await expect.poll(async () => (await whereIs(still(page, 3))).tan).toBeNull();
   await save(page);
   await expect(page.getByText('已保存')).toBeVisible();
@@ -276,7 +332,17 @@ test('镜头页上拖好的站位不换；后来加的镜头提醒一声，点�
     shotId,
     "person('阿栀', { at: [0, 0] }); camera(1, { look: [0, 1, 0], distance: 4 })",
   );
-  await expect(page.getByText('这个镜头有白模，照老办法拍的时候照白模')).toBeVisible();
+  await expect(page.getByText('这个镜头有白模')).toHaveCount(0);
+  // 平常的模型照不了白模，仍然发那句站位；换成能照的，就写明照白模。
+  await expect(sent(page)).toContainText('站位只用“开场站位”这句话告诉它');
+  const { segment: first } = await read_(shotId);
+  const chosen = await page.request.post(`/api/segments/${first.id}/video-model`, {
+    headers: { origin: new URL(page.url()).origin },
+    data: { videoModel: 'simulated:magi-2', replaces: null },
+  });
+  expect(chosen.ok(), await chosen.text()).toBe(true);
+  await expect(sent(page)).toContainText('这一段照白模拍，站位照白模');
+  await expect(page.getByText('这个镜头有白模，拍的时候照白模')).toBeVisible();
 });
 
 test('窄的窗口：拖俯视图的时候，站位图一直看得见', async ({ page }) => {
@@ -312,6 +378,7 @@ test('没有镜头时说明先做什么，没有人的能定机位；两种颜�
   await expect(page.getByText('还没有写谁出场')).toBeVisible();
   // 空镜头：没有人可摆，机位照样能定，保存之后还在。
   await expect(page.getByText('画面里没有人。')).toBeVisible();
+  await expect(sent(page)).toContainText('没有人出场，没有站位要告诉模型');
   const far = page.getByRole('slider', { name: '远近' });
   await far.press('ArrowRight');
   const value = await far.inputValue();

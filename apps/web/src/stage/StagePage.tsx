@@ -4,6 +4,7 @@ import {
   mediaUrl,
   pictureActivity,
   type SavedStage,
+  type SegmentStanding,
   SHOT_SIZE_LABELS,
   type ShotOpening,
   STAGE_NOTE_MAX_LENGTH,
@@ -23,6 +24,7 @@ import { previzPath, shotPagePath } from '../links.ts';
 import { Problem } from '../Problems.tsx';
 import { RefreshProblem } from '../RefreshProblem.tsx';
 import { SaveSection } from '../SaveSection.tsx';
+import { useBackground } from '../shell/background.ts';
 import { Workspace } from '../shell/Page.tsx';
 import { useEnterWork } from '../shell/place.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -43,6 +45,7 @@ import { isWorthShowing, PicturePanel, PictureProblems, PlatePanels } from './Pi
 import { SceneSwitch } from './SceneSwitch.tsx';
 import { ShotStand } from './ShotStand.tsx';
 import { Still, StillsProvider } from './Still.tsx';
+import { describePicture, describeStanding } from './standing.ts';
 import { colorOf, TopView } from './TopView.tsx';
 import { type Behind, chosenOf, isOf, lookOfOpening, usePictures } from './usePictures.ts';
 import { useSteps, useUndoKey } from './useSteps.ts';
@@ -54,6 +57,8 @@ const FROM_OPENINGS = { fromOpenings: true, speech: false, videoModel: FIRST_FRA
 /** 第一次来的人要一眼看懂：这一步有什么用，要不要做。 */
 const PURPOSE =
   '先摆好谁站哪里、从哪边拍，给每个镜头出开场图，再从它开始拍，镜头之间就接得上。可以跳过。';
+/** 会让站位换一种办法告诉模型的几类。 */
+const SENT_BY = ['shots', 'choices', 'jobs', 'settings', 'works'] as const;
 /** 有写操作时，舞台页自己会重新读。 */
 const ignore = () => {};
 
@@ -101,7 +106,10 @@ function Opened({ loaded }: { loaded: Stage }) {
   const { characters, infos, aspectRatio, label } = newest;
   // 拖的时候先画手底下的，别的等空下来再算。
   const settled = useDeferredValue(content);
-  const review = useMemo(() => reviewStage(settled, aspectRatio), [settled, aspectRatio]);
+  const review = useMemo(
+    () => reviewStage({ ...settled, infos }, aspectRatio),
+    [settled, infos, aspectRatio],
+  );
 
   // 换镜头不写进地址：没保存时只换地址也会问要不要离开，而舞台上常常改完一个接着改下一个。
   const [search] = useSearchParams();
@@ -124,6 +132,11 @@ function Opened({ loaded }: { loaded: Stage }) {
     steps.change(what, { ...form, [what]: value });
   const own = usePictures(loaded.sceneId, loaded.workId, loaded.episodeId);
   const { data } = own;
+  /** 各段的站位靠什么告诉模型。换了模型、白模、英文或者开场图都会变。 */
+  const standings = useBackground<SegmentStanding[]>(
+    `${url}/standing`,
+    changesInEpisode(loaded.workId, loaded.episodeId, ...SENT_BY),
+  );
   // 舞台刚保存好，这里还没有照新的重新读到：这时出图会被当成别处改过，先等一下。
   const isBehind = data !== null && data.stageVersion < newest.version;
   const pictures = { ...own, busy: own.busy || isBehind };
@@ -179,7 +192,7 @@ function Opened({ loaded }: { loaded: Stage }) {
   const numberOf = (id: string) => infos.find(({ shotId }) => shotId === id)?.number ?? 0;
   const flipped = new Set(review.flips.map((one) => one.flipped));
   const isOdd = ({ shotId, cast }: Stage['infos'][number]) => {
-    const seen = (review.seen.get(shotId) ?? []).map(({ characterId }) => characterId);
+    const seen = (review.inFrame.get(shotId) ?? []).map(({ characterId }) => characterId);
     return (
       flipped.has(shotId) ||
       cast.some((id) => !seen.includes(id)) ||
@@ -199,6 +212,10 @@ function Opened({ loaded }: { loaded: Stage }) {
       </Workspace>
     );
   }
+  /** 图片机器现在能用，能出空景和开场图。 */
+  const canDraw = data !== null && !data.problem;
+  const standing = standings.data?.find(({ shotIds }) => shotIds.includes(info.shotId));
+  const first = standing?.shotIds[0];
   const opening = data?.openings.find(({ shotId }) => shotId === info.shotId);
   const opened =
     opening &&
@@ -255,6 +272,7 @@ function Opened({ loaded }: { loaded: Stage }) {
                 <Still
                   people={settled.people}
                   shot={own}
+                  cast={one.cast}
                   aspectRatio={aspectRatio}
                   behind={behindOf(own)}
                   label=""
@@ -297,7 +315,7 @@ function Opened({ loaded }: { loaded: Stage }) {
               onShot={setShot}
               onPerson={setPerson}
               plates={data?.plates ?? []}
-              canDraw={data !== null && !data.problem}
+              canDraw={canDraw}
               aspectRatio={aspectRatio}
             />
             <section className="stand-group" aria-label="想怎么站">
@@ -348,6 +366,7 @@ function Opened({ loaded }: { loaded: Stage }) {
             <TopView
               content={content}
               shot={shot}
+              cast={info.cast}
               aspectRatio={aspectRatio}
               numberOf={numberOf}
               nameOf={nameOf}
@@ -386,11 +405,24 @@ function Opened({ loaded }: { loaded: Stage }) {
               <Still
                 people={content.people}
                 shot={shot}
+                cast={info.cast}
                 aspectRatio={aspectRatio}
                 label={`镜头 ${info.number} 开场的站位图`}
                 behind={behindOf(shot)}
                 isLarge
               />
+            )}
+            {!(isOpening && opened) && (
+              <p className="stand-sent">
+                <strong>{describePicture(canDraw)}</strong>
+                {standing
+                  ? describeStanding(standing, {
+                      first: first === info.shotId ? null : numberOf(first ?? ''),
+                      hasCast: info.cast.length > 0,
+                    })
+                  : standings.failed && '站位怎样告诉模型没有读到，会自己再试。'}
+                {standing && editor.changed && '没有保存的不算。'}
+              </p>
             )}
             <Seen
               seen={review.seen.get(shot.shotId) ?? []}
@@ -399,10 +431,10 @@ function Opened({ loaded }: { loaded: Stage }) {
             />
           </Panel>
         </div>
-        {info.hasPreviz && (
+        {standing?.source === 'previz' && (
           <Notice tone="info">
             <p>
-              这个镜头有白模，照老办法拍的时候照<Link to={previzPath(info.shotId)}>白模</Link>
+              这个镜头有白模，拍的时候照<Link to={previzPath(info.shotId)}>白模</Link>
               的站位和机位，不照舞台，要改请改白模。选好开场图、从它开始拍的，照开场图，不带白模。
             </p>
           </Notice>
@@ -427,6 +459,7 @@ function Opened({ loaded }: { loaded: Stage }) {
           review={review}
           nameOf={nameOf}
           numberOf={numberOf}
+          canDraw={canDraw}
           onShot={setShot}
         />
         <PictureProblems pictures={pictures} />
@@ -542,7 +575,7 @@ function WhoIsIn({ opening: { people } }: { opening: ShotOpening }) {
   );
 }
 
-/** 图里谁是谁。从左到右。 */
+/** 图里谁是谁。从左到右，和图上一样只有出场的人。 */
 function Seen({
   seen,
   people,
@@ -572,13 +605,14 @@ function Seen({
   );
 }
 
-/** 这个镜头要留意的：左右反了，拍到了没写出场的人，或者写了出场却看不到。都只是提醒，不拦着保存。 */
+/** 这个镜头要留意的：左右反了，照得到没写出场的人，或者写了出场却看不到。都只是提醒，不拦着保存。 */
 function Odd({
   info,
   shot,
-  review: { seen, flips },
+  review: { seen, inFrame, flips },
   nameOf,
   numberOf,
+  canDraw,
   onShot,
 }: {
   info: Stage['infos'][number];
@@ -586,11 +620,15 @@ function Odd({
   review: StageNotes;
   nameOf: (id: string) => string;
   numberOf: (id: string) => number;
+  /** 现在能出开场图。 */
+  canDraw: boolean;
   onShot: (shot: StageShot) => void;
 }) {
   const visible = (seen.get(info.shotId) ?? []).map(({ characterId }) => characterId);
   const missing = info.cast.filter((id) => !visible.includes(id));
-  const extra = visible.filter((id) => !info.cast.includes(id));
+  const extra = (inFrame.get(info.shotId) ?? []).flatMap(({ characterId }) =>
+    info.cast.includes(characterId) ? [] : characterId,
+  );
   const own = flips.filter(({ flipped }) => flipped === info.shotId);
   const notes: { key: string; body: ReactNode }[] = [
     ...own.map(({ a, b, shotId, byCamera }) => ({
@@ -626,8 +664,9 @@ function Odd({
             body: (
               <>
                 <p>
-                  照现在的站位会拍到{extra.map(nameOf).join('、')}
-                  ，可是这个镜头的出场里没有。真的在，就
+                  {extra.map(nameOf).join('、')}
+                  也站在镜头照得到的地方，可是这个镜头的出场里没有，所以图上没画
+                  {canDraw && '，出开场图时会画进去'}。真的在，就
                   <Link to={shotPagePath(info.shotId)}>去镜头里加上</Link>，不然画面里他会凭空消失。
                 </p>
                 <div className="actions">

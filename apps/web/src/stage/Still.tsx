@@ -39,17 +39,21 @@ export function StillsProvider({ children }: { children: ReactNode }) {
   );
 }
 
-/** 一个镜头的站位图：小人站着开场的样子。有空景的，站在空景前面，没有的是灰色的地面。 */
+/** 一个镜头的站位图：出场的人站着开场的样子，同场没有出场的不画。有空景的，站在空景前面，没有的是灰色的地面。 */
 export function Still({
   people,
   shot,
+  cast,
   aspectRatio,
   label,
   behind = null,
   isLarge = false,
 }: {
+  /** 永远给全场的人：机位照着他们算，见 stageTrack。 */
   people: readonly StagePerson[];
   shot: StageShot;
+  /** 这个镜头的出场，只画这几个人。 */
+  cast: readonly string[];
   aspectRatio: AspectRatio;
   /** 旁边已经写了时是空的。 */
   label: string;
@@ -59,19 +63,22 @@ export function Still({
 }) {
   const stills = useContext(Context);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const now = useRef({ people, shot });
+  const now = useRef({ people, shot, cast });
   useLayoutEffect(() => {
-    now.current = { people, shot };
+    now.current = { people, shot, cast };
   });
   const isCutout = behind !== null;
   // 别的镜头改了，这一张不用重画。取景框只挪后面的图，也不用。
   const { plate: _, ...own } = shot;
-  const content = JSON.stringify([people, own, aspectRatio]);
+  const content = JSON.stringify([people, own, cast, aspectRatio]);
   useEffect(() => {
     const element = canvas.current;
     if (!stills || !element || !content) return;
     stills.draw(element, {
-      track: () => stageTrack(now.current.people, now.current.shot, aspectRatio),
+      track: () => {
+        const { people, shot, cast: shows } = now.current;
+        return stageTrack(people, shot, aspectRatio, { shows });
+      },
       long: isLarge ? (isCutout ? 756 : 1008) : 336,
       ...{ isFirst: isLarge, isCutout },
     });

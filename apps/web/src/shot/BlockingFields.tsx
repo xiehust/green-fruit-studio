@@ -14,6 +14,7 @@ import { Link } from 'react-router';
 import { stagePath } from '../links.ts';
 import { ImageThumb } from '../MediaPlayer.tsx';
 import { SaveSection } from '../SaveSection.tsx';
+import { BLOCKING_SENT } from '../stage/standing.ts';
 import { Button } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { TextArea } from '../ui/Field.tsx';
@@ -103,7 +104,7 @@ const FACING_ICONS = {
 } as const;
 
 function Stage() {
-  const { blocking: editor, editor: shotEditor, characters } = useShot();
+  const { blocking: editor, editor: shotEditor, characters, preview } = useShot();
   const people = shotEditor.form.cast.flatMap(({ characterId, lookId }) => {
     const character = characters.find(({ id }) => id === characterId);
     if (!character) return [];
@@ -164,6 +165,7 @@ function Stage() {
           </div>
         </Notice>
       )}
+      {preview && <p className="hint">{BLOCKING_SENT[preview.standing]}</p>}
       <p className="hint">
         {read
           ? '拖动人物换位置，点一下换朝向。键盘：← → 换位置，↑ ↓ 前后，回车换朝向。'

@@ -50,6 +50,7 @@ export const colorOf = (color: StagePerson['color']) =>
 export function TopView({
   content,
   shot,
+  cast,
   aspectRatio,
   numberOf,
   nameOf,
@@ -61,6 +62,8 @@ export function TopView({
   content: StageContent;
   /** 正在看的镜头。 */
   shot: StageShot;
+  /** 它的出场。不在里面的人照样能摆，只是标出来：站位图上没有他。 */
+  cast: readonly string[];
   aspectRatio: AspectRatio;
   numberOf: (shotId: string) => number;
   nameOf: (characterId: string) => string;
@@ -143,15 +146,16 @@ export function TopView({
               </span>
             );
           }
+          const isOut = !cast.includes(characterId);
           return (
             <Dragged
               key={characterId}
               {...hold}
-              className="stand-person"
+              className={classes('stand-person', isOut && 'out')}
               style={place(own)}
               label={`${name}的位置`}
               amount={own.x}
-              value={`左右 ${own.x} 米，前后 ${own.z} 米`}
+              value={`左右 ${own.x} 米，前后 ${own.z} 米${isOut ? '，这个镜头没有出场' : ''}`}
               // 拖出图外的停在边上，不会一下子跑到很远。
               onDrag={(spot) => change(person, placeAt(dragTo(spot, bounds)))}
               onStep={(x, z, isBig) => {
@@ -160,7 +164,10 @@ export function TopView({
               }}
             >
               <i style={{ backgroundColor: colorOf(color) }} />
-              <b>{name}</b>
+              <b>
+                {name}
+                {isOut && '（没出场）'}
+              </b>
             </Dragged>
           );
         })}
