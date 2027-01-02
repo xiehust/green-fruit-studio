@@ -28,8 +28,8 @@ compatibility: 要先在这台电脑上装好 studio（Mac 或 Linux），并启
 4. **角色和地点。** 读 [settings.md](references/settings.md)，给出场的每个造型、地点写好描述，配上图。**停**：请主人看，他说可以，再 `approve_reference`；还差标准音的，请他定。
 5. **镜头。** 读 shots.md，逐个补好画面，坐着、在车里的写清坐在哪。几个人同场的，先给这一场定一句谁在左、谁在右，每个镜头照着写。做到 `read_episode` 里没有因为内容而不能生成的。打斗、走位和复杂运镜的，先照 [previz.md](references/previz.md) 写一份白模请主人看。用真的声音、主人说声音太平时，照 [voices.md](references/voices.md) 定每句怎么念。
 6. **生成。** 先 `quote`，再 `generate`。模拟的直接提交，用来走通流程。真的生成读 [spending.md](references/spending.md)：先把做几个、用什么模型、多少钱告诉主人。**停**：他说要做，再提。用他自己机器的不收费，提了就直接做，不用请他填预算、给额度、点批准；有收费的，等他在网页上批准，给过额度、够付的直接提交。
-7. **选用。** 用 `view_candidates` 看每个候选，说出哪里和定稿不像，推荐一个。**停**：主人说用哪个，再 `choose_candidate`。他在别处做好的视频，照 [song.md](references/song.md) 导进来当候选。
-8. **成片。** 每个镜头都选用了，用 `read_final` 看还差什么、哪里能裁，节奏上的意见他同意了，用 `edit_final` 改。口型对不上、说话之外很静、角色前后不像一个人，读 shots.md 里讲声音的三节。没要音乐别配；要歌、要配乐，读 [music.md](references/music.md)，词和用哪首都由他点头。他有现成的，说过可以，才用 `edit_final` 的 `music.file` 放。一首歌当主声、要片名片尾的，读 song.md。**停**：请他从头放一遍，说可以导出，再 `export_final`，做好了带他去成片页下载。
+7. **选用。** 用 `view_candidates` 看每个候选，说出哪里和定稿不像，推荐一个。**停**：主人说用哪个，再 `choose_candidate`。别处做好的视频，照 [song.md](references/song.md) 导进来。
+8. **成片。** 每个镜头都选用了，用 `read_final` 看还差什么、哪里能裁，节奏上的意见他同意了，用 `edit_final` 改。口型对不上、说话之外很静、角色前后不像一个人，读 shots.md 里讲声音的三节。没要音乐别配；要歌、要配乐，读 [music.md](references/music.md)，词和用哪首都由他点头。他有现成的，说过可以，才用 `music.file` 放。歌当主声、要片名片尾的，读 song.md。**停**：请他从头放一遍，说可以导出，再 `export_final`，做好了带他去成片页下载。
 
 ## 要主人拍板的四件事
 
