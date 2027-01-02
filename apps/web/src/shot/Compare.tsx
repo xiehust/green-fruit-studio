@@ -377,16 +377,18 @@ function Running() {
 
 /** 一个候选都没有时，说明差哪一步，直接带过去。 */
 function NothingYet() {
-  const { preview } = useShot();
+  const { preview, shot } = useShot();
   const jobs = useJobs();
-  const isSpeechMissing = jobs.lines.some((line) => !line.take);
+  const isSpeechMissing = jobs.lines.some(({ take, sung }) => !take && !sung);
   const isFilled = preview?.quote != null;
-  // 唱的照着歌的口型拍，studio 里拍不了。
-  const isSung = jobs.lines.some(({ sung }) => sung);
+  // 画面里的人在唱的，要照着歌的口型拍，studio 里拍不了。画外的照平常拍。
+  const sung = new Set(jobs.lines.flatMap((line) => (line.sung ? line.lineId : [])));
+  const isSung = shot.lines.some(({ id, offscreen }) => sung.has(id) && !offscreen);
   if (isSung) {
     return (
       <EmptyState icon={Clapperboard}>
-        这个镜头里有唱的台词，studio 里还不能照着歌拍。在别处拍好之后，点上面的“导入视频”。
+        画面里的人在唱，studio
+        里还不能照着歌拍。在别处拍好之后，点上面的“导入视频”。画面里没有人在唱的，把这句改成画外音，就能在这里生成。
       </EmptyState>
     );
   }

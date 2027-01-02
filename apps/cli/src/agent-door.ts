@@ -20,6 +20,11 @@ const CALL_TIMEOUT_MS = 180_000;
 /** 正在做的时候断开了，最多等它这么久重新打开。网页服务自己退出时，管理进程几秒就会拉起来。 */
 const REOPEN_WITHIN_MS = 30_000;
 
+interface SendOptions {
+  file?: Buffer | undefined;
+  timeoutMs?: number;
+}
+
 /** 单独的 Agent 不看 http_proxy。 */
 const agent = new Agent({ keepAlive: true });
 
@@ -55,6 +60,8 @@ export class AgentDoor {
     name: string,
     input: unknown,
     file?: AgentFile,
+    /** 最多等这么久。 */
+    timeoutMs = CALL_TIMEOUT_MS,
   ): Promise<ToolResult> {
     const callId = crypto.randomUUID();
     const path = `/tools/${encodeURIComponent(name)}${file ? '/file' : ''}`;
@@ -66,7 +73,10 @@ export class AgentDoor {
       try {
         const sessionId = await this.#open(client);
         const call = { sessionId, callId, input, ...about };
-        const { status, content } = await this.#send('POST', path, call, file?.content);
+        const { status, content } = await this.#send('POST', path, call, {
+          file: file?.content,
+          timeoutMs,
+        });
         if (status === 200) return content as ToolResult;
         // 门重新打开过，它不认识原来的连接了。
         if (status !== 404) throw new Error((content as { message?: string }).message);
@@ -117,8 +127,8 @@ export class AgentDoor {
     return sessionId;
   }
 
-  async #send(method: string, path: string, body?: object, file?: Buffer) {
-    const response = await this.#request(method, path, body, file);
+  async #send(method: string, path: string, body?: object, options?: SendOptions) {
+    const response = await this.#request(method, path, body, options);
     return {
       status: response.statusCode ?? 0,
       content: JSON.parse(await text(response)) as unknown,
@@ -126,7 +136,12 @@ export class AgentDoor {
   }
 
   /** 带文件时，第一行是 body，换行之后是文件的内容，见接口服务的 door.ts。 */
-  #request(method: string, path: string, body?: object, file?: Buffer): Promise<IncomingMessage> {
+  #request(
+    method: string,
+    path: string,
+    body?: object,
+    { file, timeoutMs = CALL_TIMEOUT_MS }: SendOptions = {},
+  ): Promise<IncomingMessage> {
     const type = file ? 'application/octet-stream' : 'application/json';
     const { promise, resolve, reject } = Promise.withResolvers<IncomingMessage>();
     const sent = request(
@@ -140,7 +155,7 @@ export class AgentDoor {
       resolve,
     );
     // 连着的那一个一直没有新的内容，所以只限制等第一行的时间。
-    sent.setTimeout(CALL_TIMEOUT_MS, () => {
+    sent.setTimeout(timeoutMs, () => {
       if (path !== '/sessions') sent.destroy(new Error('等了太久没有回答'));
     });
     sent.on('error', reject);

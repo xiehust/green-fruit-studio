@@ -117,6 +117,8 @@ export interface SegmentContent {
   takes: Map<string, LineTakes>;
   /** 成片里写着是唱的那几句，声音在歌里，不用配音，见 ADR 0038。 */
   sung: ReadonlySet<string>;
+  /** 其中画外的：画面里没有人在唱，拍的时候当作没有这几句，只出字幕，所以 snapshot 里没有它们。 */
+  sungOffscreen: ReadonlySet<string>;
   /** 每句台词现在用哪次配音，能不能用，以及角色现在选的音色。 */
   speech: Map<string, LineSpeechState>;
   problems: string[];
@@ -495,6 +497,16 @@ function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentConte
   };
 
   const { shots } = source;
+  const sungOffscreen = new Set(
+    shots.flatMap(({ lines }) =>
+      lines.flatMap(({ id, offscreen }) => (offscreen && rows.sung.has(id) ? id : [])),
+    ),
+  );
+  /** 照着拍的：画外的唱词去掉。 */
+  const filmed = shots.map((shot) => ({
+    ...shot,
+    lines: shot.lines.filter(({ id }) => !sungOffscreen.has(id)),
+  }));
   if (shots.length === 0) problems.push(RETIRED);
   if (source.isBroken) {
     problems.push('同一个生成段里的镜头必须前后相连，现在中间隔着别的镜头');
@@ -530,7 +542,7 @@ function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentConte
       },
     });
   }
-  const speakers = new Set(shots.flatMap((shot) => shot.lines.map((line) => line.characterId)));
+  const speakers = new Set(filmed.flatMap((shot) => shot.lines.map((line) => line.characterId)));
   for (const characterId of speakers) {
     if (looks.has(characterId)) continue;
     if (rows.characters.get(characterId)?.disabled_at) {
@@ -543,9 +555,10 @@ function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentConte
   const place = mustGet(rows.references, source.location_id);
   const location = approvedOf(place, `地点“${place.name}”`);
   const voiceOf = (id: string) => rows.characters.get(id)?.voice_id ?? null;
-  const lines = shots.flatMap((shot) => shot.lines);
+  const everyLine = shots.flatMap((shot) => shot.lines);
+  const lines = filmed.flatMap((shot) => shot.lines);
   const takes = new Map(
-    lines.flatMap(({ id }) => {
+    everyLine.flatMap(({ id }) => {
       const found = rows.takes.get(id);
       return found ? [[id, found]] : [];
     }),
@@ -555,16 +568,16 @@ function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentConte
     const current = takes.get(lineId)?.current;
     return current && !current.expired ? current : null;
   };
-  // 唱的要对着歌的口型拍，studio 里还拍不了，也不能照没有配音的去拍，白花钱。
-  for (const { number, lines: own } of shots) {
+  // 画面里的人在唱的，要对着歌的口型拍，studio 里还拍不了，也不能照没有配音的去拍，白花钱。
+  for (const { number, lines: own } of filmed) {
     const count = own.filter(({ id }) => rows.sung.has(id)).length;
     if (count > 0) {
       problems.push(
-        `镜头 ${number} 有 ${count} 句台词是唱的，studio 里还不能照着歌拍。请在别处拍好，再导入视频`,
+        `镜头 ${number} 有 ${count} 句是画面里的人在唱，studio 里还不能照着歌拍。请在别处拍好，再导入视频；画面里没有人在唱的，把这句改成画外音就能生成`,
       );
     }
   }
-  const speechProblems = shots.flatMap(({ id, number, lines: own }) => {
+  const speechProblems = filmed.flatMap(({ id, number, lines: own }) => {
     const waiting = own.filter((line) => !usable(line.id) && !rows.sung.has(line.id));
     const made = waiting.filter((line) => takes.get(line.id)?.current);
     // 选用的过期了，但已经有新的：重做没有用，要换上新的。
@@ -591,7 +604,7 @@ function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentConte
     blocking: source.blocking,
     location,
     characters,
-    shots: shots.map((shot, index) => ({
+    shots: filmed.map((shot, index) => ({
       id: shot.id,
       number: shot.number,
       durationMs: shot.durationMs,
@@ -603,7 +616,7 @@ function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentConte
       composition: shot.composition,
       eyeline: shot.eyeline,
       focus: shot.focus,
-      ...describeEnglish(shot, source, index === 0),
+      ...describeEnglish(shots[index] ?? shot, source, index === 0),
       cast: shot.cast.map((member) => member.characterId),
       lines: shot.lines.map(({ pauseMs, delivery, ...line }) => {
         const take = usable(line.id);
@@ -619,23 +632,27 @@ function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentConte
     names: rows.names.get(source.work_id) ?? [],
     ...(previz ? { previz } : {}),
   };
-  const spoken = lines.length > 0 ? toSpoken(snapshot, shots, rows.voices) : null;
+  const spoken = lines.length > 0 ? toSpoken(snapshot, filmed, rows.voices) : null;
   const missing = spoken ? findMissing(spoken, rows.voices, source.work_id) : [];
   const opening = planOpening(source, rows.openings, videoModel);
   const wantsOwn =
     lines.length > 0 &&
     videoModel.speaks === true &&
     (source.own_speaking ?? source.speaking) === 'own';
-  const stuck = wantsOwn
-    ? missing.length > 0 && (speechProblems.length > 0 || opening?.isUsed)
-      ? missing.map(({ text }) => text)
-      : []
-    : opening?.isUsed && lines.length > 0
-      ? [ONLY_OWN]
-      : [];
+  // 视频里只有说的那几句，成片又要把唱的排进去，声音接不上，拍了也白花钱。
+  const isMixed = wantsOwn && sungOffscreen.size > 0;
+  const stuck = isMixed
+    ? [MIXED]
+    : wantsOwn
+      ? missing.length > 0 && (speechProblems.length > 0 || opening?.isUsed)
+        ? missing.map(({ text }) => text)
+        : []
+      : opening?.isUsed && lines.length > 0
+        ? [ONLY_OWN]
+        : [];
   const speaking: SpokenPlan = {
     ...{ own: source.own_speaking, workDefault: source.speaking, missing },
-    isUsed: wantsOwn && missing.length === 0,
+    isUsed: wantsOwn && missing.length === 0 && !isMixed,
     isStuck: stuck.length > 0,
     stuck,
   };
@@ -657,9 +674,10 @@ function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentConte
     location: originOf(place),
     looks: origins,
     takes,
-    sung: new Set(lines.flatMap(({ id }) => (rows.sung.has(id) ? id : []))),
+    sung: new Set(everyLine.flatMap(({ id }) => (rows.sung.has(id) ? id : []))),
+    sungOffscreen,
     speech: new Map(
-      lines.map(({ id, characterId }) => {
+      everyLine.map(({ id, characterId }) => {
         const current = takes.get(id)?.current;
         const take = current && {
           jobId: current.jobId,
@@ -678,6 +696,8 @@ function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentConte
     opening,
   };
 }
+const MIXED =
+  '这一段又有人说话，又有画外的唱词，照标准音说的声音接不上。把唱的那句挪到没有人说话的镜头，或者改成照配音拍';
 const ONLY_OWN =
   '从开场图开始拍，台词只能照标准音说，这一段选的是照配音拍。请在“台词怎么拍”里换过来，或者改成照老办法拍';
 

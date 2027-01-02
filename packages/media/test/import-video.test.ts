@@ -154,6 +154,66 @@ test('声音比画面长的裁掉，没有声音的也收', async () => {
   expect(Math.abs(Number((await probe(output)).format.duration) - 2)).toBeLessThan(0.1);
 });
 
+test('嘴和声音不错开：画面比声音晚出来的，前面用第一帧补上，闪光和“嘀”还在同一刻', async () => {
+  /** 第 1 秒闪一下、嘀一声，各 0.2 秒；画面整个晚出来 late 秒，里面的闪光也照着提前。 */
+  const made = async (extension: string, codec: string[], late: number) => {
+    const path = nextPath(extension);
+    const flash = `between(t,${1 - late},${1.2 - late})`;
+    await run('ffmpeg', [
+      ...['-v', 'error', '-itsoffset', String(late), '-f', 'lavfi', '-i'],
+      `color=black:size=640x360:rate=25:duration=${2.5 - late},drawbox=color=white:t=fill:enable='${flash}'`,
+      ...[
+        '-f',
+        'lavfi',
+        '-i',
+        `sine=frequency=1000:duration=2.5,volume=0:enable='not(between(t,1,1.2))'`,
+      ],
+      // 不然写 MP4 时，FFmpeg 自己就把前面补上了。
+      ...['-fps_mode', 'passthrough'],
+      ...['-map', '0:v', '-map', '1:a', ...codec, '-pix_fmt', 'yuv420p', '-c:a', 'aac', path],
+    ]);
+    return readFile(path);
+  };
+  /** 亮起来和响起来各在第几秒。 */
+  const momentsOf = async (path: string) => {
+    const options = { encoding: 'buffer', maxBuffer: 2 ** 26 } as const;
+    const read = (...args: string[]) =>
+      run('ffmpeg', ['-v', 'error', '-i', path, ...args, '-'], options);
+    const { stdout: picture } = await read(
+      ...['-vf', 'fps=100:start_time=0,scale=1:1', '-pix_fmt', 'gray', '-f', 'rawvideo'],
+    );
+    const { stdout: sound } = await read(
+      ...['-af', 'aresample=8000:async=1:first_pts=0', '-ac', '1', '-f', 's16le'],
+    );
+    const samples = new Int16Array(
+      sound.buffer.slice(sound.byteOffset, sound.byteOffset + sound.length),
+    );
+    return [
+      picture.findIndex((level) => level > 128) / 100,
+      samples.findIndex((sample) => Math.abs(sample) > 1000) / 8000,
+    ] as const;
+  };
+  const h264 = ['-c:v', 'libx264'];
+  const hevc = ['-c:v', 'libx265', '-x265-params', 'log-level=error'];
+  for (const [extension, codec, late] of [
+    ['mkv', h264, 0.5],
+    ['mp4', h264, 0.5],
+    ['mp4', hevc, 0.5],
+    ['mp4', hevc, 0],
+    ['mp4', h264, 0],
+  ] as const) {
+    const name = `${extension} ${codec[1]} 晚 ${late} 秒`;
+    const { output, durationMs, isOriginal } = await convert(
+      await made(extension, [...codec], late),
+    );
+    const [flash, beep] = await momentsOf(output);
+    expect(Math.abs(flash - beep), name).toBeLessThan(0.06);
+    expect(Math.abs(flash - 1), name).toBeLessThan(0.1);
+    expect(Math.abs(durationMs - 2500), name).toBeLessThan(100);
+    expect(isOriginal, name).toBe(codec === h264 && late === 0);
+  }
+});
+
 test('不能用的写明哪里不对：横竖不对、太小、太短、太长、只有声音、只有一张画面、坏的、别的格式', async () => {
   const good = await makeVideo({ seconds: 2 });
   expect(await refuse(good, '9:16')).toBe(

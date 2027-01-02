@@ -115,11 +115,14 @@ export async function readTimelineIn(
         content.shots.map(({ id, durationMs, lines }) => ({
           id,
           durationMs,
-          lines: lines.map((line) => ({
-            id: line.id,
-            mediaId: content.takes.get(line.id)?.current?.result.mediaId ?? null,
-            offscreen: line.offscreen,
-          })),
+          // 画外的唱词不在视频里，不和它比。
+          lines: lines
+            .filter(({ id: lineId }) => !content.sungOffscreen.has(lineId))
+            .map((line) => ({
+              id: line.id,
+              mediaId: content.takes.get(line.id)?.current?.result.mediaId ?? null,
+              offscreen: line.offscreen,
+            })),
         })),
       ),
     ]),
@@ -135,9 +138,12 @@ export async function readTimelineIn(
       .map(({ id }) => id),
   );
   const timings = layOutShots(
-    shots.map(({ row, shot, lines }) => ({
+    shots.map(({ row, content, shot, lines }) => ({
       durationMs: shot.durationMs,
-      spoken: voices.get(row.segment_id)?.spoken.get(shot.id),
+      // 有画外唱词的，句数和视频里的不一样，以后由 layOutSung 重新排。
+      spoken: lines.some(({ line }) => content.sungOffscreen.has(line.id))
+        ? undefined
+        : voices.get(row.segment_id)?.spoken.get(shot.id),
       lines: lines.map(({ line, take }) => ({
         durationMs: take?.result.durationMs ?? estimateSpeechMs(line.text),
         pauseMs: line.pauseMs,
@@ -149,7 +155,11 @@ export async function readTimelineIn(
     const own = progressOf.get(shot.id);
     const voice = voices.get(row.segment_id)?.voice ?? 'files';
     const nameOf = (id: string) =>
-      content.snapshot.characters.find(({ characterId }) => characterId === id)?.name ?? '';
+      content.snapshot.characters.find(({ characterId }) => characterId === id)?.name ??
+      // 只在画外唱的，不在拍的内容里。
+      content.snapshot.names.find((one) => one.characterId === id && one.current && !one.alias)
+        ?.name ??
+      '';
     return {
       shotId: shot.id,
       number: shot.number,
@@ -311,7 +321,8 @@ async function readVideos(
         heard: row.lines,
         problem: row.problem ?? '',
         extraMs: row.extra_ms ?? 0,
-        soundId: row.sound_id,
+        // 静音的和没有声音一样，不能拿来放。
+        soundId: row.is_silent ? null : row.sound_id,
         canAddField: canAddField(row),
         isNative: row.request.voice !== undefined,
         isOpened: row.request.openingId !== undefined,

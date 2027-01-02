@@ -549,7 +549,7 @@ export function unusedCutOf(cuts: readonly ShotCut[], shot: TimelineShot): ShotC
   return cuts.findLast(({ shotId }) => shotId === shot.shotId);
 }
 
-/** 照主人的设置换声音，再裁掉开头结尾，最后把唱的台词放到歌里的时间上。songMs 是这首歌有多长。 */
+/** 照主人的设置换声音，再裁掉开头结尾，最后把唱的台词放到歌里的时间上。 */
 export const applyFinal = (
   timeline: EpisodeTimeline,
   settings: Pick<

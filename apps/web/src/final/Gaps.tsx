@@ -1,4 +1,5 @@
 import {
+  type FinalPlan,
   type FinalSettings,
   gapsOf,
   playSounds,
@@ -19,12 +20,14 @@ const SHOWN = 12;
 export function Gaps({
   shots,
   settings,
+  plan,
   onChange,
   onFill,
   onOpen,
 }: {
   shots: readonly TimelineShot[];
   settings: FinalSettings;
+  plan: FinalPlan;
   onChange: (cuts: ShotCut[]) => void;
   /** 去“声音”里补现场声、重说台词。 */
   onFill: () => void;
@@ -32,7 +35,7 @@ export function Gaps({
   onOpen: (shotId: string) => void;
 }) {
   const list = useRef<HTMLUListElement>(null);
-  const gaps = gapsOf(shots, settings);
+  const gaps = gapsOf(shots, settings, plan);
   if (gaps.every(({ isMinor }) => isMinor)) {
     gaps.unshift({
       text: '每个镜头都选好了',

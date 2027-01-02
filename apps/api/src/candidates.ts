@@ -156,7 +156,7 @@ export async function compareCandidates(
     if (!content) return [];
     const { snapshot: then, request, imported } = inputs.get(row.id) as VideoInput;
     const before: ComparedSegment = {
-      segment: then,
+      segment: withoutLines(then, content.sungOffscreen),
       location: origins.get(then.location.approvedId) ?? UNKNOWN,
       looks: new Map(
         then.characters.flatMap(({ characterId, look }) =>
@@ -263,6 +263,18 @@ function describeSpoken({ shots }: SegmentSnapshot, speech: SpeechCheck | null):
   const { problems, details } = judgeSpeech(speech, (id) => names.get(id) ?? '');
   return [...problems, ...details];
 }
+
+/** 后来标成画外唱的那几句，现在的内容里没有，当时的也去掉再比：画面里本来就没有人在说，不用重新拍。 */
+const withoutLines = (segment: SegmentSnapshot, without: ReadonlySet<string>): SegmentSnapshot =>
+  without.size === 0
+    ? segment
+    : {
+        ...segment,
+        shots: segment.shots.map((shot) => ({
+          ...shot,
+          lines: shot.lines.filter(({ id }) => !without.has(id)),
+        })),
+      };
 
 /** 同一段、同一个模型、同一种拍法只算一次。 */
 function memoizeNow() {

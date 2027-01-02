@@ -426,7 +426,7 @@ const EXTENSIONS: Record<MediaContentType | 'application/zip', string> = {
 async function openWorkspace(media: MediaStore, id: string): Promise<string> {
   const directory = await media.openWorkspace(id);
   for (const name of await readdir(directory)) {
-    if (!/^piece-\d+\.mp4$/.test(name)) await rm(join(directory, name), { force: true });
+    if (!/^part-\d+\.mp4$/.test(name)) await rm(join(directory, name), { force: true });
   }
   return directory;
 }
@@ -447,7 +447,8 @@ async function encodePieces(
   const names: string[] = [];
   for (const [index, piece] of pieces.entries()) {
     signal.throwIfAborted();
-    const name = `piece-${index}.mp4`;
+    // 以前叫 piece-，每一帧的时间单位和现在的不一样，不能接在一起，所以换了名字。再改写法时也要换。
+    const name = `part-${index}.mp4`;
     names.push(name);
     const path = join(directory, name);
     const progressAt = (frames: number) => ((done + frames) / total) * PIECES_SHARE;

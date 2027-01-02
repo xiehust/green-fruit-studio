@@ -41,6 +41,24 @@ test('字在中间，四周不出边；一行的和两行的都一样', async ()
   }
 });
 
+test('同样的字放在第几行都一样宽、一样大：第二行没有拉散，也没有缩小', async () => {
+  const text = '末班车还有七分钟';
+  for (const size of ['small', 'medium', 'large'] as const) {
+    const wide = async (lines: string[]) => {
+      const { left, right, count } = await lettersIn(await drawCaption(lines, '9:16', size));
+      return { width: right - left, count };
+    };
+    const [alone, second] = [await wide([text]), await wide(['你', text])];
+    // 位置不一定正好在整个像素上，差一个不算。
+    expect(Math.abs(second.width - alone.width), size).toBeLessThanOrEqual(1);
+    // 上面多了一个“你”，字的大小不变，所以只多一点。
+    expect(second.count / alone.count, size).toBeCloseTo(
+      1 + (await wide(['你'])).count / alone.count,
+      1,
+    );
+  }
+});
+
 test('每种字都真的画了出来，画得一样；字体里没有的画成方框，不会空着', async () => {
   const count = async (text: string) =>
     (await lettersIn(await drawCaption([text], '16:9', 'medium'))).count;

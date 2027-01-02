@@ -248,7 +248,7 @@ function describePack(plan: ExportPlan, pack: PackDetails, createdAt: Date): str
     ],
     music && [
       '音乐',
-      `${pack.music ?? '音乐'}，从它的 ${clock(music.fromMs)} 开始放，放到整集的 ${clock(music.endMs)}`,
+      `${pack.music ?? '音乐'}，${music.startMs > 0 ? `整集放到 ${clock(music.startMs)} 时` : ''}从它的 ${clock(music.fromMs)} 开始放，放到整集的 ${clock(music.endMs)}`,
     ],
     titles.length > 0 && [
       '片名和片尾',

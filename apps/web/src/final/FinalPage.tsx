@@ -237,7 +237,7 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
                       frame={timeline}
                       shots={voiced}
                       settings={form}
-                      durationMs={plan.timeline.durationMs}
+                      plan={plan}
                       fingerprint={
                         latest.cut.version === editor.saved.version ? latest.fingerprint : null
                       }
@@ -261,6 +261,7 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
         <Gaps
           shots={voiced}
           settings={form}
+          plan={plan}
           onChange={(shots) => change({ shots })}
           onFill={() => open('sound')}
           onOpen={(shotId) => {

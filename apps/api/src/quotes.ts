@@ -119,7 +119,8 @@ export function assembleQuote(
   // 照标准音说的不用配音；两样都拍不了时，先说照标准音说还差什么。
   const speechProblems = isSpoken || isStuck || isOpened ? [] : content.speechProblems;
   const { stuck } = speaking;
-  const lineCount = shots.reduce((sum, { lines }) => sum + lines.length, 0);
+  // 画外的唱词拍的时候没有，不用选怎么说。
+  const lineCount = written.shots.reduce((sum, { lines }) => sum + lines.length, 0);
   // 不看英文的模型，英文改了也不影响报价和做出来的。
   const snapshot = videoModel.readsEnglish ? written : withoutEnglish(written);
   const usual = modeOf(videoModel, videoMode);

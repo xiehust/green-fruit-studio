@@ -64,7 +64,7 @@ export async function serveMcp(home: Home, opening: Opening, ended: Promise<void
       try {
         if (name === IMPORT) {
           const call = (own: unknown, file: AgentFile) =>
-            door.call(clientOf(server, context), name, own, file);
+            door.call(clientOf(server, context), name, own, file, IMPORT_TIMEOUT_MS);
           return { ...(await importVideos(home, input, call)) };
         }
         const given = await withMusic(home, name, input);
@@ -107,6 +107,8 @@ async function withMusic(
 }
 
 const IMPORT = 'import_videos';
+/** 转换一个视频，FFmpeg 每一步最多 5 分钟，前后还要各看一遍。比它等得久，studio 自己会说为什么没有做成。 */
+const IMPORT_TIMEOUT_MS = 15 * 60_000;
 
 /**
  * 一次给很多个镜头导入视频：文件大，一个一个地读、一个一个地交，每个都是主人看得到的一步，中间断了，做好的都在。一个不行
@@ -130,21 +132,26 @@ async function importVideos(
       const file = await readOwnerVideo(path as string, home.root);
       results.push(await call({ ...rest, videos: [{ ...video, file: file.name }] }, file));
     } catch (error) {
-      if (!(error instanceof Problem)) throw error;
-      results.push(say(`第 ${index + 1} 个没有导入。${error.message}`, true));
+      results.push(say(`第 ${index + 1} 个${whyNotImported(error)}`, true));
+      // studio 已经停了，后面的也交不进去。前面做好的照样要说。
+      if (error instanceof DoorClosedError) {
+        const left = given.length - index - 1;
+        if (left > 0) results.push(say(`后面 ${left} 个没有交。`, true));
+        break;
+      }
     }
   }
-  const failed = results.filter(({ isError }) => isError).length;
+  const failed = given.length - results.filter(({ isError }) => !isError).length;
   const next =
     '请主人在分镜页看一遍，他说用哪几个，再用 choose_candidate 选用；从第几秒开始、放多久用 edit_final。';
-  const sum = `导入了 ${results.length - failed} 个${failed > 0 ? `，${failed} 个没有导成，原因在下面` : ''}。${next}`;
+  const sum = `导入了 ${given.length - failed} 个${failed > 0 ? `，${failed} 个没有导成，原因在下面` : ''}。${next}`;
   // 和别的工具一样，第一段是说明，第二段是作品里的内容，合在一起。
   const textOf = ({ content: [first] }: ToolResult) => (first?.type === 'text' ? first.text : '');
   const made = results.flatMap(({ isError, content: [, second] }) =>
     !isError && second?.type === 'text' ? readAgentData(second.text) : [],
   );
   return {
-    isError: failed === results.length,
+    isError: failed === given.length,
     content: [
       { type: 'text', text: [sum, ...results.map(textOf)].join('\n') },
       ...(made.length > 0
@@ -152,6 +159,14 @@ async function importVideos(
         : []),
     ],
   };
+}
+
+/** 一个没有导成的原因。没有收到回答的，studio 可能还在做，所以不能说成没有导入；再交一次不会多出一份。 */
+function whyNotImported(error: unknown): string {
+  if (error instanceof Problem) return `没有导入。${error.message}`;
+  if (error instanceof DoorClosedError) return `没有做完，不确定有没有导成。${NOT_RUNNING}`;
+  console.error('导入视频没有收到回答', error);
+  return '没有收到回答，不确定有没有导成。先用 read_shot 看有没有多出这个候选，没有就再交一次，不会多出一份';
 }
 
 /** 是哪一家的。只用来显示。新的协议每次请求都带着，旧的只在刚连上时说一次。 */

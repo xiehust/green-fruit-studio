@@ -169,7 +169,7 @@ export async function drawCaption(
   const { width, height } = captionBox(aspectRatio, { size, place: 'low' }, lines.length);
   const fontSize = captionFontSize(aspectRatio, size);
   const widest = captionWidth(aspectRatio, size);
-  const drawn = lines.map(drawLine);
+  const drawn = lines.map((text) => drawLine(text));
   const lineHeight = fontSize * CAPTION_LINE_HEIGHT;
   const above = (height - lines.length * lineHeight) / 2;
   const letters = toMask({ width, height }, drawn, (line, index) => {

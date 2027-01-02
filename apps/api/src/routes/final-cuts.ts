@@ -29,7 +29,7 @@ import {
   titleTextSchema,
 } from '@green-fruit/shared';
 import type { FastifyInstance, FastifyReply } from 'fastify';
-import type { Kysely } from 'kysely';
+import type { Kysely, Transaction } from 'kysely';
 import { z } from 'zod';
 import { currentUser } from '../access.ts';
 import { createOnce } from '../create-once.ts';
@@ -278,27 +278,35 @@ async function save(
     save_id: saveId,
     updated_at: new Date(),
   };
-  const { work_id } = await db
-    .selectFrom('episodes')
-    .select('work_id')
-    .where('id', '=', episodeId)
-    .executeTakeFirstOrThrow();
-  const written =
-    version === 1
-      ? db
-          .insertInto('final_cuts')
-          .values({ episode_id: episodeId, work_id, ...values })
-          .onConflict((conflict) => conflict.column('episode_id').doNothing())
-      : db
-          .updateTable('final_cuts')
-          .set(values)
-          .where('episode_id', '=', episodeId)
-          .where('version', '=', version);
-  await written.execute().catch(async (error) => {
-    if (!violatesForeignKey(error)) throw error;
-    // 这一集刚被删掉时，这里就说没有这一集。
-    await readFinalCut(db, episodeId);
-    // 音乐刚被删掉，或者是别的作品的。
-    throw new ApiError(400, 'invalid_input', '这段音乐已经删掉了，请另选一段');
-  });
+  const write = async (trx: Transaction<Database>) => {
+    // 哪几句是唱的会影响报价，所以正在提交生成的，等它提交完再写，见 submission.ts 的 lockContent。
+    const { work_id } = await trx
+      .selectFrom('episodes')
+      .select('work_id')
+      .where('id', '=', episodeId)
+      .forNoKeyUpdate()
+      .executeTakeFirstOrThrow();
+    const written =
+      version === 1
+        ? trx
+            .insertInto('final_cuts')
+            .values({ episode_id: episodeId, work_id, ...values })
+            .onConflict((conflict) => conflict.column('episode_id').doNothing())
+        : trx
+            .updateTable('final_cuts')
+            .set(values)
+            .where('episode_id', '=', episodeId)
+            .where('version', '=', version);
+    await written.execute();
+  };
+  await db
+    .transaction()
+    .execute(write)
+    .catch(async (error) => {
+      if (!violatesForeignKey(error)) throw error;
+      // 这一集刚被删掉时，这里就说没有这一集。
+      await readFinalCut(db, episodeId);
+      // 音乐刚被删掉，或者是别的作品的。
+      throw new ApiError(400, 'invalid_input', '这段音乐已经删掉了，请另选一段');
+    });
 }

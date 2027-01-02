@@ -1,5 +1,6 @@
 import { CAPTION_PLACE_LABELS, CAPTION_SIZE_LABELS } from './caption.ts';
 import {
+  type FinalPlan,
   type FinalSettings,
   fieldChoiceOf,
   hasUnusedVoice,
@@ -235,8 +236,42 @@ const KINDS: readonly {
   },
 ];
 
-/** 一集还差什么。没有的不列。shots 是没有裁过的，已经照主人选的换过声音。 */
-export const gapsOf = (shots: readonly TimelineShot[], settings: Chosen) =>
+/** 照设置排好之后的音乐，和整集有多长，见 planFinal。 */
+type Planned = Pick<FinalPlan, 'music'> & { timeline: Pick<EpisodeTimeline, 'durationMs'> };
+/** 音乐比整集短这么多以内，听不出来。 */
+const MUSIC_SHORT_MS = 1000;
+
+/** 选了歌，却有一截或者整集听不到它。有歌的时候镜头自己的声音平常不放，所以这时什么声音都没有。 */
+function musicGap({ music }: Chosen, plan: Planned): { text: string; isMinor: boolean } | null {
+  const { durationMs } = plan.timeline;
+  if (!music || durationMs === 0) return null;
+  const name = isSong(music) ? '歌' : '音乐';
+  const silent = isSong(music) ? '，镜头自己的声音也没有放，这时没有声音' : '';
+  if (!plan.music) {
+    const isLate = (music.atMs ?? 0) >= durationMs;
+    const why = isLate
+      ? `要等成片放到 ${exact(music.atMs ?? 0)} 才开始，成片只有 ${exact(durationMs)}`
+      : '选的起点在它放完之后';
+    return { text: `${name}没有放出来：${why}${silent}`, isMinor: !isSong(music) };
+  }
+  // 背景音乐放完就没有了，是平常的事，“音乐”里写着。
+  if (!isSong(music) || durationMs - plan.music.endMs <= MUSIC_SHORT_MS) return null;
+  return {
+    text: `歌放到 ${exact(plan.music.endMs)} 就没有了，成片到 ${exact(durationMs)}${silent}`,
+    isMinor: true,
+  };
+}
+
+/**
+ * 一集还差什么。没有的不列。shots 是没有裁过的，已经照主人选的换过声音；plan 是照同一份设置排好的，只看镜头
+ * 时不用给。
+ */
+export const gapsOf = (shots: readonly TimelineShot[], settings: Chosen, plan?: Planned) => {
+  const music = plan && musicGap(settings, plan);
+  const none = { shots: [] as TimelineShot[], canPlay: false, fill: '', opensShot: false };
+  return [...(music ? [{ ...none, ...music }] : []), ...shotGapsOf(shots, settings)];
+};
+const shotGapsOf = (shots: readonly TimelineShot[], settings: Chosen) =>
   KINDS.flatMap(
     ({ test, text, isMinor = false, canPlay = false, fill = '', opensShot = false }) => {
       const own = shots.filter((shot) => test(shot, settings));
@@ -249,9 +284,14 @@ export const gapsOf = (shots: readonly TimelineShot[], settings: Chosen) =>
 /** 说到几个镜头时，最多写出这么多个编号。 */
 const NAMED = 30;
 /** 导出之前要说的，写明是哪几个镜头。只有编号和个数，没有作品里的内容。都好了时是空的。 */
-export const describeGaps = (shots: readonly TimelineShot[], settings: Chosen): string =>
-  gapsOf(shots, settings)
+export const describeGaps = (
+  shots: readonly TimelineShot[],
+  settings: Chosen,
+  plan?: Planned,
+): string =>
+  gapsOf(shots, settings, plan)
     .map(({ text, shots: own }) => {
+      if (own.length === 0) return text;
       const numbers = own.slice(0, NAMED).map(({ number }) => number);
       return `${text}（镜头 ${numbers.join('、')}${own.length > NAMED ? ' 等' : ''}）`;
     })

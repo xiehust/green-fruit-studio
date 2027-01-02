@@ -1,6 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
-  applyFinal,
   applyVoices,
   CAPTION_PLACES,
   CAPTION_SIZES,
@@ -15,6 +14,7 @@ import {
   EXPORT_KINDS,
   type FinalCut,
   type FinalExport,
+  type FinalPlan,
   type FinalSettings,
   type FinalView,
   fieldChoiceOf,
@@ -28,6 +28,7 @@ import {
   lyricsFrom,
   MUSIC_NAME_MAX_LENGTH,
   type Music,
+  planFinal,
   playsField,
   playsOwnSound,
   playsVideo,
@@ -123,9 +124,8 @@ export const finalTools: Tool[] = [
       }
       const voiced = applyVoices(timeline, saved).shots;
       const { frameRate = DEFAULT_FRAME_RATE } = timeline;
-      const placed = new Map(
-        applyFinal(timeline, saved).shots.map((shot) => [shot.shotId, shot] as const),
-      );
+      const plan = planFinal(timeline, saved, musics);
+      const placed = new Map(plan.timeline.shots.map((shot) => [shot.shotId, shot] as const));
       const shots = voiced.map((shot, index) => {
         const own = shotCutOf(saved.shots, shot);
         const limits = trimLimits(voiced, index);
@@ -168,14 +168,16 @@ export const finalTools: Tool[] = [
       const moreMusics = Math.max(0, musics.length - MUSICS_SHOWN);
       const { captions, music, fadesIn, fadesOut, labeled } = saved;
       return {
-        text: describeState(voiced, saved, made, { episodeId, next: page.next, moreMusics }),
+        text: describeState(voiced, saved, made, {
+          ...{ episodeId, next: page.next, moreMusics, plan },
+        }),
         data: {
           episodeId,
           workId: timeline.workId,
           title: timeline.label,
           version: saved.version,
           fingerprint,
-          seconds: ([...placed.values()].at(-1)?.endMs ?? 0) / 1000,
+          seconds: plan.timeline.durationMs / 1000,
           frameRate,
           captions,
           music: music && {
@@ -318,6 +320,12 @@ export const finalTools: Tool[] = [
         ...(written ? { titles: written } : {}),
         ...defined(rest),
       };
+      const plan = planFinal(before.timeline, { ...before.cut, ...wanted }, musics);
+      const { durationMs } = plan.timeline;
+      if (given && chosen?.atMs && chosen.atMs >= durationMs) {
+        const message = `成片只有 ${durationMs / 1000} 秒，atSeconds 要比它小，不然音乐放不出来`;
+        throw new ApiError(400, 'invalid_input', message);
+      }
       const wordsOf = (settings: FinalSettings) =>
         Object.fromEntries(
           describeFinal(settings, before.timeline, musics).map((one) => [one.label, one.value]),
@@ -342,6 +350,7 @@ export const finalTools: Tool[] = [
           '改好了，主人在成片页放一遍就是导出来的样子。',
           added && '音乐和主人自己上传的一样，他在那里能换、能调。告诉他这段音乐从哪里来。',
           timed?.said,
+          isSong(chosen) && !plan.music && '现在歌放不出来，整集没有声音：成片比它开始的时间还短。',
           '要导出，先用 read_final 再读一次。',
         ]
           .filter(Boolean)
@@ -387,8 +396,9 @@ export const finalTools: Tool[] = [
     needsQuote: true,
     run: async ({ call, activityId }, { episodeId, kind, fingerprint, withGaps }) => {
       const url = `/api/episodes/${episodeId}`;
-      const { cut: saved, timeline } = await call<FinalView>('GET', `${url}/final`);
-      const gaps = describeGaps(applyVoices(timeline, saved).shots, saved);
+      const { cut: saved, timeline, musics } = await call<FinalView>('GET', `${url}/final`);
+      const { shots } = applyVoices(timeline, saved);
+      const gaps = describeGaps(shots, saved, planFinal(timeline, saved, musics));
       if (gaps && !withGaps) {
         const message = `要先告诉主人：${gaps}。他说照样导出，再填 withGaps: true`;
         throw new ApiError(409, 'not_ready', message);
@@ -433,9 +443,14 @@ function describeState(
   shots: readonly TimelineShot[],
   saved: FinalCut,
   { exports, workerRunning }: EpisodeExports,
-  { episodeId, next, moreMusics }: { episodeId: string; next: number | null; moreMusics: number },
+  {
+    episodeId,
+    next,
+    moreMusics,
+    plan,
+  }: { episodeId: string; next: number | null; moreMusics: number; plan: FinalPlan },
 ): string {
-  const gaps = describeGaps(shots, saved);
+  const gaps = describeGaps(shots, saved, plan);
   const [latest] = exports;
   const active = exports.some(isActive);
   return [
@@ -451,7 +466,7 @@ function describeState(
         ? `最近一次导出做好了。告诉主人在哪里看：${placeOf(episodeId)}。再用 show_owner 带他去。`
         : `最近一次导出之后又改过，和现在的不一样：${latest.changes.join('；')}。要新的得再导出一次。`),
     // 小的只是要主人知道，例如画面是模拟的，不能说成还没有做完。
-    gapsOf(shots, saved).every(({ isMinor }) => isMinor) && '每个镜头都选好了。',
+    gapsOf(shots, saved, plan).every(({ isMinor }) => isMinor) && '每个镜头都选好了。',
     gaps && `导出之前要告诉主人：${gaps}。`,
     shots.some((shot) => isHeldBack(shot, saved)) &&
       '像是有人在说话的，请主人听一遍。只是吼叫、哭笑，就用 edit_final 的 ownSound 放出来；真的在说话，要重新生成。',

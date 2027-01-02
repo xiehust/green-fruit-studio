@@ -58,7 +58,7 @@ export async function convertVideo(
   const source = await probe(path, signal);
   checkShape(source, aspectRatio);
   checkLength(source.durationMs);
-  const timing = await readTiming(path, source.index, signal);
+  const timing = await readTiming(path, source, signal);
   const isOriginal = canKeep(source, timing);
   const { frameRate } = timing;
   const seconds = String(timing.lengthMs / 1000);
@@ -69,7 +69,7 @@ export async function convertVideo(
       ...[...INPUT, '-i', path],
       ...['-map', `0:${source.index}`, '-map', '0:a:0?', '-sn', '-dn'],
       ...['-map_metadata', '-1', '-map_chapters', '-1'],
-      ...(isOriginal ? ['-c:v', 'copy'] : encodeAs(source, frameRate)),
+      ...(isOriginal ? ['-c:v', 'copy'] : encodeAs(source, timing)),
       // 声音比画面长的裁掉，开头晚的前面补静音，两边的时间才一样。
       ...['-af', 'aresample=48000:async=1:first_pts=0', '-ac', '2', '-c:a', 'aac', '-b:a', '192k'],
       ...['-t', seconds, '-movflags', '+faststart', '-f', 'mp4'],
@@ -114,6 +114,8 @@ interface Source {
   isStretched: boolean;
   isInterlaced: boolean;
   durationMs: number;
+  /** 里面最早的一条从第几秒开始。画面比声音晚的，晚多少从这里算。 */
+  startSeconds: number;
   /** 文件写的画面有多长。没有写时为 null。 */
   pictureMs: number | null;
 }
@@ -142,7 +144,7 @@ async function probe(path: string, signal: AbortSignal | undefined): Promise<Sou
     'ffprobe',
     [
       ...['-v', 'error', '-of', 'json', '-show_entries'],
-      `format=duration:${shown}:stream_disposition=attached_pic:stream_side_data=rotation:stream_tags=DURATION`,
+      `format=duration,start_time:${shown}:stream_disposition=attached_pic:stream_side_data=rotation:stream_tags=DURATION`,
       ...[...INPUT, '-i', path],
     ],
     signal,
@@ -156,7 +158,7 @@ async function probe(path: string, signal: AbortSignal | undefined): Promise<Sou
     );
   });
   const { format, streams = [] } = JSON.parse(output) as {
-    format?: { duration?: string };
+    format?: { duration?: string; start_time?: string };
     streams?: ProbedStream[];
   };
   // 音乐软件导出的 M4A 会带一张封面，那不算画面。
@@ -184,6 +186,7 @@ async function probe(path: string, signal: AbortSignal | undefined): Promise<Sou
     isStretched: Math.abs(stretch - 1) > 0.001,
     isInterlaced: !['progressive', 'unknown', undefined].includes(video.field_order),
     durationMs: Number(format?.duration ?? 0) * 1000,
+    startSeconds: Number(format?.start_time) || 0,
     pictureMs: pictureLength(video),
   };
 }
@@ -234,13 +237,16 @@ interface Timing {
   isSteady: boolean;
   /** 第一帧从 0 开始。 */
   startsAtZero: boolean;
+  /** 画面比声音晚出来多少。不到一帧的是声音编码时多出来的一点，不算。 */
+  leadMs: number;
+  /** 从最早的一条开始，到画面放完。 */
   lengthMs: number;
 }
 
 /** 每一帧各在什么时候。开头写的每秒几帧不一定准，手机录的常常一会儿快一会儿慢。 */
 async function readTiming(
   path: string,
-  index: number,
+  { index, startSeconds }: Pick<Source, 'index' | 'startSeconds'>,
   signal: AbortSignal | undefined,
 ): Promise<Timing> {
   const output = await run(
@@ -265,6 +271,8 @@ async function readTiming(
     throw new UnsuitableMediaError(`里面只有一张画面，不是视频。${AGAIN}`);
   }
   const gap = (last - first) / (times.length - 1);
+  const lead = first - startSeconds;
+  const leadMs = lead < gap ? 0 : lead * 1000;
   const isSteady = times.every((time, at) => Math.abs(time - first - at * gap) < STEADY * gap);
   // 不固定的看最常见的间隔，不看平均：手机录的平常是 30 帧，暗的地方才慢下来。
   const gaps = times.slice(1).map((time, at) => time - (times[at] ?? 0));
@@ -276,8 +284,9 @@ async function readTiming(
   return {
     frameRate: isNear || !isSteady ? nearest : measured,
     isSteady,
-    startsAtZero: Math.abs(first) < gap / 2,
-    lengthMs: (last - first + gap) * 1000,
+    startsAtZero: Math.abs(first) < gap / 2 && leadMs === 0,
+    leadMs,
+    lengthMs: leadMs + (last - first + gap) * 1000,
   };
 }
 
@@ -300,12 +309,16 @@ const closest = (frameRate: number) =>
   );
 
 /** 转成 H.264。FFmpeg 自己会先转正。画面压得很轻，导出时还要再压一次。 */
-function encodeAs({ width, height, isInterlaced }: Source, frameRate: number): string[] {
+function encodeAs({ width, height, isInterlaced }: Source, timing: Timing): string[] {
+  const rate = Math.min(MAX_RATE, timing.frameRate);
+  const late = Math.round((timing.leadMs / 1000) * rate);
   const scale = Math.min(1, CONVERTED_SIDE / Math.max(width, height));
   const even = (value: number) => 2 * Math.round((value * scale) / 2);
   const steps = [
     ...(isInterlaced ? ['yadif'] : []),
-    `setpts=PTS-STARTPTS,fps=${Math.min(MAX_RATE, frameRate)}`,
+    `setpts=PTS-STARTPTS,fps=${rate}`,
+    // 画面比声音晚出来的，前面用第一帧补上。只把画面挪到开头，嘴和声音就错开了。
+    ...(late > 0 ? [`tpad=start=${late}:start_mode=clone`] : []),
     `scale=${even(width)}:${even(height)}:flags=lanczos:out_color_matrix=bt709:out_range=tv`,
     'setsar=1,format=yuv420p',
   ];
