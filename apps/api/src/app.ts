@@ -57,6 +57,7 @@ import { settingRoutes } from './routes/settings.ts';
 import { shotRoutes } from './routes/shots.ts';
 import { soundRoutes } from './routes/sounds.ts';
 import { timelineRoutes } from './routes/timeline.ts';
+import { videoImportRoutes } from './routes/video-imports.ts';
 import { videoModelRoutes } from './routes/video-models.ts';
 import { voiceRoutes } from './routes/voices.ts';
 import { workRoutes } from './routes/works.ts';
@@ -122,7 +123,7 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
   app.addHook('onClose', () => agentApp.close());
   app.decorate('agentApp', agentApp);
   app.decorate('agentService', agent);
-  // 只接受 JSON，上传图片、录音和剧本的路由另外接受 application/octet-stream。浏览器跨站表单能发出的类型都会被拒绝。
+  // 只接受 JSON，上传图片、录音、视频和剧本的路由另外接受 application/octet-stream。浏览器跨站表单能发出的类型都会被拒绝。
   app.removeContentTypeParser('text/plain');
   app.setErrorHandler(handleError);
 
@@ -270,6 +271,7 @@ function addRoutes(app: FastifyInstance, { db, pool, media, config }: RouteOptio
   voiceRoutes(app, { db, runtime });
   referenceVoiceRoutes(app, { db, media });
   recordingRoutes(app, { db, media, runtime });
+  videoImportRoutes(app, { db, media });
   candidateRoutes(app, { db, runtime });
   contactSheetRoutes(app, { db, media, runtime });
   timelineRoutes(app, { db, runtime });

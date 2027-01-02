@@ -1,9 +1,11 @@
 import {
   DEFAULT_MUSIC,
+  DEFAULT_SONG,
   type FinalSettings,
+  isSong,
   MUSIC_FORMATS,
   MUSIC_LIMITS,
-  type Music,
+  type TimedMusic,
 } from '@green-fruit/shared';
 import { Sparkles, Trash2 } from 'lucide-react';
 import { useId, useState } from 'react';
@@ -14,16 +16,18 @@ import { Problem } from '../Problems.tsx';
 import { clock } from '../preview/words.ts';
 import { ButtonLink, IconButton } from '../ui/Button.tsx';
 import { useConfirm } from '../ui/Dialog.tsx';
-import { Switch } from '../ui/Field.tsx';
+import { Segmented, Switch } from '../ui/Field.tsx';
 import { useLocked } from '../ui/locked.ts';
+import { SecondsField } from '../ui/SecondsField.tsx';
 import { Slider } from '../ui/Slider.tsx';
 
 /** 拖起点时每次动这么多。 */
 const FROM_STEP_MS = 100;
 
 type Chosen = FinalSettings['music'];
+type Role = 'background' | 'song';
 
-/** 背景音乐：上传、挑一段，选从哪里开始、多大声。 */
+/** 背景音乐，或者这一集的歌：上传、挑一段，选从哪里开始、多大声。 */
 export function MusicPanel({
   workId,
   musics,
@@ -33,7 +37,7 @@ export function MusicPanel({
   refresh,
 }: {
   workId: string;
-  musics: readonly Music[];
+  musics: readonly TimedMusic[];
   music: Chosen;
   /** 成片有多长。 */
   durationMs: number;
@@ -46,8 +50,17 @@ export function MusicPanel({
   const [problem, setProblem] = useState('');
   const chosen = musics.find(({ id }) => id === music?.musicId);
   const choose = (musicId: string) => onChange({ ...DEFAULT_MUSIC, ...music, musicId, fromMs: 0 });
+  const isMain = isSong(music);
+  /** 换成另一种用法时，音量和渐弱从那一种平常的样子开始，从哪里放起不变。 */
+  const setRole = (role: Role) => {
+    if (!music || (role === 'song') === isMain) return;
+    const { musicId, fromMs, atMs } = music;
+    const usual = role === 'song' ? DEFAULT_SONG : DEFAULT_MUSIC;
+    onChange({ ...usual, musicId, fromMs, ...(atMs ? { atMs } : {}) });
+  };
+  const startMs = music?.atMs ?? 0;
 
-  async function remove({ id, name: title }: Music) {
+  async function remove({ id, name: title }: TimedMusic) {
     const isSure = await confirm({
       title: `删掉“${title}”？`,
       body: '这部作品的别的集也不能再用它，要用得重新上传。',
@@ -92,7 +105,10 @@ export function MusicPanel({
                 <span className="cut" title={one.name}>
                   {one.name}
                 </span>
-                <span className="muted">{clock(one.durationMs)}</span>
+                <span className="muted">
+                  {one.phrases && '对过歌词 · '}
+                  {clock(one.durationMs)}
+                </span>
               </label>
               {one.id !== music?.musicId && (
                 <IconButton
@@ -124,8 +140,22 @@ export function MusicPanel({
       </div>
       {music && chosen && (
         <div className="inspector-section">
+          <Segmented<Role>
+            label="当什么用"
+            value={isMain ? 'song' : 'background'}
+            options={[
+              { value: 'background', label: '背景音乐' },
+              { value: 'song', label: '这一集的歌' },
+            ]}
+            onChange={setRole}
+            hint={
+              isMain
+                ? '歌是主声：不因为有人说话变小，镜头自己的声音和环境声平常都不放。要放哪个镜头的，在“镜头”里单独打开。'
+                : '垫在台词下面。做 MV，或者这一集跟着一首歌走时，选“这一集的歌”。'
+            }
+          />
           <div className="final-range">
-            <span>从哪里开始</span>
+            <span>从{isMain ? '歌' : '音乐'}的哪里开始</span>
             <b>{clock(music.fromMs)}</b>
             <Slider
               label="从音乐的哪里开始"
@@ -136,11 +166,20 @@ export function MusicPanel({
               onChange={(fromMs) => onChange({ ...music, fromMs })}
             />
             <span className="hint">
-              {chosen.durationMs - music.fromMs < durationMs
-                ? `放到 ${clock(chosen.durationMs - music.fromMs)} 就没有了，不会重复`
+              {startMs + chosen.durationMs - music.fromMs < durationMs
+                ? `放到 ${clock(startMs + chosen.durationMs - music.fromMs)} 就没有了，不会重复`
                 : '一直放到结尾'}
             </span>
           </div>
+          <SecondsField
+            label="成片放到第几秒才开始"
+            value={startMs}
+            max={Math.max(0, durationMs - 1000)}
+            onChange={(next) => {
+              const { atMs: _, ...rest } = music;
+              onChange(next > 0 ? { ...rest, atMs: next } : rest);
+            }}
+          />
           <div className="final-range">
             <span>音量</span>
             <b>{music.volume}%</b>
@@ -153,9 +192,11 @@ export function MusicPanel({
               onChange={(volume) => onChange({ ...music, volume })}
             />
           </div>
-          <Switch checked={music.ducks} onChange={(ducks) => onChange({ ...music, ducks })}>
-            有人说话时自动变小
-          </Switch>
+          {!isMain && (
+            <Switch checked={music.ducks} onChange={(ducks) => onChange({ ...music, ducks })}>
+              有人说话时自动变小
+            </Switch>
+          )}
           <Switch
             checked={music.fadesOut}
             onChange={(fadesOut) => onChange({ ...music, fadesOut })}

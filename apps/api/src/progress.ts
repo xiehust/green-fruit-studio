@@ -133,7 +133,8 @@ async function readVideoStarts(
 
 /** 一段里可以有几个镜头，只数这个镜头自己的台词。过期又没有确认的配音不能用。 */
 function countSpeech(content: SegmentContent | undefined, shotId: string): ShotProgress['speech'] {
-  const lines = content?.snapshot.shots.find(({ id }) => id === shotId)?.lines ?? [];
+  const all = content?.snapshot.shots.find(({ id }) => id === shotId)?.lines ?? [];
+  const lines = all.filter(({ id }) => !content?.sung.has(id));
   // 照标准音说的不用配音，不能写成还没有配好。
   const isSpoken = content?.speaking.isUsed || content?.opening?.isUsed;
   const ready = isSpoken ? lines : lines.filter(({ speech }) => speech !== null);

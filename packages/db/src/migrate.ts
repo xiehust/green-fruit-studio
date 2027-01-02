@@ -42,6 +42,7 @@ import * as openings from './migrations/0039_openings.ts';
 import * as firstFrame from './migrations/0040_first_frame.ts';
 import * as animated3d from './migrations/0041_animated_3d.ts';
 import * as ownMachine from './migrations/0042_own_machine.ts';
+import * as importedVideos from './migrations/0043_imported_videos.ts';
 import * as music from './migrations/0044_music.ts';
 import type { Database } from './schema.ts';
 
@@ -90,7 +91,7 @@ const migrations: Record<string, Migration> = {
   '0040_first_frame': firstFrame,
   '0041_animated_3d': animated3d,
   '0042_own_machine': ownMachine,
-  // 0043 是同时在做的另一个分支的，见 ADR 0038。
+  '0043_imported_videos': importedVideos,
   '0044_music': music,
 };
 

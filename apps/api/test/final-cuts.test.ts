@@ -210,7 +210,7 @@ test('上传音乐：转成立体声 WAV，能按位置读一段；重复的请�
   ]);
 
   const { cut, musics } = await read(episode.id);
-  expect(musics).toEqual([music]);
+  expect(musics).toEqual([{ ...music, phrases: null }]);
   const using = await saved(cut, chosen(music));
   const refused = await me.send('DELETE', `/api/musics/${music.id}`);
   expect([refused.statusCode, refused.json().error]).toEqual([409, 'in_use']);

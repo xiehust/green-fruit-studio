@@ -43,6 +43,7 @@ import {
   type SpokenPlan,
   snapshotToFilm,
 } from './segments.ts';
+import { readSung } from './sung.ts';
 import { readLineTakes, toSpokenLine } from './takes.ts';
 import { describeMode } from './video-models.ts';
 import { findVoice, voiceProblem } from './voices.ts';
@@ -118,7 +119,8 @@ export function assembleQuote(
   // 照标准音说的不用配音；两样都拍不了时，先说照标准音说还差什么。
   const speechProblems = isSpoken || isStuck || isOpened ? [] : content.speechProblems;
   const { stuck } = speaking;
-  const lineCount = shots.reduce((sum, { lines }) => sum + lines.length, 0);
+  // 画外的唱词拍的时候没有，不用选怎么说。
+  const lineCount = written.shots.reduce((sum, { lines }) => sum + lines.length, 0);
   // 不看英文的模型，英文改了也不影响报价和做出来的。
   const snapshot = videoModel.readsEnglish ? written : withoutEnglish(written);
   const usual = modeOf(videoModel, videoMode);
@@ -447,6 +449,10 @@ export async function quoteLines(
   );
   const access = await readMinimaxAccess(db, runtime);
   const takes = await readLineTakes(db, lines);
+  const sung = await readSung(
+    db,
+    shots.map(({ id }) => id),
+  );
   const pending = await db
     .selectFrom('jobs')
     .select('line_id')
@@ -470,6 +476,7 @@ export async function quoteLines(
     const { takes: candidates = [], selection = null, current = null } = takes.get(id) ?? {};
     return {
       lineId: id,
+      sung: sung.has(id),
       takes: candidates,
       selection,
       currentId: current?.jobId ?? null,

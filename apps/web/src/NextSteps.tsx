@@ -48,7 +48,7 @@ export function NextSteps({
   const name = candidateName(candidates, expired);
   const fresh = candidates.find((one) => !one.expired);
   const noBudget = isPaid && budget.limitCents === null;
-  const isUnspoken = lines.some((line) => !line.take);
+  const isUnspoken = lines.some((line) => !line.take && !line.sung);
   const wantsOwn = speaking !== null && (speaking.own ?? speaking.workDefault) === 'own';
   /** 想照标准音说，还差东西，配音又用不上：先补齐，不是去配音。 */
   const lacks =

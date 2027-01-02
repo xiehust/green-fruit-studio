@@ -29,6 +29,7 @@ export { findUnreferenced, removeIfUnreferenced } from './remove-media.ts';
 export {
   type AgentSource,
   addAgentBreakdown,
+  addImportedVideo,
   addRecording,
   confirmHeldJobs,
   type NewBreakdownJob,

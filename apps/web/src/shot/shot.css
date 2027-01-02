@@ -548,7 +548,7 @@
 
 .reference-card {
   display: grid;
-  gap: 6px;
+  gap: 3px;
   min-width: 0;
 }
 
@@ -560,6 +560,8 @@
 }
 
 .reference-card > p > a {
+  /* 和下面的图挨得近，至少 24 像素高才好点。 */
+  padding-block: 3px;
   color: var(--text);
   font-weight: 600;
   text-decoration: none;
@@ -1301,4 +1303,36 @@
 .english-source dd {
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+/* 导入在别处做好的视频：按钮在标题那一行的右边，进度和没有导成的在下面。 */
+.shot-import {
+  flex: none;
+  margin-left: auto;
+}
+
+.shot-header .field + .shot-import {
+  margin-left: 0;
+}
+
+.importing {
+  display: grid;
+  gap: 8px;
+}
+
+.importing-failed {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.importing-failed > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.tile-file {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

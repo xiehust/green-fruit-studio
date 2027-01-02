@@ -174,7 +174,7 @@ function Loaded({
   if (plan?.timeline === shown) held.current = plan;
   const shownPlan = plan && held.current;
   const isStopped = useStopWhenMoved(player, state.isPlaying, plan !== undefined && isMoved);
-  const music = shownPlan?.music ?? null;
+  const music = (shownPlan ? shownPlan.music : shown.song) ?? null;
   useEffect(() => player?.setMusic(music), [player, music]);
   const tellPlayer = useRef(onPlayer);
   tellPlayer.current = onPlayer;
@@ -259,7 +259,10 @@ function Loaded({
   const source = shot && (
     <p className="preview-source">
       <strong>镜头 {shot.number}</strong>
-      {describeSource(shot, state.replacedShots.includes(shot.shotId)).map(({ text, tone }) => (
+      {describeSource(shot, {
+        isReplaced: state.replacedShots.includes(shot.shotId),
+        hasSong: shown.hasSong === true,
+      }).map(({ text, tone }) => (
         <Badge key={text} tone={tone}>
           {text}
         </Badge>
@@ -308,7 +311,8 @@ function Loaded({
           ({ strip: 'shots', drawer: 'lines', full: 'plain', final: 'lines' } as const)[variant]
         }
         onSeek={seek}
-        music={music}
+        // 平常的预演里只放歌，不画，没有多的地方。
+        music={shownPlan ? music : null}
       />
     </>
   );
@@ -649,7 +653,7 @@ function Messages({
         <p>
           {failed && `镜头 ${failed} 的视频没有读到，会跳过。`}
           {silent && `镜头 ${silent} 的配音没有读到，先没有声音。`}
-          {isMusicLost && '背景音乐没有读到，先没有音乐。'}
+          {isMusicLost && '音乐没有读到，先没有音乐。'}
           <Button
             size="small"
             icon={RotateCw}

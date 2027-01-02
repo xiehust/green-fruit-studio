@@ -1,19 +1,23 @@
 import type { Database } from '@green-fruit/db';
-import type { VideoInput } from '@green-fruit/models';
+import { type ImportedFile, type VideoInput, videoModelOf } from '@green-fruit/models';
 import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   type Ambience,
   ambienceOf,
   applyFinal,
   cutOf,
+  DEFAULT_FRAME_RATE,
   type EpisodeTimeline,
   EXTRA_SOUND_MS,
   episodeLabel,
   estimateSpeechMs,
+  frameRateOf,
   type HeardLine,
+  isSong,
   layOutLines,
   layOutShots,
   likelyPlaceOf,
+  musicOf,
   playsVideo,
   type Revoiced,
   type ShotTiming,
@@ -29,7 +33,7 @@ import { type Kysely, sql } from 'kysely';
 import { anyOf } from './any-of.ts';
 import { readConsistently } from './consistent-read.ts';
 import { ApiError } from './errors.ts';
-import { readFinalCut } from './final-cuts.ts';
+import { readFinalCut, readMusics } from './final-cuts.ts';
 import { readEpisodeProgressIn } from './progress.ts';
 import { readRevoiced } from './revoicing.ts';
 import { readSegments, type SegmentContent } from './segments.ts';
@@ -44,7 +48,11 @@ export const readEpisodeTimeline = (
 ) =>
   readConsistently(db, async (snapshot) => {
     const timeline = await readTimelineIn(snapshot, runtime, episodeId);
-    return applyFinal(timeline, await readFinalCut(snapshot, episodeId));
+    const cut = await readFinalCut(snapshot, episodeId);
+    const applied = applyFinal(timeline, cut);
+    if (!isSong(cut.music)) return applied;
+    const song = musicOf(applied, cut.music, await readMusics(snapshot, applied.workId));
+    return song ? { ...applied, song } : applied;
   });
 
 /** 没有裁过的，声音也还没有照主人选的换。 */
@@ -107,11 +115,14 @@ export async function readTimelineIn(
         content.shots.map(({ id, durationMs, lines }) => ({
           id,
           durationMs,
-          lines: lines.map((line) => ({
-            id: line.id,
-            mediaId: content.takes.get(line.id)?.current?.result.mediaId ?? null,
-            offscreen: line.offscreen,
-          })),
+          // 画外的唱词不在视频里，不和它比。
+          lines: lines
+            .filter(({ id: lineId }) => !content.sungOffscreen.has(lineId))
+            .map((line) => ({
+              id: line.id,
+              mediaId: content.takes.get(line.id)?.current?.result.mediaId ?? null,
+              offscreen: line.offscreen,
+            })),
         })),
       ),
     ]),
@@ -127,9 +138,12 @@ export async function readTimelineIn(
       .map(({ id }) => id),
   );
   const timings = layOutShots(
-    shots.map(({ row, shot, lines }) => ({
+    shots.map(({ row, content, shot, lines }) => ({
       durationMs: shot.durationMs,
-      spoken: voices.get(row.segment_id)?.spoken.get(shot.id),
+      // 有画外唱词的，句数和视频里的不一样，以后由 layOutSung 重新排。
+      spoken: lines.some(({ line }) => content.sungOffscreen.has(line.id))
+        ? undefined
+        : voices.get(row.segment_id)?.spoken.get(shot.id),
       lines: lines.map(({ line, take }) => ({
         durationMs: take?.result.durationMs ?? estimateSpeechMs(line.text),
         pauseMs: line.pauseMs,
@@ -141,7 +155,11 @@ export async function readTimelineIn(
     const own = progressOf.get(shot.id);
     const voice = voices.get(row.segment_id)?.voice ?? 'files';
     const nameOf = (id: string) =>
-      content.snapshot.characters.find(({ characterId }) => characterId === id)?.name ?? '';
+      content.snapshot.characters.find(({ characterId }) => characterId === id)?.name ??
+      // 只在画外唱的，不在拍的内容里。
+      content.snapshot.names.find((one) => one.characterId === id && one.current && !one.alias)
+        ?.name ??
+      '';
     return {
       shotId: shot.id,
       number: shot.number,
@@ -182,7 +200,16 @@ export async function readTimelineIn(
       active: own?.active ?? null,
     };
   });
+  const frameRates = new Map([...videos.values()].map((one) => [one.jobId, one.frameRate]));
+  const frameRate = frameRateOf(
+    timeline.flatMap(({ picture, startMs, endMs }) =>
+      picture.kind === 'video'
+        ? [{ frameRate: frameRates.get(picture.jobId) ?? 0, lengthMs: endMs - startMs }]
+        : [],
+    ),
+  );
   return {
+    ...(frameRate === DEFAULT_FRAME_RATE ? {} : { frameRate }),
     episodeId: episode.id,
     workId: episode.work_id,
     label: episodeLabel(episode.order, episode.title),
@@ -234,6 +261,10 @@ interface SegmentVideo {
   isOpened: boolean;
   /** 照角色的标准音重说的。没有的为 undefined。 */
   revoiced: Revoiced | undefined;
+  /** 每秒几帧。 */
+  frameRate: number;
+  /** 在别处做好、导进来的。 */
+  isUploaded: boolean;
 }
 
 async function readVideos(
@@ -262,6 +293,7 @@ async function readVideos(
     // 快照里还有提示词用的全部文字，这里只要镜头的编号、时长和要有的声音。
     .select(sql<VideoInput['snapshot']['shots']>`jobs.input->'snapshot'->'shots'`.as('shots'))
     .select(['jobs.model', sql<VideoInput['request']>`jobs.input->'request'`.as('request')])
+    .select(sql<ImportedFile | null>`jobs.input->'imported'`.as('imported'))
     .where('jobs.id', '=', anyOf([...picked.values()].map(({ jobId }) => jobId)))
     .execute();
   const rowOf = new Map(rows.map((row) => [row.id, row]));
@@ -289,12 +321,16 @@ async function readVideos(
         heard: row.lines,
         problem: row.problem ?? '',
         extraMs: row.extra_ms ?? 0,
-        soundId: row.sound_id,
+        // 静音的和没有声音一样，不能拿来放。
+        soundId: row.is_silent ? null : row.sound_id,
         canAddField: canAddField(row),
         isNative: row.request.voice !== undefined,
         isOpened: row.request.openingId !== undefined,
         field: fields.get(jobId) ?? {},
         revoiced: revoiced.get(jobId),
+        frameRate:
+          row.imported?.frameRate ?? videoModelOf(row)?.frameRate ?? DEFAULT_VIDEO_FRAME_RATE,
+        isUploaded: row.imported !== null,
         ambience:
           !isMute || row.simulated
             ? null
@@ -312,6 +348,9 @@ async function readVideos(
     }),
   );
 }
+
+/** 模型已经去掉了的旧视频，当作是这么多。 */
+const DEFAULT_VIDEO_FRAME_RATE = 24;
 
 /** 放视频自己的声音时，里面有没有台词以外的声音。照着重新说的，多出来的一小截没有算进台词，但会听到。 */
 const hasExtra = (voice: TimelineVoice, video: SegmentVideo | undefined): boolean =>
@@ -362,6 +401,7 @@ function pictureOf(
       ...{ jobId, mediaId, selected, simulated, expired, soundId, ownSoundId, ambience },
       ...(video.isNative ? { isNative: true as const } : {}),
       ...(video.isOpened ? { isOpened: true as const } : {}),
+      ...(video.isUploaded ? { isUploaded: true as const } : {}),
       ...(video.revoiced ? { revoiced: video.revoiced } : {}),
       ...video.field,
       ...(video.canAddField ? { canAddField: true as const } : {}),

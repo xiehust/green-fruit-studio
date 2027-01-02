@@ -206,12 +206,21 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 裁切由 `applyCuts` 做，`/api/episodes/:id/timeline` 已经裁过，`/api/episodes/:id/final` 里的没有裁过，页面照着正在改的设置算。能裁多少用 `trimLimits`，不能裁到台词。
   - 字幕断行在 `caption.ts`，字宽取自字体；不能用分词，也不能用别的各处可能不一样的东西。换了字体要重新取字宽。画图在 `packages/media/src/caption.ts`，网页用 `/api/captions` 拿到的和导出叠上去的是同一张。不要为了画图放开 SVG（`image.ts`）。
   - agent 能放主人电脑上的一段音乐（`edit_final` 的 `music.file`）：文件由 `gfs mcp` 用 `owner-file.ts` 的 `readOwnerMusic` 读，和这一步一起经 `door.ts` 的 `/tools/:name/file` 交过来，再走网页上传的同一个接口，不另写核对的规矩。编号从内容算出（`final.ts` 的 `idOf`），所以同一个文件不会存两份。
-  - 上传的音乐和录音都经过 `uploads.ts` 的 `storeUpload`。音乐的文件头正好 44 字节，网页的 `preview/music.ts` 靠它按位置读。
+  - 上传的音乐、录音和视频都经过 `uploads.ts` 的 `storeUpload`。音乐的文件头正好 44 字节，网页的 `preview/music.ts` 靠它按位置读。
   - 成片页改了什么，正在放的预览马上换上（`revision`）；别处改的仍然等人点，时长变了的先停下。字幕、音乐和渐变要和正在放的画面用同一份计划。停着时不盖黑，不然看不到裁在哪里。
   - 导出：接口在 `routes/exports.ts`，活由后台的 `apps/worker/src/exports.ts` 做，编码在 `packages/media/src/export-video.ts`，混音在 `mix.ts`。不进 `jobs`，不花钱。只照 `exports.plan`（`ExportPlan`）做，不读现在的内容；计划里加了会影响画面和声音的，要让 `compareExports` 说得出哪里不一样。改了画面或声音的做法，跑 `e2e/final-export.test.ts`，它把导出来的和预览逐帧比。
   - 素材包里有哪些文件、叫什么、说明写什么，都在 `packages/shared/src/pack.ts`，名字一律过 `toFileName`；`writeZip` 会拒绝跑到别的目录去的和重名的。
   - 导出做到一半的放在媒体目录的 `.exports` 里，名字对、帧数也对的小段才能接着用。有一个镜头或者音乐做不出来时抛 `SourceError`，写明是哪个、为什么、怎么办；先试过 FFmpeg 自己是好的，才怪到镜头上，不然主人会白花钱重新生成。重启之后除了小段，别的都删掉重做。做完、取消、失败都要删掉。备份不带它，恢复之后从头做。
   - 裁切跟着候选走，换了候选就不用，用 `unusedCutOf` 写明；换回来还在。
+- 导入的视频、歌和片名（[ADR 0038](docs/adr/0038-videos-made-elsewhere-become-candidates.md)）：
+  - 导入的是 `model` 为 `imported` 的成功的视频任务，用 `addImportedVideo` 写，文件先过 `packages/media/src/import-video.ts` 的 `convertVideo`。`input.request` 里没有提示词，`video_mode` 是空的；读视频任务的地方要认得，认它看 `input.imported`，界面看 `candidate.imported`、`picture.isUploaded`。它不会过期，由 `compareCandidates` 分开，别处不另外判断。能收的格式和上限在 `media.ts` 的 `VIDEO_IMPORT_…`。
+  - 主人电脑上的视频由 `gfs mcp` 的 `importVideos` 一个一个读、一个一个交，每个是一步，编号从内容算出（`content-id.ts` 的 `idOf`）。
+  - 时间对到帧上只用 `packages/shared/src/frames.ts`。存的是整数毫秒；几十个镜头累加时用 `exactLength`，不把取整过的直接加。裁切用 `snapTrim`，页面和 agent 同一份；`tailMs` 是负的表示结尾多放。一集每秒几帧在 `timeline.frameRate`，导出计划里用 `planFrameRate` 读，没有写就是 25。
+  - 音乐是不是主声只用 `isSong` 认。镜头自己的声音、现场声放不放，`playsOwnSound`、`playsField` 都要把 `music` 传进去。
+  - 唱的台词在 `packages/shared/src/lyrics.ts`：排过之后那一句有 `sung`，没有 `speech`，不能当成没有配音。服务器上哪几句是唱的用 `sung.ts` 的 `readSung`，镜头里看 `content.sung`、`LineSpeech.sung`。加了催人配音的地方，都要先去掉它们。画外唱的在 `content.sungOffscreen`：`snapshot` 里没有这几句，镜头照平常拍；`content.shots` 里还有，比较、报价和发出去的都只看 `snapshot`。
+  - 歌词对好的时间搬到台词上，只用 `packages/shared/src/song-times.ts` 的 `lyricsFrom`，只认一字不差的；网页和 agent 同一份，要的内容是 `FinalView.musics` 的 `phrases`。歌有没有放出来由 `gapsOf` 的第三个参数说，生产的几处都要给。
+  - 转换时画面和声音不能各自挪，晚出来的用 `leadMs` 补。成片里的小段叫 `part-`，编码的写法改了、和以前的接不上时要换名字。
+  - 片名和名单的位置、大小和渐变只在 `packages/shared/src/titles.ts`，图由 `caption.ts` 的 `drawTitle` 画，预览和导出同一张。
 - 示例作品的内容和建法在 `apps/api/src/samples`，网页第一次打开时的按钮（`POST /api/samples`）和 `npm run demo:create` 用同一份，都走平常的接口，不直接写库。
 - 示例作品的插画和“模拟画面”的标记由 `apps/worker/art` 里的程序画出，画好的图片提交进仓库。不要直接改图片：改程序，再执行 `npm run demo:draw`（用 Playwright 的 Chromium），把图片一起提交。只用自己写的画法，不放第三方图片。
 - 模拟视频（`packages/models/src/simulated`）和真的供应商一样，只从提示词得知每张图是什么。改了提示词的拼法，`simulated-direction.test.ts` 会查出它看不懂的地方。
@@ -242,12 +251,12 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 新加的表照别的表一样，在迁移里调用 `watch_changes`，类别用 `agent`；右边一栏和“去看”靠它马上更新，不定时读取。主人在看哪里由 `viewing.ts` 记在内存里，只在 `studio_status` 里给，而且只给主人自己的。
   - 插件在 `plugins/green-fruit`，Claude Code 和 Codex 用同一份。里面有两个 skill：`green-fruit-novel` 把小说改成剧本，到存进 studio 为止；`green-fruit-studio` 从剧本往后做。两份的 `description` 要分得清谁先谁后，改了其中一份就把另一份也看一遍。`SKILL.md` 只写怎样做、什么时候停下来等主人，细节放 `references`，怎样调用写在工具自己的说明里，不写两遍；每次改了插件，`plugin.json` 的 `version` 要加，不然更新不会生效。`.mcp.json` 里不写 `${…}`，Codex 不展开它；接不上时由那段 `sh` 自己回答为什么，靠 `apps/cli/src/mcp.ts` 在不在认出旧版，所以这个文件不能改名。Codex 只等 MCP 服务一秒，慢的电脑光启动 Node 就不止，所以 `gfs mcp` 先由 `mcp.sh` 应答 Codex 的头两问，再换成 Node：回答是打包时真的问一遍存下的，`mcp.sh` 里不拼别的内容，只认 Codex 的写法和一个协议版本。`test/agents` 里的 Codex 换了版本，写法或协议变了，那里的测试会不过，因为给它的 Node 故意慢 3 秒，要照新的改。Node 那边，`gfs mcp` 在 `main.ts` 里单独走，不加载别的命令；用旧协议的，`mcp.ts` 先自己应答“你好”和工具清单（读 `agent-tools.jsonl`），答完才加载 MCP 的程序库，由 `mcp-server.ts` 接手，所以 `mcp.ts` 里不能导入任何程序库；改了工具之后，用 `npx vitest run apps/cli/test/mcp.test.ts -u` 重新生成 `agent-tools.jsonl`。改了工具、插件或 `gfs mcp`，先 `npm ci --prefix test/agents`，再跑 `npm run test:agents`：它用真的两家接假的模型，从剧本做到导出。新的命令和设置也写进 `docs/install.md`，网页上的在 `AgentSetup.tsx`。
   - 不花钱、agent 也能做的事，网页上缺了条件时写明可以让它做，照着 `AgentCanSplit`；从代码启动的没有给它用的门（`canConnect`），就不写。
-  - `gfs mcp`（`apps/cli/src/mcp.ts` 和 `mcp-server.ts`）只转发，不放规矩；标准输出只能有 MCP 的内容。例外是启动 studio，和 `apps/cli/src/novel` 里读小说、核对笔记和剧本的四个工具（[ADR 0027](docs/adr/0027-novels-are-adapted-by-the-agent.md)），它们自己做；放进成片的音乐也由它读（`withMusic`），读完交给 studio，能不能放由 studio 决定：
-    - 都只读，不能加会写文件的。主人的文件只用 `owner-file.ts` 的 `readOwnerFile` 和 `readOwnerMusic` 读，不要另外开文件；放宽它能读的位置和格式之前先问主人。
+  - `gfs mcp`（`apps/cli/src/mcp.ts` 和 `mcp-server.ts`）只转发，不放规矩；标准输出只能有 MCP 的内容。例外是启动 studio，和 `apps/cli/src/novel` 里读小说、核对笔记和剧本的四个工具（[ADR 0027](docs/adr/0027-novels-are-adapted-by-the-agent.md)），它们自己做；放进成片的音乐（`withMusic`）和要导入的视频（`importVideos`）也由它读，读完交给 studio，能不能用由 studio 决定：
+    - 都只读，不能加会写文件的。主人的文件只用 `owner-file.ts` 的 `readOwnerFile`、`readOwnerMusic` 和 `readOwnerVideo` 读，不要另外开文件；放宽它能读的位置和格式之前先问主人。
     - 认章节的规则在 `headings.ts`（一行像不像标题）和 `chapters.ts`（前后接不接得上）。认不出一种新写法时，在 `novel-chapters.test.ts` 加一条再改；正则只看 60 个字以内的行。
     - skill 里教的剧本写法、笔记的写法，要和这里认的一样，`plugin.test.ts` 会把说明里的例子真的核对一遍。
     - 核对剧本用的是真的拆剧本的程序，不另写一份规则。只有多长是自己估的，依据写在 `script-check.ts`；改了要拿真的拆好、改好时长的几集重新量。
-    - 工具的格式改了之后，和 `agent-tools.jsonl` 一起用 `-u` 重新生成 `novel-tools.jsonl`。全部工具的说明合起来不能超过 32000 字，`mcp.test.ts` 会查；新的先想能不能并进已有的。参数的格式都经过 `describeInput`，它去掉对模型没有用的部分。
+    - 工具的格式改了之后，和 `agent-tools.jsonl` 一起用 `-u` 重新生成 `novel-tools.jsonl`。全部工具的说明合起来不能超过 32000 字，`mcp.test.ts` 会查；现在空着的约 1500 字是留给 MV 的，别的先从已有的里省，或者并进已有的。要主人原话、先问再做这类规矩不能省。参数的格式都经过 `describeInput`，它去掉对模型没有用的部分。
 - 安装包（`apps/cli`，说明在 [docs/install.md](docs/install.md)）：
   - 只读写 `Home` 里列出的地方，测试用 `test/support/home-test.ts` 的临时目录，不碰真的 `~/.green-fruit`。给人看的错误抛 `Problem`，写明怎么办。
   - 会改变状态的命令都用 `withOperation` 排队；要独占数据的先 `lockStudio`。锁是系统的文件锁，进程一结束就放开，不要换成记编号的文件。

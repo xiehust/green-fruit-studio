@@ -1,4 +1,9 @@
-import { createDatabase, migrateToLatest } from '@green-fruit/db';
+import {
+  createDatabase,
+  migrateExactly,
+  migrateToLatest,
+  readAppliedMigrations,
+} from '@green-fruit/db';
 import { type Kysely, sql } from 'kysely';
 import { Migrator } from 'kysely/migration';
 import { afterAll, expect, test } from 'vitest';
@@ -64,6 +69,7 @@ test('同时执行和重复执行迁移都安全，已有数据保留', async ()
     '0040_first_frame',
     '0041_animated_3d',
     '0042_own_machine',
+    '0043_imported_videos',
     '0044_music',
   ]);
 
@@ -92,6 +98,47 @@ test('编号小的后合并时，执行过后面一条的数据库也能升级',
   expect(names).toContain('0010_home');
   expect(names).not.toContain('0014_video_default');
   await upgraded.destroy();
+});
+
+test('导入视频（0043）合并得比音乐（0044）晚：先执行过 0044 的，升级之后和一次做好的一模一样', async () => {
+  const shapeOf = async (one: typeof db) => {
+    const { rows } = await sql<{ shape: string }>`
+      select pg_get_functiondef(oid) as shape from pg_proc
+        where pronamespace = 'public'::regnamespace and prokind = 'f'
+      union all
+      select conrelid::regclass || ' ' || conname || ' ' || pg_get_constraintdef(oid)
+        from pg_constraint where connamespace = 'public'::regnamespace and contype <> 'n'
+      union all
+      select pg_get_triggerdef(oid) from pg_trigger where not tgisinternal
+      union all
+      select indexdef from pg_indexes where schemaname = 'public'
+      union all
+      select concat_ws(' ', table_name, column_name, data_type, is_nullable, column_default)
+        from information_schema.columns where table_schema = 'public'
+      order by 1`.execute(one);
+    return rows.map(({ shape }) => shape);
+  };
+  const { pool: whole } = await createTestDatabase();
+  const { pool: older } = await createTestDatabase({ migrated: false });
+  const [fresh, upgraded] = [createDatabase(whole), createDatabase(older)];
+  const all = await readAppliedMigrations(fresh);
+  // 从备份恢复时，也是先照备份里记的做出一样的结构，再升级。
+  await migrateExactly(
+    upgraded,
+    all.filter((name) => name !== '0043_imported_videos'),
+  );
+  expect(await shapeOf(upgraded)).not.toEqual(await shapeOf(fresh));
+  expect(await migrateToLatest(upgraded)).toEqual(['0043_imported_videos']);
+  expect(await shapeOf(upgraded)).toEqual(await shapeOf(fresh));
+  // 升级过的再备份、恢复：记的先后是 0044 在前，照样认得。
+  const applied = await readAppliedMigrations(upgraded);
+  expect(applied.at(-1)).toBe('0043_imported_videos');
+  const { pool: another } = await createTestDatabase({ migrated: false });
+  const restored = createDatabase(another);
+  await migrateExactly(restored, applied);
+  expect(await migrateToLatest(restored)).toEqual([]);
+  expect(await shapeOf(restored)).toEqual(await shapeOf(fresh));
+  await Promise.all([fresh.destroy(), upgraded.destroy(), restored.destroy()]);
 });
 
 test('加别名之前已有的角色，称呼也参加查重', async () => {

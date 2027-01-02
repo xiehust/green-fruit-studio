@@ -176,8 +176,11 @@ function ContentTab() {
  * 还没有写的一眼就看得出来，配音在台词旁边写，都不在这里说。
  */
 function Missing() {
-  const { shot, preview } = useShot();
+  const { shot, preview, jobs } = useShot();
   if (!preview || (shot.action === '' && shot.lines.length === 0)) return null;
+  // 已经选用了在别处做好的，不用再生成。
+  const selected = jobs?.candidates.find(({ jobId }) => jobId === jobs.selection?.jobId);
+  if (selected?.imported) return null;
   const { problems, links } = preview;
   const isSpeech = (text: string) =>
     links.some((link) => link.text === text && link.kind === 'speech');

@@ -1,9 +1,8 @@
 import {
   type ExportPlan,
   type ExportShot,
-  FRAME_RATE,
-  frameAt,
   type PackDetails,
+  planFrameRate,
   toExportPlan,
 } from './export-plan.ts';
 import {
@@ -13,6 +12,7 @@ import {
   type Music,
   planFinal,
 } from './final-cut.ts';
+import { frameAt } from './frames.ts';
 import { playsVideo, type TimelineLine, type TimeSpan } from './timeline.ts';
 
 /*
@@ -99,8 +99,10 @@ const numbered = (index: number, count: number) =>
 const numbersOf = (shots: readonly number[]) => `镜头${shots.join('、')}`;
 
 /** 太短、一帧都轮不到的不要，和 piecesOf 一样。 */
-const shownShots = ({ shots }: ExportPlan) =>
-  shots.filter(({ startMs, endMs }) => frameAt(endMs) > frameAt(startMs));
+const shownShots = (plan: ExportPlan) => {
+  const at = (ms: number) => frameAt(ms, planFrameRate(plan));
+  return plan.shots.filter(({ startMs, endMs }) => at(endMs) > at(startMs));
+};
 
 const VOICES_TRACK = '整集声音（没有音乐）.wav';
 const LOCATION_TRACK = '整集现场声.wav';
@@ -196,16 +198,17 @@ const clock = (ms: number) =>
 const span = ({ startMs, endMs }: TimeSpan) => `${clock(startMs)}–${clock(endMs)}`;
 
 function describePack(plan: ExportPlan, pack: PackDetails, createdAt: Date): string {
-  const { aspectRatio, durationMs, captions, music } = plan;
+  const { aspectRatio, durationMs, captions, music, titles = [] } = plan;
   const cues = voiceCues(plan);
   const shots = shownShots(plan);
   const steps = [
-    `新建草稿，比例选 ${aspectRatio}，帧率选 ${FRAME_RATE}。`,
+    `新建草稿，比例选 ${aspectRatio}，帧率选 ${planFrameRate(plan)}。`,
     `把“镜头”里的视频全选，拖到时间线上，按名字的先后排。它们已经裁好了，接起来正好是整集。画面没有声音，也没有字幕和“AI 生成”的标识。`,
     ...(cues.length > 0 ? [`把“${VOICES_TRACK}”放在时间线的最前面，就和画面对上了。`] : []),
     ...(hasLocation(plan) ? [`“${LOCATION_TRACK}”也放在最前面，它是脚步、风声这些。`] : []),
     ...(music ? [`“${MUSIC_TRACK}”也放在最前面，它的大小已经照成片调好。`] : []),
     ...(captions.length > 0 ? ['导入“字幕.srt”，时间已经对好。'] : []),
+    ...(titles.length > 0 ? ['片名和片尾的字没有画在镜头上，照下面写的时间自己加。'] : []),
   ];
   const paragraphs = [
     [
@@ -245,7 +248,11 @@ function describePack(plan: ExportPlan, pack: PackDetails, createdAt: Date): str
     ],
     music && [
       '音乐',
-      `${pack.music ?? '音乐'}，从它的 ${clock(music.fromMs)} 开始放，放到整集的 ${clock(music.endMs)}`,
+      `${pack.music ?? '音乐'}，${music.startMs > 0 ? `整集放到 ${clock(music.startMs)} 时` : ''}从它的 ${clock(music.fromMs)} 开始放，放到整集的 ${clock(music.endMs)}`,
+    ],
+    titles.length > 0 && [
+      '片名和片尾',
+      ...titles.map((title) => `${span(title)}  ${title.lines.join(' / ')}`),
     ],
   ];
   return paragraphs.flatMap((lines) => (lines ? [`${lines.join('\r\n')}\r\n`] : [])).join('\r\n');

@@ -74,6 +74,10 @@ export function VoicePanel({
   const auto = found[index];
   const shot = shots[index];
   if (!auto || shot?.picture.kind !== 'video' || shot.lines.length === 0) return null;
+  // 唱的，声音就是那首歌。
+  if (sharingVideo(shots, shot.picture.jobId).some(({ lines }) => lines.some((one) => one.sung))) {
+    return null;
+  }
   const { jobId, ownSoundId, videoMs, fromMs, revoiced, isNative: isFilmed } = shot.picture;
   if (!ownSoundId && !revoiced) return null;
   const sharing = sharingVideo(found, jobId);

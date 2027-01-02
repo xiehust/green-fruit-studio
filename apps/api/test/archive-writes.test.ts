@@ -22,6 +22,7 @@ import {
   scriptClient,
 } from '../../../test/support/script-client.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
+import { makeVideo } from '../../../test/support/videos.ts';
 import { change, completeImages, completeJobs, settingsClient } from './support.ts';
 
 /**
@@ -452,6 +453,11 @@ const WRITES: Record<string, (story: Story) => Promise<Attempt> | Attempt> = {
       .executeTakeFirstOrThrow();
     return { url: `/api/exports/${row.id}` };
   },
+  'POST /api/shots/:id/videos': async ({ shot }) => ({
+    url: `/api/shots/${shot.id}/videos?${new URLSearchParams({ requestId: id(), name: '海边.mp4' })}`,
+    body: await makeVideo({ size: '360x640', seconds: 1 }),
+    ...FILE,
+  }),
   'POST /api/works/:id/musics': async ({ work }) => ({
     url: `/api/works/${work.id}/musics?${new URLSearchParams({ requestId: id(), name: '第二段' })}`,
     body: await makeRecording(),

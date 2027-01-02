@@ -86,13 +86,13 @@ export const settingTools: Tool[] = [
     name: 'read_settings',
     title: '看角色和地点',
     description:
-      '只填 workId 时列出全部角色、造型和地点，描述只有开头。填了 characterId、lookId 或 locationId 时，看其中一个的完整内容和 version；修改之前要这样先读。',
+      '只填 workId 是列出全部角色、造型和地点，描述只有开头。填 characterId、lookId 或 locationId 看一个的全部内容和 version，修改之前要先读。',
     input: z.strictObject({
       workId: z.uuid().optional(),
       characterId: z.uuid().optional(),
       lookId: z.uuid().optional(),
       locationId: z.uuid().optional(),
-      withVoices: z.boolean().default(false).describe('同时列出能选的音色'),
+      withVoices: z.boolean().default(false).describe('列出能选的音色'),
       from: fromSchema,
     }),
     run: async ({ call }, { workId, characterId, lookId, locationId, withVoices, from }) => {
@@ -192,29 +192,33 @@ export const settingTools: Tool[] = [
     name: 'save_character',
     title: '新建或修改角色和造型',
     description:
-      '角色写长相里不变的部分（年龄、脸、头发、体态、标记），造型写这一身的衣服和配饰。不填 characterId 是新建角色，要填 workId 和 name；只改造型时填 characterId 和 look。只填要改的，已经有的内容会整个换掉。写的都是看得见的，不写性格和经历。',
+      '角色写长相里不变的（年龄、脸、头发、体态、标记），造型写这一身的衣服和配饰，都写看得见的，不写性格和经历。不填 characterId 是新建，要填 workId 和 name；只改造型填 characterId 和 look。修改带上各自的 version，只填要改的，填了的整个换掉。',
     input: z.strictObject({
-      workId: z.uuid().optional().describe('新建角色时必填'),
+      workId: z.uuid().optional(),
       characterId: z.uuid().optional(),
-      version: z.int().positive().optional().describe('修改角色本身时必填'),
+      version: z.int().positive().optional(),
       name: characterFields.shape.name,
-      aliases: characterFields.shape.aliases.describe('剧本里对同一个人的别的叫法，填完整的一份'),
-      appearance: characterFields.shape.appearance.describe('关键外貌，所有造型都一样的部分'),
+      aliases: characterFields.shape.aliases.describe('剧本里的别的叫法，完整的一份'),
+      appearance: characterFields.shape.appearance.describe('所有造型都一样的外貌'),
       voiceId: characterFields.shape.voiceId.describe(
-        '用 read_settings 的 withVoices 读到的编号，只写“｜”前面的部分。换音色不花钱；换成真的声音，以后给他配音要花钱，要主人批准',
+        'read_settings 的 withVoices 里“｜”前面的部分。换音色不花钱；换成真的，以后配音要花钱，要主人批准',
       ),
-      delivery: usualDeliverySchema
-        .optional()
-        .describe('他平常怎么念，写法和 set_delivery 一样，没有填的是自动'),
+      delivery: usualDeliverySchema.optional(),
       look: z
         .strictObject({
-          lookId: z.uuid().optional().describe('不填是给这个角色新建一套造型'),
-          version: z.int().positive().optional().describe('修改造型时必填'),
+          lookId: z.uuid().optional().describe('不填是新建一套'),
+          version: z.int().positive().optional(),
           name: referenceFields.shape.name,
           description: referenceFields.shape.description,
         })
         .optional(),
     }),
+    shown: {
+      delivery: {
+        description: '他平常怎么念：speed、pitch、volume，写法同 set_delivery',
+        type: 'object',
+      },
+    },
     destructive: true,
     run: async ({ call }, { workId, characterId, version, look, delivery, ...others }) => {
       const fields = { ...others, delivery: delivery && toVoiceDelivery(delivery) };
@@ -304,11 +308,11 @@ export const settingTools: Tool[] = [
     name: 'save_location',
     title: '新建或修改地点',
     description:
-      '写这个地方看得见的样子：空间、陈设、材质、光线，不写人和剧情。不填 locationId 是新建，要填 workId 和 name；填了是修改，带上 version，只填要改的。',
+      '写这个地方看得见的样子：空间、陈设、材质、光线，不写人和剧情。不填 locationId 是新建，要填 workId 和 name；修改带上 version，只填要改的。',
     input: z.strictObject({
-      workId: z.uuid().optional().describe('新建时必填'),
+      workId: z.uuid().optional(),
       locationId: z.uuid().optional(),
-      version: z.int().positive().optional().describe('修改时必填'),
+      version: z.int().positive().optional(),
       name: referenceFields.shape.name,
       description: referenceFields.shape.description,
       sound: locationFields.shape.sound.describe('没有人时听得到什么，只写英文，做环境声用'),

@@ -234,11 +234,13 @@ function Line({
     ? waitingId
       ? '等你处理'
       : '正在做'
-    : !current
-      ? '还没有配音'
-      : speech?.take
-        ? `${seconds(current.result.durationMs)} 秒`
-        : '可能过期';
+    : speech?.sung
+      ? '唱的，不用配音'
+      : !current
+        ? '还没有配音'
+        : speech?.take
+          ? `${seconds(current.result.durationMs)} 秒`
+          : '可能过期';
   const place = useStopUnseen<HTMLLIElement>(isPlaying, () => onPlay(false));
   return (
     <li ref={place}>

@@ -1,5 +1,5 @@
 import type { Database } from '@green-fruit/db';
-import { type SegmentSnapshot, videoModelOf } from '@green-fruit/models';
+import { IMPORTED_VIDEO, type SegmentSnapshot, videoModelOf } from '@green-fruit/models';
 import type { RetiredCandidate, Shot } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
 import { anyOf } from './any-of.ts';
@@ -54,6 +54,7 @@ export async function readRetiredCandidates(
     },
     aspectRatio: row.ratio,
     modelLabel: row.model_label,
+    isImported: row.model === IMPORTED_VIDEO.model,
     simulated: row.simulated,
     free: videoModelOf(row)?.free ?? false,
     costCents: row.cost_cents,

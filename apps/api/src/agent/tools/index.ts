@@ -8,6 +8,7 @@ import { scriptTools } from './scripts.ts';
 import { settingTools } from './settings.ts';
 import { shotTools } from './shots.ts';
 import { inputOf, type Tool } from './tool.ts';
+import { videoTools } from './videos.ts';
 import { workTools } from './works.ts';
 
 export const TOOLS: readonly Tool[] = [
@@ -18,6 +19,7 @@ export const TOOLS: readonly Tool[] = [
   ...previzTools,
   ...generateTools,
   ...candidateTools,
+  ...videoTools,
   ...musicTools,
   ...finalTools,
 ];

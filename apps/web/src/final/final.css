@@ -303,3 +303,75 @@
   border: 0;
   cursor: pointer;
 }
+
+/* 两个时间一排：从几时到几时，旁边是“用播放头停着的地方”。 */
+.final-times {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+.seconds-input {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  color: var(--text-2);
+}
+
+.seconds-input > .input {
+  width: 72px;
+  min-height: 32px;
+  padding: 4px 7px;
+  font-variant-numeric: tabular-nums;
+}
+
+.seconds-input > .input[aria-invalid="true"] {
+  border-color: var(--warn);
+}
+
+/* 一句唱的台词，和一条片名。 */
+.final-lyric,
+.final-title {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 12px 0 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.final-lyric {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+}
+
+.final-lyric > .final-times {
+  grid-column: 1 / -1;
+}
+
+.final-lyric-side {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  color: var(--text-2);
+  font-size: var(--size-small);
+}
+
+.final-title-head {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.final-title-tools {
+  display: flex;
+  gap: 4px;
+}
+
+/* 选中的那一行底色深一点，灰字要跟着亮一点才看得清。 */
+.final-music:has(:checked) .muted {
+  color: var(--text-2);
+}

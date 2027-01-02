@@ -1,4 +1,6 @@
 import { asksForVoices } from './english.ts';
+import type { FinalMusic } from './final-cut.ts';
+import type { FrameRate } from './frames.ts';
 import { type Activity, isIdle, type ShotProgress } from './jobs.ts';
 import type { RevoicedLine, SpeechVerdict } from './revoice.ts';
 import type { ShotSize } from './shots.ts';
@@ -442,6 +444,8 @@ export type TimelinePicture =
       ownToMs: number;
       /** 整个视频有多长。 */
       videoMs: number;
+      /** 在别处做好、导进来的。 */
+      isUploaded?: true;
     } & Cut)
   /** 还没有视频：地点定稿的图，缓慢推近。 */
   | { kind: 'still'; imageId: string; location: string }
@@ -465,6 +469,8 @@ export interface TimelineLine extends TimeSpan {
   pauseMs: number;
   /** 视频自己的声音里大概几时说这一句，从视频的开头算起。有没有认出来都给，主人自己选时从这里开始调。没有视频时为 null。 */
   inVideo: TimeSpan | null;
+  /** 唱的：声音在歌里，不用配音，时间照歌的，见 lyrics.ts。只有照成片的设置算过之后才有。 */
+  sung?: true;
 }
 
 /** 时间条上的颜色：已选用、要人处理、正在生成、还没有。 */
@@ -548,10 +554,16 @@ export interface EpisodeTimeline {
   workId: string;
   /** 做好了、能用的环境声。没有时不写。 */
   beds?: TimelineBed[];
+  /** 音乐是这一集的歌，它是主声，所以镜头自己没有声音也不算安静。照成片的设置算过之后才有。 */
+  hasSong?: true;
+  /** 那首歌怎么放，平常的预演也要放它。成片页的在计划里。 */
+  song?: FinalMusic;
   /** 照成片的设置铺好的环境声，见 bed.ts。还没有照设置算过的、不放的不写。 */
   bedPasses?: BedPass[];
   label: string;
   aspectRatio: AspectRatio;
+  /** 每秒几帧，照这一集大多数视频的。不写就是 DEFAULT_FRAME_RATE。 */
+  frameRate?: FrameRate;
   durationMs: number;
   /** 没有镜头的场不在里面。 */
   scenes: TimelineScene[];

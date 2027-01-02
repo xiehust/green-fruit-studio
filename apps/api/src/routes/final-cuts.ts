@@ -4,6 +4,7 @@ import {
   convertMusic,
   drawCaption,
   drawLabel,
+  drawTitle,
   limitConcurrency,
   type MediaStore,
 } from '@green-fruit/media';
@@ -22,9 +23,13 @@ import {
   MUSICS_MAX,
   type Music,
   musicUploadQuerySchema,
+  TITLE_KINDS,
+  TITLE_PLACES,
+  titleLinesOf,
+  titleTextSchema,
 } from '@green-fruit/shared';
 import type { FastifyInstance, FastifyReply } from 'fastify';
-import type { Kysely } from 'kysely';
+import type { Kysely, Transaction } from 'kysely';
 import { z } from 'zod';
 import { currentUser } from '../access.ts';
 import { createOnce } from '../create-once.ts';
@@ -32,12 +37,11 @@ import { violatesForeignKey } from '../database-errors.ts';
 import { ApiError } from '../errors.ts';
 import { readFinalCut, readFinalView, readMusics } from '../final-cuts.ts';
 import { onClosed } from '../on-closed.ts';
-import { storeUpload } from '../uploads.ts';
+import { limitBytes, storeUpload } from '../uploads.ts';
 import { idParamsSchema } from './settings.ts';
 
 /** 同时收几段音乐。一段转好之后可能有 100 MB，多的先不收。 */
 const MAX_UPLOADS = 3;
-const MAX_MB = MUSIC_LIMITS.maxBytes / 1024 / 1024;
 
 /** 成片页：读取和保存设置，上传音乐，画字幕。都不花钱。 */
 export function finalCutRoutes(
@@ -122,7 +126,12 @@ export function finalCutRoutes(
         throw new ApiError(409, 'not_ready', `一部作品最多留 ${MUSICS_MAX} 段音乐，请先删掉不用的`);
       }
 
-      const file = await storeUpload(media, limitBytes(content), convertMusic, 'unsuitable_music');
+      const file = await storeUpload(
+        media,
+        limitBytes(content, MUSIC_LIMITS.maxBytes),
+        convertMusic,
+        'unsuitable_music',
+      );
       const { row, created } = await createOnce(
         '音乐',
         () =>
@@ -222,6 +231,20 @@ export function finalCutRoutes(
     const png = await draw(() => drawCaption(lines, aspect, size), new AbortController().signal);
     return sendPicture(reply, png);
   });
+  const titleQuerySchema = z.strictObject({
+    text: titleTextSchema,
+    kind: z.enum(TITLE_KINDS),
+    place: z.enum(TITLE_PLACES),
+    aspect: z.enum(ASPECT_RATIOS),
+  });
+  app.get('/api/captions/title', async (request, reply) => {
+    const { text, aspect, ...look } = titleQuerySchema.parse(request.query);
+    const png = await draw(
+      () => drawTitle(titleLinesOf(text), aspect, look),
+      new AbortController().signal,
+    );
+    return sendPicture(reply, png);
+  });
   const labelQuerySchema = z.strictObject({ aspect: z.enum(ASPECT_RATIOS) });
   app.get('/api/captions/label', async (request, reply) => {
     const { aspect } = labelQuerySchema.parse(request.query);
@@ -255,39 +278,35 @@ async function save(
     save_id: saveId,
     updated_at: new Date(),
   };
-  const { work_id } = await db
-    .selectFrom('episodes')
-    .select('work_id')
-    .where('id', '=', episodeId)
-    .executeTakeFirstOrThrow();
-  const written =
-    version === 1
-      ? db
-          .insertInto('final_cuts')
-          .values({ episode_id: episodeId, work_id, ...values })
-          .onConflict((conflict) => conflict.column('episode_id').doNothing())
-      : db
-          .updateTable('final_cuts')
-          .set(values)
-          .where('episode_id', '=', episodeId)
-          .where('version', '=', version);
-  await written.execute().catch(async (error) => {
-    if (!violatesForeignKey(error)) throw error;
-    // 这一集刚被删掉时，这里就说没有这一集。
-    await readFinalCut(db, episodeId);
-    // 音乐刚被删掉，或者是别的作品的。
-    throw new ApiError(400, 'invalid_input', '这段音乐已经删掉了，请另选一段');
-  });
-}
-
-/** 对方可以不写长度，所以边收边数。 */
-async function* limitBytes(content: AsyncIterable<Uint8Array>) {
-  let total = 0;
-  for await (const chunk of content) {
-    total += chunk.byteLength;
-    if (total > MUSIC_LIMITS.maxBytes) {
-      throw new ApiError(413, 'file_too_large', `文件太大，不能超过 ${MAX_MB} MB`);
-    }
-    yield chunk;
-  }
+  const write = async (trx: Transaction<Database>) => {
+    // 哪几句是唱的会影响报价，所以正在提交生成的，等它提交完再写，见 submission.ts 的 lockContent。
+    const { work_id } = await trx
+      .selectFrom('episodes')
+      .select('work_id')
+      .where('id', '=', episodeId)
+      .forNoKeyUpdate()
+      .executeTakeFirstOrThrow();
+    const written =
+      version === 1
+        ? trx
+            .insertInto('final_cuts')
+            .values({ episode_id: episodeId, work_id, ...values })
+            .onConflict((conflict) => conflict.column('episode_id').doNothing())
+        : trx
+            .updateTable('final_cuts')
+            .set(values)
+            .where('episode_id', '=', episodeId)
+            .where('version', '=', version);
+    await written.execute();
+  };
+  await db
+    .transaction()
+    .execute(write)
+    .catch(async (error) => {
+      if (!violatesForeignKey(error)) throw error;
+      // 这一集刚被删掉时，这里就说没有这一集。
+      await readFinalCut(db, episodeId);
+      // 音乐刚被删掉，或者是别的作品的。
+      throw new ApiError(400, 'invalid_input', '这段音乐已经删掉了，请另选一段');
+    });
 }

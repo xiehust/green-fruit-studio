@@ -98,7 +98,7 @@ async function readGaps() {
   const { cut, timeline } = (
     await context.me.send('GET', `/api/episodes/${context.shot.episode.id}/final`)
   ).json<FinalView>();
-  return describeGaps(applyVoices(timeline, cut.voices).shots, cut);
+  return describeGaps(applyVoices(timeline, cut).shots, cut);
 }
 /** 再加一个人，在后面说一句。 */
 async function addSpeaker(text: string) {
