@@ -234,13 +234,15 @@ export const shotTools: Tool[] = [
               offscreen,
               pause: pauseMs / 1000,
               delivery: describeDelivery(delivery, text) || '自动',
-              speech: preview.speaking?.isUsed
-                ? '照标准音说，不用配音'
-                : own?.pending
-                  ? '正在生成'
-                  : own?.take
-                    ? '有配音'
-                    : (own?.problem ?? '还没有配音'),
+              speech: own?.sung
+                ? '唱的，声音在歌里，不用配音'
+                : preview.speaking?.isUsed
+                  ? '照标准音说，不用配音'
+                  : own?.pending
+                    ? '正在生成'
+                    : own?.take
+                      ? '有配音'
+                      : (own?.problem ?? '还没有配音'),
               takes: numbered(own?.takes ?? [])
                 .slice(0, 4)
                 .toReversed()
@@ -266,6 +268,7 @@ export const shotTools: Tool[] = [
               number,
               jobId: candidate.jobId,
               model: candidate.modelLabel,
+              ...(candidate.imported ? { file: cut(candidate.imported.name, 80) } : {}),
               simulated: candidate.simulated,
               selected: candidate.jobId === jobs.selection?.jobId,
               ...(candidate.soundNotes.length > 0 ? { sound: candidate.soundNotes } : {}),

@@ -7,6 +7,7 @@ import {
   cutSound,
   drawCaption,
   drawLabel,
+  drawTitle,
   encodePiece,
   inspectAudioVideo,
   joinPieces,
@@ -27,8 +28,6 @@ import {
   type ExportCue,
   type ExportPiece,
   type ExportPlan,
-  FRAME_RATE,
-  frameAt,
   type MediaContentType,
   mediaIdsOf,
   neededBytes,
@@ -37,7 +36,10 @@ import {
   packBytes,
   packEntries,
   piecesOf,
+  planFrameRate,
+  planFrames,
   SPACE_RESERVE,
+  titleBox,
   ZIP_MAX_BYTES,
 } from '@green-fruit/shared';
 import { sql } from 'kysely';
@@ -209,12 +211,14 @@ async function canUseFfmpeg(media: MediaStore, signal: AbortSignal): Promise<boo
   const output = join(directory, 'try.mp4');
   const frames = 5;
   const piece: ExportPiece = {
-    ...{ number: 0, startFrame: 0, endFrame: frames, picture: { kind: 'blank' }, captions: [] },
+    ...{ number: 0, startFrame: 0, endFrame: frames, picture: { kind: 'blank' } },
+    ...{ captions: [], titles: [] },
   };
   const options = { signal, threads: 1, stalledMs: 20_000 };
   try {
-    const plan = { aspectRatio: '16:9', brightness: [] } as const;
-    await encodePiece(piece, { picture: null, captions: [], label: null }, plan, output, options);
+    const plan = { aspectRatio: '16:9' as const, brightness: [] };
+    const files = { picture: null, captions: [], titles: [], label: null };
+    await encodePiece(piece, files, plan, output, options);
     await requireFrames(output, frames);
     return true;
   } catch (error) {
@@ -333,7 +337,7 @@ async function makeVideo(
   await writeFile(list, names.map((name) => `file '${name}'\n`).join(''));
   const output = join(directory, 'final.mp4');
   await joinPieces({ list, sound, output }, { signal });
-  await requireFrames(output, frameAt(plan.durationMs));
+  await requireFrames(output, planFrames(plan));
   report(1);
   return output;
 }
@@ -357,7 +361,7 @@ async function makePack(
     throw new StorageFullError();
   }
   const directory = await openWorkspace(media, id);
-  const pieces = piecesOf({ ...plan, captions: [] });
+  const pieces = piecesOf({ ...plan, captions: [], titles: [] });
   const names = await encodePieces({ media, signal }, directory, plan, pieces, report);
 
   const track = async (of: 'voices' | 'location' | 'music') => {
@@ -435,7 +439,7 @@ async function encodePieces(
   pieces: readonly ExportPiece[],
   report: Report,
 ): Promise<string[]> {
-  const total = frameAt(plan.durationMs);
+  const total = planFrames(plan);
   const label = plan.labeled ? join(directory, 'label.png') : null;
   if (label) await writeFile(label, await drawLabel(plan.aspectRatio));
   report(0);
@@ -460,6 +464,7 @@ async function encodePieces(
       const files = {
         picture: piece.picture.kind === 'blank' ? null : media.localPath(piece.picture.mediaId),
         captions: await drawCaptions(directory, index, piece, plan),
+        titles: await drawTitles(directory, index, piece, plan),
         label,
       };
       const options = {
@@ -538,6 +543,21 @@ async function drawCaptions(
   return drawn;
 }
 
+async function drawTitles(
+  directory: string,
+  piece: number,
+  { titles }: ExportPiece,
+  { aspectRatio }: ExportPlan,
+) {
+  const drawn: { path: string; top: number }[] = [];
+  for (const [index, { title }] of titles.entries()) {
+    const path = join(directory, `title-${piece}-${index}.png`);
+    await writeFile(path, await drawTitle(title.lines, aspectRatio, title));
+    drawn.push({ path, top: titleBox(aspectRatio, title, title.lines.length).top });
+  }
+  return drawn;
+}
+
 /** 做好的是什么样。视频从头到尾检查一遍；包里的每一样，放进去之前已经查过。 */
 async function describe({ kind, plan }: ExportRow, path: string) {
   if (kind === 'pack') {
@@ -546,7 +566,7 @@ async function describe({ kind, plan }: ExportRow, path: string) {
       ...{ width: null, height: null },
     };
   }
-  const expectedMs = (frameAt(plan.durationMs) * 1000) / FRAME_RATE;
+  const expectedMs = (planFrames(plan) * 1000) / planFrameRate(plan);
   const info = await inspectAudioVideo(path, expectedMs, '计划里的');
   const { contentType, durationMs, width, height } = info;
   return { content_type: contentType, duration_ms: durationMs, width, height };

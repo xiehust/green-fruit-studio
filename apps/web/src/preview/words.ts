@@ -27,26 +27,33 @@ export const shotName = ({ number, size }: Pick<TimelineShot, 'number' | 'size'>
   `镜头 ${number}${size ? ` · ${SHOT_SIZE_LABELS[size]}` : ''}`;
 
 /** 眼前的画面和声音用的是什么。 */
-/** isReplaced：视频自己的声音没有读到，放的是配音。 */
+/** isReplaced：视频自己的声音没有读到，放的是配音。hasSong：这一集的主声是歌。 */
 export function describeSource(
   { picture, lines, voice, hasExtraSound }: TimelineShot,
-  isReplaced = false,
+  { isReplaced = false, hasSong = false }: { isReplaced?: boolean; hasSong?: boolean } = {},
 ): {
   text: string;
   tone: Tone | undefined;
 }[] {
   const isNative = picture.kind === 'video' && picture.isNative === true;
   // 拍的时候就照标准音说的，放着它时和配音没有关系。
+  // 唱的声音在歌里，不用配音。
+  const said = lines.filter(({ sung }) => !sung);
   const spoken =
-    isNative && playsVideo(voice) && !isReplaced ? [] : lines.flatMap(({ speech }) => speech ?? []);
+    isNative && playsVideo(voice) && !isReplaced ? [] : said.flatMap(({ speech }) => speech ?? []);
   const isSilent = !playsVideo(voice) || isReplaced;
   return [
     describePicture(picture),
     ...(picture.kind === 'video' && picture.expired
       ? [{ text: '视频可能过期', tone: 'warn' as const }]
       : []),
-    ...(lines.length === 0 && picture.kind === 'video' ? describeAmbience(picture) : []),
-    ...(lines.length > 0 ? (isReplaced ? REPLACED : (VOICES[voice] ?? [])) : []),
+    ...(lines.length === 0 && picture.kind === 'video'
+      ? hasSong && !picture.soundId
+        ? [{ text: '放的是歌', tone: undefined }]
+        : describeAmbience(picture)
+      : []),
+    ...(said.length > 0 ? (isReplaced ? REPLACED : (VOICES[voice] ?? [])) : []),
+    ...(said.length < lines.length ? [{ text: '台词是唱的，声音在歌里', tone: undefined }] : []),
     ...(hasExtraSound && !isReplaced
       ? [{ text: '视频里还有别的声音', tone: 'warn' as const }]
       : []),
@@ -56,7 +63,7 @@ export function describeSource(
     ...(isSilent && isNative && spoken.length > 0
       ? [{ text: '放的是以前的配音，和嘴形对不上', tone: 'warn' as const }]
       : []),
-    ...(isSilent && spoken.length < lines.length
+    ...(isSilent && spoken.length < said.length
       ? [
           {
             text: isNative
@@ -93,7 +100,7 @@ function describeAmbience({
 const VOICES: Partial<Record<TimelineVoice, { text: string; tone: Tone | undefined }[]>> = {
   video: [{ text: '声音用视频里的配音', tone: 'ok' }],
   respoken: [{ text: '声音用视频里的，它照着配音重新说了一遍', tone: 'ok' }],
-  chosen: [{ text: '声音用视频里的，是你选的', tone: 'ok' }],
+  chosen: [{ text: '声音用视频自己的', tone: 'ok' }],
   revoiced: [{ text: '台词照角色的标准音说', tone: 'ok' }],
   checking: [{ text: '正在核对口型', tone: undefined }],
   unmatched: [{ text: '视频里不是这段配音，口型可能对不上', tone: 'warn' }],

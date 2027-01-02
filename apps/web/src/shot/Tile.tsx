@@ -181,6 +181,7 @@ export function CandidateInfo({
   const jobs = useJobs();
   const { jobId, number, createdAt, modelLabel, mode, costCents, simulated, free, result } =
     candidate;
+  const { imported } = candidate;
   const { selection } = jobs;
   const isSelected = selection?.jobId === jobId;
   const name = `候选 ${number}`;
@@ -205,11 +206,20 @@ export function CandidateInfo({
               </Badge>
             )}
           </p>
-          <p className="muted" title={`${time} 生成，${seconds(result.durationMs)} 秒`}>
-            {describeTime(createdAt)} 生成 · {modelLabel}
-            {free ? ' · ' : `（${VIDEO_MODE_LABELS[mode]}）· 花费 `}
-            {formatPrice(costCents, simulated, free)}
-          </p>
+          {imported ? (
+            <p
+              className="muted tile-file"
+              title={`${time} 导入“${imported.name}”，${seconds(result.durationMs)} 秒`}
+            >
+              {describeTime(createdAt)} 导入的 · 没有花费 · {imported.name}
+            </p>
+          ) : (
+            <p className="muted" title={`${time} 生成，${seconds(result.durationMs)} 秒`}>
+              {describeTime(createdAt)} 生成 · {modelLabel}
+              {free ? ' · ' : `（${VIDEO_MODE_LABELS[mode]}）· 花费 `}
+              {formatPrice(costCents, simulated, free)}
+            </p>
+          )}
         </div>
         <div className="tile-actions">
           <Basis candidate={candidate}>
@@ -246,6 +256,40 @@ function Basis({ candidate, children }: { candidate: NamedCandidate; children: R
   const [open, setOpen] = useState(false);
   const { number, approvals, content, prompt, createdAt, upscale } = candidate;
   const body = useRef<HTMLDivElement>(null);
+  const { imported, result, frameRate } = candidate;
+  if (imported) {
+    return (
+      <>
+        <IconButton
+          unlocked
+          icon={FileText}
+          size="small"
+          label={`候选 ${number}是从哪里来的`}
+          onClick={() => setOpen(true)}
+        />
+        <Modal open={open} onClose={() => setOpen(false)} title={`候选 ${number}是导入的`}>
+          <div ref={body} className="modal-body">
+            <p>{new Date(createdAt).toLocaleString('zh-CN')} 导入，没有花费。</p>
+            {children}
+            <dl className="pairs">
+              <div>
+                <dt>文件</dt>
+                <dd>{imported.name}</dd>
+              </div>
+              <div>
+                <dt>画面</dt>
+                <dd>
+                  {seconds(result.durationMs)} 秒，每秒 {Number(frameRate.toFixed(2))} 帧，
+                  {imported.isOriginal ? '原样留下' : '转成了浏览器放得了的格式（H.264）'}
+                </dd>
+              </div>
+            </dl>
+            <p className="muted">它不是照提示词和定稿做的，所以改了那些，也不会标成“可能过期”。</p>
+          </div>
+        </Modal>
+      </>
+    );
+  }
   return (
     <>
       <IconButton

@@ -43,6 +43,7 @@ import {
   type SpokenPlan,
   snapshotToFilm,
 } from './segments.ts';
+import { readSung } from './sung.ts';
 import { readLineTakes, toSpokenLine } from './takes.ts';
 import { describeMode } from './video-models.ts';
 import { findVoice, voiceProblem } from './voices.ts';
@@ -447,6 +448,10 @@ export async function quoteLines(
   );
   const access = await readMinimaxAccess(db, runtime);
   const takes = await readLineTakes(db, lines);
+  const sung = await readSung(
+    db,
+    shots.map(({ id }) => id),
+  );
   const pending = await db
     .selectFrom('jobs')
     .select('line_id')
@@ -470,6 +475,7 @@ export async function quoteLines(
     const { takes: candidates = [], selection = null, current = null } = takes.get(id) ?? {};
     return {
       lineId: id,
+      sung: sung.has(id),
       takes: candidates,
       selection,
       currentId: current?.jobId ?? null,

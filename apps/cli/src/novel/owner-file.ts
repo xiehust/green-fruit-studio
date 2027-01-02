@@ -2,13 +2,20 @@ import { constants, type Stats } from 'node:fs';
 import { type FileHandle, lstat, open, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, normalize, relative, sep } from 'node:path';
-import { type DecodedText, decodeText, MUSIC_FORMATS, MUSIC_LIMITS } from '@green-fruit/shared';
+import {
+  type DecodedText,
+  decodeText,
+  MUSIC_FORMATS,
+  MUSIC_LIMITS,
+  VIDEO_IMPORT_FORMATS,
+  VIDEO_IMPORT_LIMITS,
+} from '@green-fruit/shared';
 import { isForbidden, Problem } from '../problem.ts';
 
 /**
  * 读主人电脑上的一个文件，只读。路径是 agent 给的，它可能理解错，也可能被小说里的话带偏，所以这里限制能读什么：
  *
- * - 文字只收 .txt 和 .md，解得开成文字；音乐只收几种声音文件，开头要对得上。都要是普通文件，有大小上限。
+ * - 文字只收 .txt 和 .md，解得开成文字；音乐和视频只收几种文件，开头要对得上。都要是普通文件，有大小上限。
  * - 隐藏的文件和目录、安装目录、系统目录、Mac 的资源库都不读，密钥多半在那里。
  * - 不跟着主人自己能建的链接走。系统建的（例如 Mac 的 /tmp）跟着，再照真的位置查一遍。
  * - 内容里像是有密钥的，不给它看。
@@ -72,8 +79,8 @@ export function readOwnerFile<T extends OwnerFile>(
 }
 
 const MUSIC_EXTENSIONS = ['.wav', '.mp3', '.m4a', '.flac'];
-/** 音乐只看开头这么多里有没有密钥。真的声音文件，后面都是声音，存的时候别的内容也都去掉。 */
-const MUSIC_CHECKED_BYTES = 64 * 1024;
+/** 音乐和视频只看开头这么多里有没有密钥。真的文件，后面都是声音和画面，存的时候别的内容也都去掉。 */
+const MEDIA_CHECKED_BYTES = 64 * 1024;
 
 /** 主人的一段音乐，要放进成片。能不能放、多长，由接口照网页上传的规矩核对，这里先挡掉明显不是的。 */
 export function readOwnerMusic(
@@ -83,13 +90,36 @@ export function readOwnerMusic(
   const kind = { what: '音乐', maxBytes: MUSIC_LIMITS.maxBytes, checkName: requireMusic };
   return withOwnerFile(path, installed, kind, async (file, real) => {
     const content = await file.readFile();
-    const start = content.subarray(0, MUSIC_CHECKED_BYTES).toString('latin1');
+    const start = content.subarray(0, MEDIA_CHECKED_BYTES).toString('latin1');
     // 依次是 WAV、FLAC、M4A、带信息的 MP3、直接开始的 MP3。
     if (!/^(?:RIFF.{4}WAVE|fLaC|.{4}ftyp|ID3|\xff[\xe0-\xff])/s.test(start)) {
       throw new Problem(`这个文件的内容不是 ${MUSIC_FORMATS} 的声音，没有读`);
     }
     if (SECRETS.some((one) => one.test(start))) {
       throw new Problem('这个文件里像是有密钥，没有读。请主人确认给的是不是音乐');
+    }
+    return { name: basename(real), content };
+  });
+}
+
+const VIDEO_EXTENSIONS = ['.mp4', '.m4v', '.mov', '.webm', '.mkv'];
+
+/** 主人已经做好的一个视频，要导进镜头当候选。能不能用、有多长，由接口照网页上传的规矩核对，这里先挡掉明显不是的。 */
+export function readOwnerVideo(
+  path: string,
+  installed: string,
+): Promise<{ name: string; content: Buffer }> {
+  const kind = { what: '视频', maxBytes: VIDEO_IMPORT_LIMITS.maxBytes, checkName: requireVideo };
+  return withOwnerFile(path, installed, kind, async (file, real) => {
+    const content = await file.readFile();
+    const start = content.subarray(0, MEDIA_CHECKED_BYTES).toString('latin1');
+    // MP4 和新的 MOV 写着 ftyp，老的 MOV 直接是别的几种；MKV 和 WebM 开头都是这四个字节。
+    const isMatroska = content.subarray(0, 4).toString('hex') === '1a45dfa3';
+    if (!isMatroska && !/^.{4}(?:ftyp|moov|mdat|wide|free|skip)/s.test(start)) {
+      throw new Problem(`这个文件的内容不是 ${VIDEO_IMPORT_FORMATS} 的视频，没有读`);
+    }
+    if (SECRETS.some((one) => one.test(start))) {
+      throw new Problem('这个文件里像是有密钥，没有读。请主人确认给的是不是视频');
     }
     return { name: basename(real), content };
   });
@@ -157,6 +187,11 @@ function requireText(extension: string) {
 function requireMusic(extension: string) {
   if (MUSIC_EXTENSIONS.includes(extension)) return;
   throw new Problem(`只能放 ${MUSIC_FORMATS} 的音乐。别的格式先转成其中一种`);
+}
+
+function requireVideo(extension: string) {
+  if (VIDEO_EXTENSIONS.includes(extension)) return;
+  throw new Problem(`只能导入 ${VIDEO_IMPORT_FORMATS} 的视频。别的格式先转成 MP4`);
 }
 
 /** Mac 的磁盘不分大小写，所以都不分。 */

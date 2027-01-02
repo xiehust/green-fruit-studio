@@ -8,7 +8,16 @@ import {
   type CaptionSize,
   captionWidth,
 } from './caption.ts';
+import { DEFAULT_FRAME_RATE, exactLength, msOfFrame, toFrame } from './frames.ts';
 import { levelAt } from './level.ts';
+import {
+  type ChosenMusic,
+  isSong,
+  type Lyric,
+  layOutSung,
+  lyricSchema,
+  placeLyrics,
+} from './lyrics.ts';
 import { LINE_TEXT_MAX_LENGTH } from './shots.ts';
 import { saveIdSchema, textSchema, versionSchema } from './text.ts';
 import {
@@ -23,6 +32,7 @@ import {
   type TimelineShot,
   type TimeSpan,
 } from './timeline.ts';
+import { type FinalTitle, type Title, titlesOf, titlesSchema } from './titles.ts';
 
 /*
  * 成片：把选好的镜头排成一集，裁掉开头结尾，加上字幕和音乐。
@@ -31,8 +41,6 @@ import {
  * 所以看到的就是导出来的。
  */
 
-/** 裁切每次最少这么多，和镜头的时长一样最多一位小数。 */
-export const TRIM_STEP_MS = 100;
 /** 没有台词的镜头，裁完至少还剩这么长。 */
 export const SHOT_MIN_MS = 500;
 /** 画面从黑渐渐出来，或者渐渐变黑，用多久。 */
@@ -50,13 +58,17 @@ const ms = z
   .int()
   .min(0)
   .max(24 * 60 * 60_000);
+/** 结尾最多多放这么久，只防止误填。能放多少看视频还剩多少。 */
+const SHOT_MORE_MAX_MS = 10 * 60_000;
 const shotCutSchema = z
   .strictObject({
     shotId: z.uuid(),
     /** 是看着哪个候选裁的。换了候选，画面不一样，就不再用；换回来还在。 */
     jobId: z.uuid(),
-    headMs: ms.multipleOf(TRIM_STEP_MS),
-    tailMs: ms.multipleOf(TRIM_STEP_MS),
+    /** 页面和 agent 都对到最近的一帧，见 frames.ts。 */
+    headMs: ms,
+    /** 负的是多放：视频后面还有的，接着放这么久。 */
+    tailMs: ms.or(z.int().min(-SHOT_MORE_MAX_MS).max(0)),
     /**
      * 放不放视频自己的声音，例如雨声、打斗声。有台词的，配音照放，再叠上它。null 是照平常的：没有台词、里面也没有人说
      * 话的才放，见 Ambience。
@@ -138,8 +150,16 @@ const finalFields = {
       ducks: z.boolean(),
       /** 结尾渐弱。 */
       fadesOut: z.boolean(),
+      /** 写着 song 的是歌，它是这一集的主声，见 isSong。不写的是背景音乐。 */
+      role: z.literal('song').optional(),
+      /** 成片放到哪里时开始，不写是从头。 */
+      atMs: ms.optional(),
     })
     .nullable(),
+  /** 哪几句台词是唱的，在歌里几时唱。只有音乐是歌的时候才用。 */
+  lyrics: z.array(lyricSchema).max(3000, '唱的台词太多'),
+  /** 片名、片尾的名单。 */
+  titles: titlesSchema,
   /** 视频自己的声音放多响，0 到 100。0 是都不放。台词就是视频里说的那些，不归它管。 */
   ownSoundVolume: z.int().min(0).max(100),
   /** 补的现场声和地点的环境声各放多响，0 到 100。0 是都不放。 */
@@ -163,7 +183,11 @@ export interface FinalSettings {
     volume: number;
     ducks: boolean;
     fadesOut: boolean;
+    role?: 'song' | undefined;
+    atMs?: number | undefined;
   } | null;
+  lyrics: Lyric[];
+  titles: Title[];
   ownSoundVolume: number;
   fieldSoundVolume: number;
   bedVolume: number;
@@ -176,6 +200,8 @@ export interface FinalSettings {
 export const DEFAULT_FINAL_SETTINGS: FinalSettings = {
   captions: { shown: true, size: 'medium', place: 'low' },
   music: null,
+  lyrics: [],
+  titles: [],
   // 打斗声和配音差不多一样响，压低四分贝多，不会比说话还响。
   ownSoundVolume: 60,
   // 环境声存的时候已经统一成很轻的，照原样放；现场声比配音低一点点就好。
@@ -189,6 +215,11 @@ export const DEFAULT_FINAL_SETTINGS: FinalSettings = {
 };
 /** 刚选好一段音乐时的样子。 */
 export const DEFAULT_MUSIC = { fromMs: 0, volume: 40, ducks: true, fadesOut: true };
+/** 刚把一段音乐当成歌时的样子：照原来那么响，不因为有人说话变小，唱到哪里就是哪里。 */
+export const DEFAULT_SONG = {
+  ...{ fromMs: 0, volume: 100, ducks: false, fadesOut: false },
+  role: 'song',
+} as const;
 
 /** 一集的成片设置。还没有改过时是默认的，version 为 1。 */
 export interface FinalCut extends FinalSettings {
@@ -259,7 +290,7 @@ export function suggestTimes(shots: readonly TimelineShot[]): VoiceChoice['lines
  */
 export function hasUnusedVoice(voices: readonly VoiceChoice[], shot: TimelineShot): boolean {
   const choice = voiceChoiceOf(voices, shot);
-  if (shot.lines.length === 0 || !choice) return false;
+  if (shot.lines.every(({ sung }) => sung) || !choice) return false;
   if (choice.use === 'video') return shot.voice !== 'chosen';
   return isCurrentRevoice(choice, shot) && shot.voice !== 'revoiced';
 }
@@ -269,16 +300,21 @@ const isCurrentRevoice = ({ use, soundId }: VoiceChoice, { picture }: TimelineSh
   use === 'revoiced' && picture.kind === 'video' && picture.revoiced?.soundId === soundId;
 
 /**
- * 照主人选的换声音。台词的时间变了，念不完时延长的也跟着变，所以后面的镜头会往前或者往后移。timeline 是没有裁过的，
- * 声音由 voiceOf 认。
+ * 照主人选的换声音，唱的台词不再排在镜头里。台词的时间变了，念不完时延长的也跟着变，所以后面的镜头会往前或者往后移。
+ * given 是没有裁过的，声音由 voiceOf 认。
  */
 export function applyVoices(
-  timeline: EpisodeTimeline,
-  voices: readonly VoiceChoice[],
+  given: EpisodeTimeline,
+  { voices, lyrics, music }: Pick<FinalSettings, 'voices' | 'lyrics' | 'music'>,
 ): EpisodeTimeline {
+  const sung = new Set(isSong(music) ? lyrics.map(({ lineId }) => lineId) : []);
+  const timeline = sung.size > 0 ? withShots(given, layOutSung(given.shots, sung)) : given;
+  /** 里面有唱的，声音就是那首歌，不另外选。 */
+  const isSungIn = (jobId: string) =>
+    sharingVideo(timeline.shots, jobId).some(({ lines }) => lines.some((line) => line.sung));
   const choices = new Map<string, Heard | null>();
   for (const choice of voices) {
-    if (choice.use === 'revoiced') continue;
+    if (choice.use === 'revoiced' || isSungIn(choice.jobId)) continue;
     const spoken =
       choice.use === 'video' &&
       placeChosen(
@@ -289,10 +325,21 @@ export function applyVoices(
     if (spoken) choices.set(choice.jobId, { voice: 'chosen', spoken });
     else if (choice.use === 'files') choices.set(choice.jobId, null);
   }
+  // 在别处做好的，台词多半就在它自己的声音里。没有配音、主人也没有选过时先放着，几时说是估的。有歌的时候照歌。
+  for (const shot of timeline.shots) {
+    if (shot.picture.kind !== 'video' || !shot.picture.isUploaded || isSong(music)) continue;
+    const { jobId } = shot.picture;
+    const own = sharingVideo(timeline.shots, jobId);
+    const isUndubbed = own.some(({ lines }) => lines.some(({ speech }) => speech === null));
+    if (choices.has(jobId) || voiceChoiceOf(voices, shot) || !isUndubbed) continue;
+    const spoken = placeChosen(own, suggestTimes(own), ({ ownSoundId }) => ownSoundId !== null);
+    if (spoken) choices.set(jobId, { voice: 'chosen', spoken });
+  }
   // 照标准音重说的，核对过没有问题的自动放；有问题的，主人听过、选了这一条才放。
   for (const shot of timeline.shots) {
     if (shot.picture.kind !== 'video' || !shot.picture.revoiced) continue;
     const { jobId, revoiced } = shot.picture;
+    if (isSungIn(jobId)) continue;
     const choice = voiceChoiceOf(voices, shot);
     // 有一句没有配音，就没有别的声音能放：有问题也先放着，由 final-words.ts 写明要听。
     const isOnly = sharingVideo(timeline.shots, jobId).some(({ lines }) =>
@@ -415,33 +462,39 @@ const withShots = (timeline: EpisodeTimeline, shots: TimelineShot[]): EpisodeTim
 
 // ---- 裁切 ----
 
-/** 一个镜头最多能裁多少。两头加起来不能超过 totalMs。 */
+/** 一个镜头最多能裁多少。两头加起来不能超过 totalMs，结尾多放的算负的，所以多放了就能裁掉更多的开头。 */
 export interface TrimLimits {
   headMs: number;
   tailMs: number;
   totalMs: number;
+  /** 视频后面还有这么多没有用上，结尾最多多放这么久。 */
+  moreMs: number;
 }
 
-const floorStep = (value: number) => Math.max(0, Math.floor(value / TRIM_STEP_MS) * TRIM_STEP_MS);
+const whole = (value: number) => Math.max(0, Math.floor(value));
 
 /**
  * 第 index 个镜头最多能裁多少：不能裁到台词。前一个镜头的话可能说到这里才说完，这里的话也可能说到下一个镜头里
- * 去，所以前后的也看。
+ * 去，所以前后的也看。唱的跟着歌走，不管它。
  */
 export function trimLimits(shots: readonly TimelineShot[], index: number): TrimLimits {
   const shot = shots[index];
-  if (!shot) return { headMs: 0, tailMs: 0, totalMs: 0 };
-  const { startMs, endMs } = shot;
+  if (!shot) return { headMs: 0, tailMs: 0, totalMs: 0, moreMs: 0 };
+  const { startMs, endMs, picture } = shot;
   const inside = shots
     .slice(Math.max(0, index - 1), index + 2)
     .flatMap(({ lines }) => lines)
-    .filter((line) => line.startMs < endMs && line.endMs > startMs);
-  const totalMs = floorStep(endMs - startMs - SHOT_MIN_MS);
-  if (inside.length === 0) return { headMs: totalMs, tailMs: totalMs, totalMs };
+    .filter((line) => !line.sung && line.startMs < endMs && line.endMs > startMs);
+  const totalMs = whole(endMs - startMs - SHOT_MIN_MS);
+  const moreMs =
+    picture.kind === 'video' ? whole(picture.ownToMs - picture.fromMs - (endMs - startMs)) : 0;
+  const headMs = totalMs + moreMs;
+  if (inside.length === 0) return { headMs, tailMs: totalMs, totalMs, moreMs };
   return {
-    headMs: Math.min(totalMs, floorStep(Math.min(...inside.map((line) => line.startMs)) - startMs)),
-    tailMs: Math.min(totalMs, floorStep(endMs - Math.max(...inside.map((line) => line.endMs)))),
+    headMs: Math.min(headMs, whole(Math.min(...inside.map((line) => line.startMs)) - startMs)),
+    tailMs: Math.min(totalMs, whole(endMs - Math.max(...inside.map((line) => line.endMs)))),
     totalMs,
+    moreMs,
   };
 }
 
@@ -451,7 +504,30 @@ export function limitTrim(
   limits: TrimLimits,
 ): { headMs: number; tailMs: number } {
   const head = Math.min(headMs, limits.headMs);
-  return { headMs: head, tailMs: Math.min(tailMs, limits.tailMs, limits.totalMs - head) };
+  // 开头裁得太多、剩下的不够长时，用视频后面的补上。
+  const tail = Math.max(-limits.moreMs, Math.min(tailMs, limits.tailMs, limits.totalMs - head));
+  return { headMs: head, tailMs: tail };
+}
+
+/**
+ * 裁在最近的一帧上，页面和 agent 都用它。结尾没有裁的不动：镜头写好的时长本来就不一定是整整几帧。超过上限的收到上限以内的
+ * 最后一帧。
+ */
+export function snapTrim(
+  { headMs, tailMs }: Pick<ShotCut, 'headMs' | 'tailMs'>,
+  limits: TrimLimits,
+  { fullMs, frameRate }: { fullMs: number; frameRate: number },
+): { headMs: number; tailMs: number } {
+  const most = (ms: number) => msOfFrame(Math.floor((ms * frameRate) / 1000 + 0.01), frameRate);
+  const head = Math.min(toFrame(headMs, frameRate), most(limits.headMs));
+  if (tailMs === 0) return limitTrim({ headMs: head, tailMs: 0 }, limits);
+  // 看剩下的是整整几帧，不看裁掉的。
+  const longest = fullMs - head + limits.moreMs;
+  const shortest = fullMs - head - Math.min(limits.tailMs, limits.totalMs - head);
+  const frames = Math.round(((fullMs - head - tailMs) * frameRate) / 1000);
+  const least = Math.ceil((shortest * frameRate) / 1000 - 0.01);
+  const lengthMs = Math.min(most(longest), msOfFrame(Math.max(least, frames), frameRate));
+  return { headMs: head, tailMs: fullMs - head - lengthMs };
 }
 
 /** 主人对这个镜头现在这个候选改过什么，没有时为 undefined。 */
@@ -468,39 +544,62 @@ export function unusedCutOf(cuts: readonly ShotCut[], shot: TimelineShot): ShotC
   return cuts.findLast(({ shotId }) => shotId === shot.shotId);
 }
 
-/** 照主人的设置换声音，再裁掉开头结尾。 */
+/** 照主人的设置换声音，再裁掉开头结尾，最后把唱的台词放到歌里的时间上。songMs 是这首歌有多长。 */
 export const applyFinal = (
   timeline: EpisodeTimeline,
-  { voices, shots, ...volumes }: Pick<FinalSettings, 'voices' | 'shots' | keyof SoundVolumes>,
+  settings: Pick<
+    FinalSettings,
+    'voices' | 'lyrics' | 'music' | 'shots' | Exclude<keyof SoundVolumes, 'music'>
+  >,
 ): EpisodeTimeline => {
-  const cut = applyCuts(applyVoices(timeline, voices), shots, volumes);
-  const bedPasses = layBeds(cut, volumes.bedVolume);
-  return bedPasses.length > 0 ? { ...cut, bedPasses } : cut;
+  const { lyrics, music, shots, bedVolume } = settings;
+  const cut = applyCuts(applyVoices(timeline, settings), shots, settings);
+  const placed: EpisodeTimeline = {
+    ...cut,
+    shots: placeLyrics(cut, lyrics, music),
+    ...(isSong(music) ? { hasSong: true as const } : {}),
+  };
+  // 歌是主声，环境声不铺。
+  const bedPasses = isSong(music) ? [] : layBeds(placed, bedVolume);
+  return bedPasses.length > 0 ? { ...placed, bedPasses } : placed;
 };
 
-export type SoundVolumes = Pick<FinalSettings, 'ownSoundVolume' | 'fieldSoundVolume' | 'bedVolume'>;
+/** 声音各放多响。music 是歌的时候，镜头自己的声音平常都不放。 */
+export type SoundVolumes = Pick<
+  FinalSettings,
+  'ownSoundVolume' | 'fieldSoundVolume' | 'bedVolume' | 'music'
+>;
 
 /** 裁掉每个镜头的开头结尾，后面的跟着往前移；要放视频自己的声音的，也在这里加上。 */
 export function applyCuts(
   timeline: EpisodeTimeline,
   cuts: readonly ShotCut[],
-  { ownSoundVolume, fieldSoundVolume }: Omit<SoundVolumes, 'bedVolume'> = DEFAULT_FINAL_SETTINGS,
+  {
+    ownSoundVolume,
+    fieldSoundVolume,
+    music,
+  }: Omit<SoundVolumes, 'bedVolume'> = DEFAULT_FINAL_SETTINGS,
 ): EpisodeTimeline {
-  let removedMs = 0;
+  const frameRate = timeline.frameRate ?? DEFAULT_FRAME_RATE;
+  // 到这里为止准的有多长。取整过的不拿来加，不然几十个镜头之后就差出去了。
+  let passed = 0;
   const shots = timeline.shots.map((shot, index): TimelineShot => {
     const cut = shotCutOf(cuts, shot);
     const { headMs, tailMs } = cut
       ? limitTrim(cut, trimLimits(timeline.shots, index))
       : { headMs: 0, tailMs: 0 };
-    const startMs = shot.startMs - removedMs;
-    removedMs += headMs;
+    const startMs = Math.round(passed);
+    passed += exactLength(shot.endMs - shot.startMs - headMs - tailMs, frameRate);
+    const endMs = Math.round(passed);
     // 画面往前移了多少，台词就往前移多少，口型不会错开。
-    const lines = shot.lines.map((line) => ({ ...line, ...moveSpan(line, -removedMs) }));
-    const endMs = shot.endMs - removedMs - tailMs;
-    removedMs += tailMs;
+    const movedMs = startMs - shot.startMs - headMs;
+    const lines = shot.lines.map((line) => ({ ...line, ...moveSpan(line, movedMs) }));
     const picture = cutPicture(shot, headMs, endMs - startMs);
-    const moved = withField({ ...shot, startMs, endMs, lines, picture }, cut, fieldSoundVolume);
-    return withOwnSound(moved, cut, ownSoundVolume);
+    const moved = withField(
+      { ...shot, startMs, endMs, lines, picture },
+      { cut, volume: fieldSoundVolume, music },
+    );
+    return withOwnSound(moved, { cut, volume: ownSoundVolume, music });
   });
   return withShots(timeline, shots);
 }
@@ -514,25 +613,24 @@ function cutPicture(
   lengthMs: number,
 ): TimelineShot['picture'] {
   if (picture.kind !== 'video') return picture;
+  // 镜头写的时长之后，视频可能还有，开头裁得多的、结尾多放的都用得上。
+  const lastMs = Math.max(picture.toMs, picture.ownToMs);
   const fromMs = Math.min(
     picture.fromMs + headMs,
-    Math.max(picture.fromMs, picture.toMs - LAST_FRAME_MS),
+    Math.max(picture.fromMs, lastMs - LAST_FRAME_MS),
   );
-  return {
-    ...picture,
-    fromMs,
-    toMs: Math.min(picture.toMs, fromMs + lengthMs),
-  };
+  return { ...picture, fromMs, toMs: Math.min(lastMs, fromMs + lengthMs) };
 }
 
-/** 主人选过的照他的，没有选过的只放里面没有人说话的。 */
+/** 主人选过的照他的，没有选过的只放里面没有人说话的。有歌的时候，没有选过的都不放。 */
 export const playsOwnSound = (
   { picture }: Pick<TimelineShot, 'picture'>,
   cut: Pick<ShotCut, 'ownSound'> | undefined,
+  music: ChosenMusic,
 ): boolean =>
   picture.kind === 'video' &&
   picture.ownSoundId !== null &&
-  (cut?.ownSound ?? picture.ambience === 'clear');
+  (cut?.ownSound ?? (picture.ambience === 'clear' && !isSong(music)));
 
 /** 把这几个镜头的声音都放出来。裁过的还是那样裁。 */
 export function playSounds(cuts: readonly ShotCut[], shots: readonly TimelineShot[]): ShotCut[] {
@@ -546,16 +644,21 @@ export function playSounds(cuts: readonly ShotCut[], shots: readonly TimelineSho
   return [...cuts.filter((cut) => !isChosen(cut)), ...chosen];
 }
 
+/** 一种声音怎么放：主人选过什么，放多响，有没有歌。 */
+interface SoundChoice {
+  cut: ShotCut | undefined;
+  volume: number;
+  music: ChosenMusic;
+}
+
 /** 要放视频自己的声音的，加上它。台词已经在放它的，不用再加。 */
 export function withOwnSound(
   shot: TimelineShot,
-  cut: ShotCut | undefined,
-  volume: number,
+  { cut, volume, music }: SoundChoice,
 ): TimelineShot {
   const { picture } = shot;
-  if (picture.kind !== 'video' || picture.soundId || volume === 0 || !playsOwnSound(shot, cut)) {
-    return shot;
-  }
+  if (picture.kind !== 'video' || picture.soundId || volume === 0) return shot;
+  if (!playsOwnSound(shot, cut, music)) return shot;
   const level = volume < 100 ? { soundLevel: volume / 100 } : {};
   return { ...shot, picture: { ...picture, soundId: picture.ownSoundId, ...level } };
 }
@@ -574,29 +677,31 @@ export function chooseField(
   shot: Pick<TimelineShot, 'picture'>,
   { fieldSound, fieldId, ...cut }: ShotCut,
   on: boolean,
+  music: ChosenMusic,
 ): ShotCut {
   const { picture } = shot;
-  if (picture.kind !== 'video' || !picture.fieldId || on === playsField(shot, undefined))
+  if (picture.kind !== 'video' || !picture.fieldId || on === playsField(shot, undefined, music))
     return cut;
   return { ...cut, fieldSound: on, fieldId: picture.fieldId };
 }
 
-/** 主人选过的照他的，没有选过的只放里面没有人说话的。 */
+/** 主人选过的照他的，没有选过的只放里面没有人说话的。有歌的时候，没有选过的都不放。 */
 export const playsField = (
   shot: Pick<TimelineShot, 'picture'>,
   cut: Pick<ShotCut, 'fieldSound' | 'fieldId'> | undefined,
+  music: ChosenMusic,
 ): boolean =>
   shot.picture.kind === 'video' &&
   shot.picture.fieldId !== undefined &&
-  (fieldChoiceOf(shot, cut) ?? !shot.picture.fieldTalks);
+  (fieldChoiceOf(shot, cut) ?? !(shot.picture.fieldTalks || isSong(music)));
 
 /** 补的现场声放多响。不放的去掉。 */
-function withField(shot: TimelineShot, cut: ShotCut | undefined, volume: number): TimelineShot {
+function withField(shot: TimelineShot, { cut, volume, music }: SoundChoice): TimelineShot {
   const { picture } = shot;
   if (picture.kind !== 'video' || !picture.fieldId) return shot;
   const { fieldId, fieldTalks, fieldLevel, ...rest } = picture;
   // 重说的里面已经有现场声，再叠一层就响两遍。
-  if (volume === 0 || shot.voice === 'revoiced' || !playsField(shot, cut)) {
+  if (volume === 0 || shot.voice === 'revoiced' || !playsField(shot, cut, music)) {
     return { ...shot, picture: rest };
   }
   return { ...shot, picture: { ...rest, fieldId, fieldLevel: volume / 100 } };
@@ -636,6 +741,8 @@ export interface FinalPlan {
   captions: FinalCaption[];
   captionStyle: { size: CaptionSize; place: CaptionPlace };
   music: FinalMusic | null;
+  /** 片名和片尾的名单，后面的盖在前面的上面。 */
+  titles: FinalTitle[];
   /** 画面有多亮的折线，0 是全黑。一直是亮的时为空。 */
   brightness: LevelPoint[];
   labeled: boolean;
@@ -654,6 +761,7 @@ export function planFinal(
     captions: shown ? captionsOf(trimmed, captionStyle.size) : [],
     captionStyle,
     music: musicOf(trimmed, settings.music, musics),
+    titles: titlesOf(settings.titles, trimmed.durationMs),
     brightness: brightnessOf(trimmed.durationMs, settings),
     labeled: settings.labeled,
   };
@@ -665,8 +773,10 @@ export function captionsOf(
   size: CaptionSize,
 ): FinalCaption[] {
   const width = captionWidth(aspectRatio, size);
-  return shots.flatMap(({ lines }) =>
+  const captions = shots.flatMap(({ lines }) =>
     lines.flatMap(({ lineId, text, startMs, endMs }) => {
+      // 唱的可能还没有轮到，例如歌只放了一半。
+      if (endMs <= startMs) return [];
       let from = startMs;
       return breakCaption(text, width).map(({ lines: rows, share }, index, all) => {
         const isLast = index === all.length - 1;
@@ -677,6 +787,15 @@ export function captionsOf(
       });
     }),
   );
+  if (!shots.some(({ lines }) => lines.some(({ sung }) => sung))) return captions;
+  // 唱的跟着歌走，不照镜头的先后，也可能和说的碰在一起。这时后一句一出来，前一句就收起。
+  return captions
+    .toSorted((a, b) => a.startMs - b.startMs)
+    .map((caption, index, all) => ({
+      ...caption,
+      endMs: Math.min(caption.endMs, all[index + 1]?.startMs ?? caption.endMs),
+    }))
+    .filter(({ startMs, endMs }) => endMs > startMs);
 }
 
 export const captionAt = (captions: readonly FinalCaption[], atMs: number) =>
@@ -692,36 +811,36 @@ const DUCK_GAP_MS = 1500;
 /** 两条折线相乘就不是直线了，渐弱时隔这么久取一个点，听不出差别。 */
 const FADE_STEP_MS = 100;
 
-function musicOf(
-  { durationMs, shots }: EpisodeTimeline,
+export function musicOf(
+  { durationMs, shots }: Pick<EpisodeTimeline, 'durationMs' | 'shots'>,
   settings: FinalSettings['music'],
   musics: readonly Music[],
 ): FinalMusic | null {
   const music = musics.find(({ id }) => id === settings?.musicId);
   if (!settings || !music || durationMs === 0) return null;
-  const { fromMs, volume, ducks, fadesOut } = settings;
+  const { fromMs, volume, ducks, fadesOut, atMs: startMs = 0 } = settings;
   // 音乐不够长时放完就没有了，不重复，页面上会写明。
-  const endMs = Math.min(durationMs, music.durationMs - fromMs);
-  if (endMs <= 0) return null;
+  const endMs = Math.min(durationMs, startMs + music.durationMs - fromMs);
+  if (endMs <= startMs) return null;
 
   const duck: LevelPoint[] = [];
-  if (ducks) {
+  if (ducks && !isSong(settings)) {
     // 没有声音的台词不用让。
     const spoken = shots
       .flatMap(({ lines, voice }) => (playsVideo(voice) ? lines : lines.filter((l) => l.speech)))
       .toSorted((a, b) => a.startMs - b.startMs);
     const spans: TimeSpan[] = [];
-    for (const { startMs, endMs: to } of spoken) {
+    for (const { startMs: from, endMs: to } of spoken) {
       const last = spans.at(-1);
-      if (last && startMs - last.endMs < DUCK_GAP_MS) last.endMs = Math.max(last.endMs, to);
-      else spans.push({ startMs, endMs: to });
+      if (last && from - last.endMs < DUCK_GAP_MS) last.endMs = Math.max(last.endMs, to);
+      else spans.push({ startMs: from, endMs: to });
     }
     for (const span of spans) {
       duck.push({ atMs: span.startMs - DUCK_MS, level: 1 }, { atMs: span.startMs, level: DUCKED });
       duck.push({ atMs: span.endMs, level: DUCKED }, { atMs: span.endMs + RETURN_MS, level: 1 });
     }
   }
-  const fadeMs = Math.min(MUSIC_FADE_MS, endMs / 2);
+  const fadeMs = Math.min(MUSIC_FADE_MS, (endMs - startMs) / 2);
   const fade: LevelPoint[] = fadesOut
     ? [
         { atMs: endMs - fadeMs, level: 1 },
@@ -732,20 +851,20 @@ function musicOf(
     ? Array.from({ length: Math.floor(fadeMs / FADE_STEP_MS) }, (_, i) => endMs - i * FADE_STEP_MS)
     : [];
   const times = [
-    0,
+    startMs,
     endMs,
     ...duck.map(({ atMs }) => atMs),
     ...fade.map(({ atMs }) => atMs),
     ...steps,
   ];
   const levels = [...new Set(times.map(Math.round))]
-    .filter((atMs) => atMs >= 0 && atMs <= endMs)
+    .filter((atMs) => atMs >= startMs && atMs <= endMs)
     .sort((a, b) => a - b)
     .map((atMs) => ({
       atMs,
       level: round((volume / 100) * levelAt(duck, atMs) * levelAt(fade, atMs)),
     }));
-  return { mediaId: music.mediaId, fromMs, startMs: 0, endMs, levels };
+  return { mediaId: music.mediaId, fromMs, startMs, endMs, levels };
 }
 
 const round = (level: number) => Math.round(level * 10_000) / 10_000;

@@ -43,6 +43,7 @@ import { readConsistently } from './consistent-read.ts';
 import { ApiError } from './errors.ts';
 import { readApprovedVoices } from './reference-voices.ts';
 import { readReferences } from './references.ts';
+import { readSung } from './sung.ts';
 import { type LineTakes, readLineTakes, toSpokenLine, voiceName } from './takes.ts';
 
 export async function findSegment(db: Kysely<Database>, id: string): Promise<Segment> {
@@ -114,6 +115,8 @@ export interface SegmentContent {
   looks: Map<string, Origin>;
   /** 每句台词的配音候选。 */
   takes: Map<string, LineTakes>;
+  /** 成片里写着是唱的那几句，声音在歌里，不用配音，见 ADR 0038。 */
+  sung: ReadonlySet<string>;
   /** 每句台词现在用哪次配音，能不能用，以及角色现在选的音色。 */
   speech: Map<string, LineSpeechState>;
   problems: string[];
@@ -382,6 +385,7 @@ async function loadSegments(
     takes,
     names: await readNames(db, workIds, characters),
     voices: await readApprovedVoices(db, unique(lines.map((line) => line.characterId))),
+    sung: await readSung(db, shotIds),
   };
   /** isOwn 决定哪些镜头属于这一段。joining 是假如再多一个人出场。 */
   const assemble = (
@@ -413,6 +417,8 @@ interface SegmentRows {
   takes: ReadonlyMap<string, LineTakes>;
   /** 各个角色定稿的标准音。 */
   voices: ReadonlyMap<string, { id: string; mediaId: string }>;
+  /** 唱的台词。 */
+  sung: ReadonlySet<string>;
   /** 按作品。 */
   names: ReadonlyMap<string, NameEntry[]>;
 }
@@ -549,8 +555,17 @@ function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentConte
     const current = takes.get(lineId)?.current;
     return current && !current.expired ? current : null;
   };
+  // 唱的要对着歌的口型拍，studio 里还拍不了，也不能照没有配音的去拍，白花钱。
+  for (const { number, lines: own } of shots) {
+    const count = own.filter(({ id }) => rows.sung.has(id)).length;
+    if (count > 0) {
+      problems.push(
+        `镜头 ${number} 有 ${count} 句台词是唱的，studio 里还不能照着歌拍。请在别处拍好，再导入视频`,
+      );
+    }
+  }
   const speechProblems = shots.flatMap(({ id, number, lines: own }) => {
-    const waiting = own.filter((line) => !usable(line.id));
+    const waiting = own.filter((line) => !usable(line.id) && !rows.sung.has(line.id));
     const made = waiting.filter((line) => takes.get(line.id)?.current);
     // 选用的过期了，但已经有新的：重做没有用，要换上新的。
     const remade = made.filter((line) => takes.get(line.id)?.takes.some((take) => !take.expired));
@@ -642,6 +657,7 @@ function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentConte
     location: originOf(place),
     looks: origins,
     takes,
+    sung: new Set(lines.flatMap(({ id }) => (rows.sung.has(id) ? id : []))),
     speech: new Map(
       lines.map(({ id, characterId }) => {
         const current = takes.get(id)?.current;

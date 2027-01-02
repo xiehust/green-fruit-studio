@@ -178,7 +178,7 @@ test('导出一集：大小、长度都对，能下载；之后改过的写明�
   await me.saveShot(await me.readShot(shots[1]?.id ?? ''), { durationMs: 4000 });
   expect((await list(episode.id)).exports[0]?.changes).toEqual([
     '裁切或长短变了：镜头 2',
-    '背景音乐变了',
+    '音乐变了',
     '“AI 生成”的标识变了',
   ]);
   await cleanMedia(studio.db, studio.media, { remove: true, now: later });

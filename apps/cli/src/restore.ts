@@ -66,9 +66,9 @@ async function readRealJobs(db: Kysely<Database>): Promise<RealJob[]> {
         coalesce((to_jsonb(jobs) ->> 'busy_refusals')::int, 0) as busy_refusals
       from jobs where not simulated
         -- agent 自己拆的剧本没有交给供应商。旧的数据库没有这一列。
-        and not (kind = 'breakdown' and to_jsonb(jobs) ->> 'agent_activity_id' is not null)`.execute(
-    db,
-  );
+        and not (kind = 'breakdown' and to_jsonb(jobs) ->> 'agent_activity_id' is not null)
+        -- 自己上传的录音、导入的视频也没有。
+        and model not in ('recording', 'imported')`.execute(db);
   return [...rows, ...(await readDeletedJobs(db))].map(({ model, ...row }) => ({
     ...row,
     is_free: isFreeJob({ model, simulated: false }),
@@ -83,7 +83,8 @@ async function readDeletedJobs(db: Kysely<Database>) {
   const deleted = await sql<Omit<RealJob, 'is_free'> & { model: string }>`
     select job_id as id, 'succeeded' as status, cents as cost_cents, 'settled' as cost_state,
         model, 0 as busy_refusals
-      from deleted_costs where not simulated and model not like 'agent:%'`.execute(db);
+      from deleted_costs where not simulated and model not like 'agent:%'
+        and model not in ('recording', 'imported')`.execute(db);
   return deleted.rows;
 }
 

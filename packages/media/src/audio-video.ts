@@ -18,7 +18,11 @@ export const passedEnv = () =>
   Object.fromEntries(PASSED_VARIABLES.map((name) => [name, process.env[name]]));
 
 /** 直接传参数，不经过 shell。只许读写本机文件，文件内容里写的网址不会被打开。 */
-function run(command: 'ffmpeg' | 'ffprobe', args: string[], signal?: AbortSignal): Promise<string> {
+export function run(
+  command: 'ffmpeg' | 'ffprobe',
+  args: string[],
+  signal?: AbortSignal,
+): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(
       command,
@@ -102,7 +106,7 @@ export async function inspectAudioVideo(
   return info;
 }
 
-const incomplete = (name: string, duration: number, playable: number) =>
+export const incomplete = (name: string, duration: number, playable: number) =>
   new UnsuitableMediaError(
     `文件不完整：能播放 ${playable / 1000} 秒，${name}是 ${duration / 1000} 秒`,
   );

@@ -27,7 +27,7 @@ test('导出 MP4：没有处理好的先问，看得到进度，下载来的和�
   await page.goto(`/episodes/${episodeId}/final`);
   await settings(page).getByRole('tab', { name: '导出' }).click();
   const submit = settings(page).getByRole('button', { name: '导出 MP4' });
-  await expect(settings(page)).toContainText('整集 0:08，1080×1920，25 帧，不花钱');
+  await expect(settings(page)).toContainText('整集 0:08，1080×1920，24 帧，不花钱');
 
   // 没有保存的先保存，导出的才是眼前看到的。
   await settings(page).getByRole('tab', { name: '字幕和画面' }).click();

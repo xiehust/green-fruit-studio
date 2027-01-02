@@ -1,6 +1,7 @@
 import type { Database } from '@green-fruit/db';
 import {
   type BreakdownInput,
+  IMPORTED_VIDEO,
   type ImageInput,
   imageConsoleOf,
   MINIMAX,
@@ -115,7 +116,7 @@ export async function readJobs(
     simulated: row.simulated,
     free: isFreeJob(row),
     stall: stallOf(row),
-    uploaded: row.model === RECORDING_MODEL.model,
+    uploaded: row.model === RECORDING_MODEL.model || row.model === IMPORTED_VIDEO.model,
     modelLabel: row.model_label,
     mode: row.video_mode,
     expiresAt: row.expires_at?.toISOString() ?? null,

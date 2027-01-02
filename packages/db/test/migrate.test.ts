@@ -64,6 +64,7 @@ test('同时执行和重复执行迁移都安全，已有数据保留', async ()
     '0040_first_frame',
     '0041_animated_3d',
     '0042_own_machine',
+    '0043_imported_videos',
   ]);
 
   await db

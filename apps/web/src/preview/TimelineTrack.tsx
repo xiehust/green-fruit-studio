@@ -152,11 +152,12 @@ export function TimelineTrack({
             isAtHead={index === shotIndex}
             detail={detail}
             bedPasses={timeline.bedPasses}
+            hasSong={timeline.hasSong === true}
             aspectRatio={timeline.aspectRatio}
             style={place(one)}
           />
         ))}
-        {music && <div className="timeline-music" style={place(music)} title="背景音乐" />}
+        {music && <div className="timeline-music" style={place(music)} title="音乐" />}
         <div ref={head} className="timeline-head" />
       </div>
     </div>
@@ -170,6 +171,7 @@ function Cell({
   isAtHead,
   detail,
   bedPasses,
+  hasSong,
   aspectRatio,
   style,
 }: {
@@ -179,12 +181,14 @@ function Cell({
   isAtHead: boolean;
   detail: 'plain' | 'shots' | 'lines';
   bedPasses: EpisodeTimeline['bedPasses'];
+  /** 主声是歌，镜头自己没有声音也不会安静下来。 */
+  hasSong: boolean;
   aspectRatio: AspectRatio;
   style: { left: number; width: number };
 }) {
   const isBlank = shot.picture.kind === 'blank';
   /** 放到这里会突然安静下来，要一眼看得到。 */
-  const quiet = detail === 'lines' && isQuiet(shot, bedPasses);
+  const quiet = detail === 'lines' && !hasSong && isQuiet(shot, bedPasses);
   return (
     <div
       className="timeline-cell"

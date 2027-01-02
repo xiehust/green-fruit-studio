@@ -11,7 +11,7 @@ export interface Mask {
   data: Float32Array;
 }
 
-/** 一段曲线拆成几截直线。最大的字也只有几十个像素高，看不出棱角。 */
+/** 一段曲线拆成几截直线。最大的字也只有一百来个像素高，看不出棱角。 */
 const CURVE_STEPS = 10;
 
 /** 往一张图上画字形，画完用 finish 取出来。 */
@@ -146,4 +146,45 @@ export function grow({ width, height, data }: Mask, radius: number): Mask {
     }
   }
   return { width, height, data: grown };
+}
+
+/** 连着做三次平均，就和高斯模糊差不多。radius 是一次平均往两边各看多少个像素。 */
+const BLUR_PASSES = 3;
+
+/** 晕开，做影子用。 */
+export function blur({ width, height, data }: Mask, radius: number): Mask {
+  const reach = Math.max(1, Math.round(radius));
+  let now = data;
+  for (let pass = 0; pass < BLUR_PASSES; pass += 1) {
+    now = average(now, { lines: height, length: width, step: 1, next: width, reach });
+    now = average(now, { lines: width, length: height, step: width, next: 1, reach });
+  }
+  return { width, height, data: now };
+}
+
+/** 一行一行地平均。外面当作是空的。step 是同一行里下一个在哪里，next 是下一行从哪里开始。 */
+function average(
+  data: Float32Array,
+  {
+    lines,
+    length,
+    step,
+    next,
+    reach,
+  }: { lines: number; length: number; step: number; next: number; reach: number },
+): Float32Array<ArrayBuffer> {
+  const done = new Float32Array(data.length);
+  const size = reach * 2 + 1;
+  for (let line = 0; line < lines; line += 1) {
+    const valueAt = (at: number) =>
+      at < 0 || at >= length ? 0 : (data[line * next + at * step] ?? 0);
+    let sum = 0;
+    for (let at = -reach; at < reach; at += 1) sum += valueAt(at);
+    for (let at = 0; at < length; at += 1) {
+      sum += valueAt(at + reach);
+      done[line * next + at * step] = Math.max(0, sum / size);
+      sum -= valueAt(at - reach);
+    }
+  }
+  return done;
 }

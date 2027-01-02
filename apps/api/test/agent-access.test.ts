@@ -112,6 +112,7 @@ test('名单就是这些，多一条都要在这里写明', () => {
       'POST /api/jobs/:id/accept-changes',
       'GET /api/episodes/:id/final',
       'PATCH /api/episodes/:id/final-cut',
+      'POST /api/shots/:id/videos',
       'POST /api/works/:id/musics',
       'GET /api/episodes/:id/exports',
       'POST /api/episodes/:id/exports',
@@ -234,6 +235,7 @@ test('工具如实写明会不会改东西；要拍板的都要主人的原话',
     'confirm_breakdown',
     'approve_reference',
     'choose_candidate',
+    'import_videos',
     'export_final',
   ]);
   for (const owner_words of [undefined, '', '   ']) {

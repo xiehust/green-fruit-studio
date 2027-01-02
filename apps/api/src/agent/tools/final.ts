@@ -1,13 +1,16 @@
-import { createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
+  applyFinal,
   applyVoices,
   CAPTION_PLACES,
   CAPTION_SIZES,
   chooseField,
+  DEFAULT_FRAME_RATE,
   DEFAULT_MUSIC,
+  DEFAULT_SONG,
   describeFinal,
   describeGaps,
+  describeLength,
   type EpisodeExports,
   EXPORT_KINDS,
   type FinalCut,
@@ -18,6 +21,8 @@ import {
   gapsOf,
   isHeldBack,
   isPlainCut,
+  isSong,
+  LYRIC_MIN_MS,
   limitTrim,
   MUSIC_NAME_MAX_LENGTH,
   type Music,
@@ -29,15 +34,20 @@ import {
   SPOKEN_MIN_MS,
   sharingVideo,
   shotCutOf,
+  snapTrim,
   suggestTimes,
+  TITLE_KINDS,
+  TITLE_PLACES,
+  TITLES_MAX,
   type TimelineShot,
-  TRIM_STEP_MS,
+  type Title,
   trimLimits,
   type VoiceChoice,
   voiceChoiceOf,
 } from '@green-fruit/shared';
 import { z } from 'zod';
 import { ApiError } from '../../errors.ts';
+import { idOf } from '../content-id.ts';
 import {
   cut,
   describeChanges,
@@ -61,17 +71,20 @@ const seconds = z
   .min(0)
   .max(24 * 60 * 60);
 const lineTime = z.number().min(0).max(600);
-const toMs = (value: number) => Math.round((value * 1000) / TRIM_STEP_MS) * TRIM_STEP_MS;
+const toMs = (value: number) => Math.round(value * 1000);
 const musicSchema = z.strictObject({
   musicId: z.uuid().optional().describe('换成上传过的另一段'),
   file: z
     .string()
     .min(1)
     .optional()
-    .describe(
-      '放主人电脑上的一段：完整路径，wav、mp3、m4a、flac。他说过可以才放，要填 owner_words',
-    ),
-  fromSeconds: seconds.optional(),
+    .describe('主人电脑上的一段：完整路径，wav、mp3、m4a、flac。他说过才放，要填 owner_words'),
+  role: z
+    .enum(['song', 'background'])
+    .optional()
+    .describe('song 是这一集的歌，当主声，镜头自己的声音平常不放'),
+  fromSeconds: seconds.optional().describe('音乐的第几秒'),
+  atSeconds: seconds.optional().describe('成片的第几秒开始'),
   volume: z.int().min(0).max(100).optional(),
   ducks: z.boolean().optional().describe('有人说话时变小'),
   fadesOut: z.boolean().optional(),
@@ -105,15 +118,31 @@ export const finalTools: Tool[] = [
       if (timeline.shots.length === 0) {
         throw new ApiError(409, 'not_ready', '这一集还没有镜头，先拆剧本或者加镜头');
       }
-      const voiced = applyVoices(timeline, saved.voices).shots;
+      const voiced = applyVoices(timeline, saved).shots;
+      const { frameRate = DEFAULT_FRAME_RATE } = timeline;
+      const placed = new Map(
+        applyFinal(timeline, saved).shots.map((shot) => [shot.shotId, shot] as const),
+      );
       const shots = voiced.map((shot, index) => {
         const own = shotCutOf(saved.shots, shot);
         const limits = trimLimits(voiced, index);
         const now = limitTrim(own ?? { headMs: 0, tailMs: 0 }, limits);
+        const at = placed.get(shot.shotId) ?? shot;
+        const sung = saved.lyrics.filter(({ lineId }) =>
+          shot.lines.some((line) => line.sung && line.lineId === lineId),
+        );
         const base = {
           shotId: shot.shotId,
           number: shot.number,
-          seconds: (shot.endMs - shot.startMs) / 1000,
+          start: at.startMs / 1000,
+          length: (at.endMs - at.startMs) / 1000,
+          ...(sung.length > 0
+            ? {
+                sung: sung.map(({ lineId, startMs, endMs }) => ({
+                  ...{ lineId, start: startMs / 1000, end: endMs / 1000 },
+                })),
+              }
+            : {}),
         };
         if (shot.picture.kind !== 'video') return { ...base, video: null };
         return {
@@ -124,19 +153,17 @@ export const finalTools: Tool[] = [
           headMax: limits.headMs / 1000,
           tailMax: limits.tailMs / 1000,
           bothMax: limits.totalMs / 1000,
-          ownSound: soundOf(shot, own),
-          ...(shot.picture.fieldId ? { fieldSound: fieldOf(shot, own) } : {}),
-          ...(shot.hasBed && saved.bedVolume > 0 ? { bed: true } : {}),
-          ...(shot.lines.length > 0 ? voiceIn(voiced, shot, saved.voices) : {}),
+          ...(limits.moreMs > 0 ? { more: limits.moreMs / 1000 } : {}),
+          ...(shot.picture.isUploaded ? { imported: true } : {}),
+          ownSound: soundOf(shot, own, saved.music),
+          ...(shot.picture.fieldId ? { fieldSound: fieldOf(shot, own, saved.music) } : {}),
+          ...(shot.hasBed && saved.bedVolume > 0 && !isSong(saved.music) ? { bed: true } : {}),
+          ...(shot.lines.some(({ sung: is }) => !is) ? voiceIn(voiced, shot, saved.voices) : {}),
         };
       });
       const page = pageOf(shots, from, 4500);
       const moreMusics = Math.max(0, musics.length - MUSICS_SHOWN);
       const { captions, music, fadesIn, fadesOut, labeled } = saved;
-      const cutMs = shots.reduce(
-        (sum, one) => sum + ('head' in one ? (one.head + one.tail) * 1000 : 0),
-        0,
-      );
       return {
         text: describeState(voiced, saved, made, { episodeId, next: page.next, moreMusics }),
         data: {
@@ -145,11 +172,14 @@ export const finalTools: Tool[] = [
           title: timeline.label,
           version: saved.version,
           fingerprint,
-          seconds: ((voiced.at(-1)?.endMs ?? 0) - cutMs) / 1000,
+          seconds: ([...placed.values()].at(-1)?.endMs ?? 0) / 1000,
+          frameRate,
           captions,
           music: music && {
             musicId: music.musicId,
+            role: music.role ?? 'background',
             fromSeconds: music.fromMs / 1000,
+            atSeconds: (music.atMs ?? 0) / 1000,
             volume: music.volume,
             ducks: music.ducks,
             fadesOut: music.fadesOut,
@@ -162,6 +192,9 @@ export const finalTools: Tool[] = [
           ownSoundVolume: saved.ownSoundVolume,
           fieldSoundVolume: saved.fieldSoundVolume,
           bedVolume: saved.bedVolume,
+          titles: saved.titles.map(({ kind, place, text, startMs, endMs }) => ({
+            ...{ kind, place, text, start: startMs / 1000, end: endMs / 1000 },
+          })),
           ...{ fadesIn, fadesOut, labeled },
           shots: page.items,
           next: page.next,
@@ -185,7 +218,7 @@ export const finalTools: Tool[] = [
     name: 'edit_final',
     title: '改成片',
     description:
-      '改裁切、台词的声音、字幕、音乐和渐变，只填要改的。不能裁到台词，最多裁多少见 headMax、tailMax、bothMax。“AI 生成”的标识只能打开，要关请主人自己关。',
+      '改裁切、声音、字幕、音乐、片名和渐变，只填要改的。裁切对到最近的一帧，不能裁到台词，上限见 headMax、tailMax、bothMax、more。“AI 生成”只能打开。',
     input: z.strictObject({
       episodeId: z.uuid(),
       version: z.int().positive().describe('read_final 读到的'),
@@ -194,8 +227,9 @@ export const finalTools: Tool[] = [
           z.strictObject({
             shotId: z.uuid(),
             jobId: z.uuid().describe('read_final 里的'),
-            head: seconds.optional().describe('开头裁掉几秒，一位小数'),
-            tail: seconds.optional(),
+            head: seconds.optional().describe('开头裁掉几秒'),
+            tail: z.number().min(-600).max(86_400).optional().describe('负的是多放'),
+            length: seconds.optional().describe('裁完放几秒，和 tail 填一个'),
             ownSound: z.boolean().optional().describe('放不放视频自己的声音，有台词的叠在配音上'),
             fieldSound: z.boolean().optional().describe('补的现场声'),
             voice: z
@@ -223,6 +257,23 @@ export const finalTools: Tool[] = [
         })
         .optional(),
       music: musicSchema.nullable().optional().describe('null 是不要音乐'),
+      lyrics: z
+        .array(z.strictObject({ lineId: z.uuid(), start: seconds, end: seconds }))
+        .max(500)
+        .optional()
+        .describe('唱的台词在歌的第几秒起止，整份换掉。字幕照它，不用配音'),
+      titles: z
+        .array(
+          z.strictObject({
+            kind: z.enum(TITLE_KINDS),
+            text: z.string().describe('一行一项；credits 写“作曲：某某”'),
+            place: z.enum(TITLE_PLACES),
+            ...{ start: seconds, end: seconds },
+          }),
+        )
+        .max(TITLES_MAX)
+        .optional()
+        .describe('片名和片尾的字，在成片的第几秒起止，整份换掉'),
       ownSoundVolume: z.int().min(0).max(100).optional().describe('视频自己的声音，0 都不放'),
       fieldSoundVolume: z.int().min(0).max(100).optional().describe('补的现场声'),
       bedVolume: z.int().min(0).max(100).optional().describe('地点的环境声'),
@@ -231,12 +282,14 @@ export const finalTools: Tool[] = [
       labeled: z.literal(true).optional(),
     }),
     destructive: true,
-    run: async (context, { episodeId, version, shots, captions, music, ...rest }) => {
+    run: async (context, { episodeId, version, shots, captions, music, ...others }) => {
+      const { lyrics, titles, ...rest } = others;
       const { call } = context;
       const url = `/api/episodes/${episodeId}`;
       const before = await call<FinalView>('GET', `${url}/final`);
       const voices = shots ? withVoices(before, shots, context.quote) : before.cut.voices;
-      const trims = shots && withTrims(before, voices, shots);
+      const sung = lyrics && lyricsOf(before, lyrics);
+      const written = titles && titlesOf(titles);
       // 文件大，别的都对了再放。
       const added =
         music?.file === undefined ? null : await addMusic(context, before, version, music);
@@ -244,11 +297,23 @@ export const finalTools: Tool[] = [
         ? [added, ...before.musics.filter(({ id }) => id !== added.id)]
         : before.musics;
       const given = added ? { ...music, musicId: added.id } : music;
+      const sound = {
+        voices,
+        music: given === undefined ? before.cut.music : musicOf({ ...before, musics }, given),
+        lyrics: sung ?? before.cut.lyrics,
+      };
+      if (sung && sung.length > 0 && !isSong(sound.music)) {
+        const message = '唱的台词要先有歌：把 music 的 role 写成 song';
+        throw new ApiError(400, 'invalid_input', message);
+      }
+      const trims = shots && withTrims(before, sound, shots);
       const wanted: Partial<FinalSettings> = {
         ...(trims ? { shots: trims } : {}),
         ...(voices === before.cut.voices ? {} : { voices }),
         ...(captions ? { captions: { ...before.cut.captions, ...defined(captions) } } : {}),
-        ...(given === undefined ? {} : { music: musicOf({ ...before, musics }, given) }),
+        ...(given === undefined ? {} : { music: sound.music }),
+        ...(sung ? { lyrics: sung } : {}),
+        ...(written ? { titles: written } : {}),
         ...defined(rest),
       };
       const wordsOf = (settings: FinalSettings) =>
@@ -317,7 +382,7 @@ export const finalTools: Tool[] = [
     run: async ({ call, activityId }, { episodeId, kind, fingerprint, withGaps }) => {
       const url = `/api/episodes/${episodeId}`;
       const { cut: saved, timeline } = await call<FinalView>('GET', `${url}/final`);
-      const gaps = describeGaps(applyVoices(timeline, saved.voices).shots, saved);
+      const gaps = describeGaps(applyVoices(timeline, saved).shots, saved);
       if (gaps && !withGaps) {
         const message = `要先告诉主人：${gaps}。他说照样导出，再填 withGaps: true`;
         throw new ApiError(409, 'not_ready', message);
@@ -394,8 +459,12 @@ function describeState(
 }
 
 /** 补的现场声现在放不放。 */
-const fieldOf = (shot: TimelineShot, own: ShotCut | undefined): string =>
-  playsField(shot, own)
+const fieldOf = (
+  shot: TimelineShot,
+  own: ShotCut | undefined,
+  music: FinalSettings['music'],
+): string =>
+  playsField(shot, own, music)
     ? '放着'
     : shot.picture.kind === 'video' &&
         shot.picture.fieldTalks &&
@@ -403,14 +472,19 @@ const fieldOf = (shot: TimelineShot, own: ShotCut | undefined): string =>
       ? '像是有人说话，没有放，要主人听过再决定'
       : '关掉了';
 /** 视频自己的声音现在放不放，能不能由主人选。 */
-function soundOf(shot: TimelineShot, own: ShotCut | undefined): string {
+function soundOf(
+  shot: TimelineShot,
+  own: ShotCut | undefined,
+  music: FinalSettings['music'],
+): string {
   const { picture, voice } = shot;
   if (voice === 'revoiced') return '放着重说的，里面已经有现场声';
   if (playsVideo(voice)) return '台词放的就是它，不用另外叠';
   if (picture.kind !== 'video' || !picture.ownSoundId || picture.ambience === 'silent') {
     return '没有';
   }
-  if (playsOwnSound(shot, own)) return '放着';
+  if (playsOwnSound(shot, own, music)) return '放着';
+  if (isSong(music)) return '有歌，没有放，可以打开';
   if (picture.ambience === 'talking') return '像是有人说话，没有放，要主人听过再决定';
   if (picture.ambience === 'checking') return '还在听里面有没有人说话，先不放';
   return '没有放，可以打开';
@@ -469,6 +543,7 @@ interface GivenShot {
   jobId: string;
   head?: number | undefined;
   tail?: number | undefined;
+  length?: number | undefined;
   ownSound?: boolean | undefined;
   fieldSound?: boolean | undefined;
   voice?: 'auto' | VoiceChoice['use'] | undefined;
@@ -493,7 +568,7 @@ function findShot(shots: readonly TimelineShot[], { shotId, jobId }: GivenShot) 
 
 /** 换台词的声音，没有填的不动。时间不合适的不悄悄改，写明哪里不对。 */
 function withVoices(
-  { cut: saved, timeline }: FinalView,
+  { cut: saved, timeline }: Pick<FinalView, 'cut' | 'timeline'>,
   given: readonly GivenShot[],
   words: string,
 ): VoiceChoice[] {
@@ -525,7 +600,9 @@ function withVoices(
       }
       const { soundId } = revoiced;
       voices = [...rest, { jobId, use, soundId, lines: [] }];
-      const now = applyVoices(timeline, voices).shots.find(({ shotId }) => shotId === one.shotId);
+      const now = applyVoices(timeline, { ...saved, voices }).shots.find(
+        ({ shotId }) => shotId === one.shotId,
+      );
       if (now?.voice === 'revoiced') continue;
       const message = `${where}重说之后，台词或者时长又改过，接不上。要先重新拍，再重说`;
       throw new ApiError(409, 'not_ready', message);
@@ -567,7 +644,9 @@ function withVoices(
       throw new ApiError(400, 'invalid_input', message);
     }
     voices = [...rest, { jobId, use, lines: times }];
-    const now = applyVoices(timeline, voices).shots.find(({ shotId }) => shotId === one.shotId);
+    const now = applyVoices(timeline, { ...saved, voices }).shots.find(
+      ({ shotId }) => shotId === one.shotId,
+    );
     if (now?.voice !== 'chosen') {
       const message = `${where}改长了，台词又说过了换镜头的地方，视频的声音接不上。先把时长改回去，或者重新生成`;
       throw new ApiError(409, 'not_ready', message);
@@ -580,13 +659,14 @@ const exactMs = (value: number) => Math.round(value * 1000);
 /** 把这几个镜头的裁切换成新的，别的不动。裁得太多的不悄悄收紧，写明最多能裁多少。 */
 function withTrims(
   { cut: saved, timeline }: FinalView,
-  voices: readonly VoiceChoice[],
+  sound: Pick<FinalSettings, 'voices' | 'lyrics' | 'music'>,
   given: readonly GivenShot[],
 ): ShotCut[] {
-  const { shots } = applyVoices(timeline, voices);
+  const { shots } = applyVoices(timeline, sound);
+  const { frameRate = DEFAULT_FRAME_RATE } = timeline;
   let cuts = saved.shots;
   for (const one of given) {
-    const { shotId, jobId, head, tail, ownSound, fieldSound } = one;
+    const { shotId, jobId, head, tail, length, ownSound, fieldSound } = one;
     const { index, shot, picture, where } = findShot(shots, one);
     if (ownSound && (playsVideo(shot.voice) || !picture.ownSoundId)) {
       throw new ApiError(
@@ -596,22 +676,42 @@ function withTrims(
       );
     }
     const old = shotCutOf(cuts, shot);
+    if (tail !== undefined && length !== undefined) {
+      throw new ApiError(400, 'invalid_input', `${where}的 tail 和 length 只能填一个`);
+    }
     const limits = trimLimits(shots, index);
     const now = limitTrim(old ?? { headMs: 0, tailMs: 0 }, limits);
-    const plain: ShotCut = {
-      ...old,
-      ...{ shotId, jobId },
-      headMs: head === undefined ? now.headMs : toMs(head),
-      tailMs: tail === undefined ? now.tailMs : toMs(tail),
-      ownSound: ownSound ?? old?.ownSound ?? null,
+    const fullMs = shot.endMs - shot.startMs;
+    const headMs = head === undefined ? now.headMs : toMs(head);
+    const wanted = {
+      headMs,
+      tailMs:
+        length === undefined
+          ? tail === undefined
+            ? now.tailMs
+            : toMs(tail)
+          : fullMs - headMs - toMs(length),
     };
-    const next = fieldSound === undefined ? plain : chooseField(shot, plain, fieldSound);
-    const fits = limitTrim(next, limits);
-    if (fits.headMs !== next.headMs || fits.tailMs !== next.tailMs) {
-      const { headMs, tailMs, totalMs } = limits;
-      const message = `${where}裁得太多，会裁到台词或者太短。开头最多 ${headMs / 1000} 秒，结尾最多 ${tailMs / 1000} 秒，加起来最多 ${totalMs / 1000} 秒`;
+    const isTrimmed = [head, tail, length].some((value) => value !== undefined);
+    const fits = isTrimmed ? snapTrim(wanted, limits, { fullMs, frameRate }) : now;
+    // 对到最近的一帧，最多差半帧；差得更多就是超过了上限。
+    const isOver = (['headMs', 'tailMs'] as const).some(
+      (edge) => Math.abs(fits[edge] - wanted[edge]) > 1000 / frameRate,
+    );
+    if (isTrimmed && isOver) {
+      const say = (ms: number) => describeLength(ms, frameRate);
+      const more =
+        limits.moreMs > 0 ? `；结尾最多多放 ${say(limits.moreMs)}` : '，视频后面没有多的';
+      const message = `${where}裁得太多会裁到台词或者太短，多放不能超过视频的结尾。开头最多 ${say(limits.headMs)}，结尾最多 ${say(limits.tailMs)}，加起来最多 ${say(limits.totalMs)}${more}`;
       throw new ApiError(400, 'invalid_input', message);
     }
+    const plain: ShotCut = {
+      ...old,
+      ...{ shotId, jobId, ...fits },
+      ownSound: ownSound ?? old?.ownSound ?? null,
+    };
+    const next =
+      fieldSound === undefined ? plain : chooseField(shot, plain, fieldSound, sound.music);
     cuts = [
       ...cuts.filter((one) => one.shotId !== shotId || one.jobId !== jobId),
       ...(isPlainCut(next) ? [] : [next]),
@@ -619,6 +719,29 @@ function withTrims(
   }
   return cuts;
 }
+
+/** 唱的台词，整份换掉。这一集没有的那几句不收，不然写错了也不知道。 */
+function lyricsOf(
+  { timeline }: FinalView,
+  given: readonly { lineId: string; start: number; end: number }[],
+): FinalSettings['lyrics'] {
+  const own = new Set(timeline.shots.flatMap(({ lines }) => lines.map(({ lineId }) => lineId)));
+  return given.map(({ lineId, start, end }) => {
+    if (!own.has(lineId)) throw new ApiError(404, 'not_found', `这一集没有这句台词：${lineId}`);
+    if (toMs(end) - toMs(start) < LYRIC_MIN_MS) {
+      throw new ApiError(400, 'invalid_input', `第 ${start} 秒那一句，唱完要在开口之后`);
+    }
+    return { lineId, startMs: toMs(start), endMs: toMs(end) };
+  });
+}
+
+const titlesOf = (
+  given: readonly (Pick<Title, 'kind' | 'text' | 'place'> & { start: number; end: number })[],
+): Title[] =>
+  given.map(({ start, end, ...rest }) => ({
+    ...{ id: crypto.randomUUID(), ...rest },
+    ...{ startMs: toMs(start), endMs: toMs(end) },
+  }));
 
 /**
  * 把插件读来的那一段存进作品，走网页上传的那个接口，所以之后和主人自己上传的没有两样。编号从内容算出来，同一个文件再交
@@ -648,24 +771,12 @@ async function addMusic(
   return call<Music>('POST', `/api/works/${workId}/musics?${query}`, file.content);
 }
 
-/** 从内容算出一个编号，同样的内容总是同一个。写成第 8 版的 UUID，那一版就是留给自己算的。 */
-function idOf(content: string): string {
-  const hex = createHash('sha256').update(content).digest('hex');
-  const parts = [
-    hex.slice(0, 8),
-    hex.slice(8, 12),
-    `8${hex.slice(13, 16)}`,
-    `8${hex.slice(17, 20)}`,
-  ];
-  return [...parts, hex.slice(20, 32)].join('-');
-}
-
 function musicOf(
   { cut: saved, musics }: FinalView,
   given: z.output<typeof musicSchema> | null,
 ): FinalSettings['music'] {
   if (given === null) return null;
-  const { musicId = saved.music?.musicId, file: _, fromSeconds, ...rest } = given;
+  const { musicId = saved.music?.musicId, file: _, fromSeconds, atSeconds, role, ...rest } = given;
   const music = musics.find(({ id }) => id === musicId);
   if (!music) {
     const message =
@@ -680,5 +791,15 @@ function musicOf(
   if (fromMs >= music.durationMs) {
     throw new ApiError(400, 'invalid_input', `这段音乐只有 ${music.durationMs / 1000} 秒`);
   }
-  return { ...DEFAULT_MUSIC, ...saved.music, ...defined(rest), musicId: music.id, fromMs };
+  // 当歌和当背景音乐，平常的音量和渐弱都不一样，换的时候从平常的开始。
+  const wasSong = isSong(saved.music);
+  const song = role === undefined ? wasSong : role === 'song';
+  const atMs = atSeconds === undefined ? saved.music?.atMs : toMs(atSeconds);
+  return {
+    ...(song ? DEFAULT_SONG : DEFAULT_MUSIC),
+    ...(song === wasSong ? saved.music : {}),
+    ...defined(rest),
+    ...{ musicId: music.id, fromMs },
+    ...(atMs ? { atMs } : { atMs: undefined }),
+  };
 }

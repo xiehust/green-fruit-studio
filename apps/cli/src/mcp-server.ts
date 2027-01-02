@@ -23,7 +23,7 @@ const say = (text: string, isError = false): ToolResult => ({
  * 两问已经由 opening 应答，见 mcp.ts。
  *
  * 工具的清单由正在运行的 studio 给，没有在运行时用这一份程序里的，两份平常是同一版。只有启动 studio、和只读主人给的小说
- * 是它自己做的；主人电脑上的音乐也由它读，再和那一步一起交过去。
+ * 是它自己做的；主人电脑上的音乐和视频也由它读，再和那一步一起交过去。
  */
 export async function serveMcp(home: Home, opening: Opening, ended: Promise<void>): Promise<void> {
   const door = new AgentDoor(agentSocketOf(home));
@@ -62,6 +62,11 @@ export async function serveMcp(home: Home, opening: Opening, ended: Promise<void
         return { ...(await runNovelTool(name, input, home.root)) };
       }
       try {
+        if (name === IMPORT) {
+          const call = (own: unknown, file: AgentFile) =>
+            door.call(clientOf(server, context), name, own, file);
+          return { ...(await importVideos(home, input, call)) };
+        }
         const given = await withMusic(home, name, input);
         return { ...(await door.call(clientOf(server, context), name, ...given)) };
       } catch (error) {
@@ -99,6 +104,54 @@ async function withMusic(
   const { readOwnerMusic } = await import('./novel/owner-file.ts');
   const file = await readOwnerMusic(music.file, home.root);
   return [{ ...(input as object), music: { ...music, file: file.name } }, file];
+}
+
+const IMPORT = 'import_videos';
+
+/**
+ * 一次给很多个镜头导入视频：文件大，一个一个地读、一个一个地交，每个都是主人看得到的一步，中间断了，做好的都在。一个不行
+ * 不影响别的，最后合在一起说。
+ */
+async function importVideos(
+  home: Home,
+  input: unknown,
+  call: (input: unknown, file: AgentFile) => Promise<ToolResult>,
+): Promise<ToolResult> {
+  const { videos, ...rest } = (input ?? {}) as { videos?: { shotId?: unknown; file?: unknown }[] };
+  const given = Array.isArray(videos) ? videos : [];
+  if (given.length === 0 || given.some((one) => typeof one?.file !== 'string')) {
+    return say('没有做。videos 要写明每个镜头的 shotId 和 file', true);
+  }
+  const { readOwnerVideo } = await import('./novel/owner-file.ts');
+  const { formatAgentData, readAgentData } = await import('@green-fruit/shared');
+  const results: ToolResult[] = [];
+  for (const [index, { file: path, ...video }] of given.entries()) {
+    try {
+      const file = await readOwnerVideo(path as string, home.root);
+      results.push(await call({ ...rest, videos: [{ ...video, file: file.name }] }, file));
+    } catch (error) {
+      if (!(error instanceof Problem)) throw error;
+      results.push(say(`第 ${index + 1} 个没有导入。${error.message}`, true));
+    }
+  }
+  const failed = results.filter(({ isError }) => isError).length;
+  const next =
+    '请主人在分镜页看一遍，他说用哪几个，再用 choose_candidate 选用；从第几秒开始、放多久用 edit_final。';
+  const sum = `导入了 ${results.length - failed} 个${failed > 0 ? `，${failed} 个没有导成，原因在下面` : ''}。${next}`;
+  // 和别的工具一样，第一段是说明，第二段是作品里的内容，合在一起。
+  const textOf = ({ content: [first] }: ToolResult) => (first?.type === 'text' ? first.text : '');
+  const made = results.flatMap(({ isError, content: [, second] }) =>
+    !isError && second?.type === 'text' ? readAgentData(second.text) : [],
+  );
+  return {
+    isError: failed === results.length,
+    content: [
+      { type: 'text', text: [sum, ...results.map(textOf)].join('\n') },
+      ...(made.length > 0
+        ? [{ type: 'text' as const, text: formatAgentData({ videos: made }) }]
+        : []),
+    ],
+  };
 }
 
 /** 是哪一家的。只用来显示。新的协议每次请求都带着，旧的只在刚连上时说一次。 */

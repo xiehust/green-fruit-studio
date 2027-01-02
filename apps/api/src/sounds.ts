@@ -1,6 +1,7 @@
 import type { Database } from '@green-fruit/db';
 import { isStuck, type NewJob, stallOf } from '@green-fruit/jobs';
 import {
+  IMPORTED_VIDEO,
   isEnglish,
   isSoundStale,
   type SoundInput,
@@ -377,6 +378,14 @@ const isLocked = ({ request }: { request: VideoInput['request'] }) =>
 function whyNotRedo(video: SourceVideo | undefined): Trouble | null {
   const place: BatchPlace = { kind: 'shot', id: null };
   if (!video) return { problem: '还没有视频，先拍好、选用', place };
+  if (video.model === IMPORTED_VIDEO.model) {
+    const problem = '视频是在别处做好、导进来的，只有在 studio 里用自部署 H3 拍的能做';
+    return { problem, place };
+  }
+  if (video.model === IMPORTED_VIDEO.model) {
+    const problem = '视频是在别处做好、导进来的，只有在 studio 里用自部署 H3 拍的能做';
+    return { problem, place };
+  }
   if (!isOfSameKind(video)) {
     const problem = `视频是用“${video.model_label}”拍的，只有自部署 H3 拍的能做`;
     return { problem, place };

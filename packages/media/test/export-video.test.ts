@@ -3,7 +3,14 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { type AspectRatio, type ExportPlan, frameAt, piecesOf } from '@green-fruit/shared';
+import {
+  type AspectRatio,
+  type ExportPlan,
+  frameAt,
+  msOfFrame,
+  piecesOf,
+  titleLevelAt,
+} from '@green-fruit/shared';
 import sharp from 'sharp';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import {
@@ -82,6 +89,7 @@ async function make(name: string, plan: ExportPlan, sources: Record<string, stri
     const files = {
       picture: piece.picture.kind === 'blank' ? null : at(sources[piece.picture.mediaId] ?? ''),
       captions: piece.captions.map(() => ({ path: at('caption.png'), top: 900 })),
+      titles: piece.titles.map(() => ({ path: at('caption.png'), top: 200 })),
       label: null,
     };
     await encodePiece(piece, files, plan, at(path), { signal, threads: 4 });
@@ -112,18 +120,18 @@ test('每一帧都是计划里的那一帧：裁切的地方准，放完停在�
     ],
   };
   const output = await make('frames', plan, { counting: 'counting.mp4' });
-  await requireFrames(output, frameAt(4900));
+  await requireFrames(output, frameAt(4900, 25));
   expect(await inspectAudioVideo(output, 4900)).toMatchObject({ width: 1920, height: 1080 });
 
   const picture = await grays(output, '200:200:800:300');
-  expect(picture).toHaveLength(frameAt(4900));
+  expect(picture).toHaveLength(frameAt(4900, 25));
   /** 从灰度认出是源视频的第几帧。 */
   const sourceFrame = (gray: number) => (gray - 40) / 2;
   for (const [frame, gray] of picture.entries()) {
     const ms = frame * 40;
-    if (frame < frameAt(1700)) {
+    if (frame < frameAt(1700, 25)) {
       expect(Math.abs(sourceFrame(gray) - ((500 + ms) * 24) / 1000), `${frame}`).toBeLessThan(1.3);
-    } else if (frame < frameAt(2700)) expect(gray).toBeLessThan(18);
+    } else if (frame < frameAt(2700, 25)) expect(gray).toBeLessThan(18);
     else {
       const wanted = Math.min(3500 - 42, 2000 + ms - 2700);
       expect(Math.abs(sourceFrame(gray) - (wanted * 24) / 1000), `${frame}`).toBeLessThan(1.3);
@@ -133,7 +141,10 @@ test('每一帧都是计划里的那一帧：裁切的地方准，放完停在�
   const caption = await grays(output, '100:60:900:920');
   const shown = caption.flatMap((gray, frame) => (Math.abs(gray - 63) < 4 ? [frame] : []));
   const range = (from: number, to: number) =>
-    Array.from({ length: frameAt(to) - frameAt(from) }, (_, index) => frameAt(from) + index);
+    Array.from(
+      { length: frameAt(to, 25) - frameAt(from, 25) },
+      (_, index) => frameAt(from, 25) + index,
+    );
   const isAmbiguous = (frame: number) => Math.abs((picture[frame] ?? 0) - 63) < 6;
   expect(shown.filter((frame) => !isAmbiguous(frame))).toEqual(
     [...range(1000, 2000), ...range(3000, 3400)].filter((frame) => !isAmbiguous(frame)),
@@ -463,7 +474,7 @@ test('中断时马上停下；坏的文件说明没有做成', async () => {
   const plan = { ...base, durationMs: 60_000, shots: [shot(0, 60_000, { kind: 'blank' })] };
   const [piece] = piecesOf(plan);
   if (!piece) throw new Error('没有小段');
-  const files = { picture: null, captions: [], label: null };
+  const files = { picture: null, captions: [], titles: [], label: null };
   const own = { signal: stop.signal, threads: 2, onFrame: () => stop.abort(new Error('停')) };
   await expect(encodePiece(piece, files, plan, at('stopped.mp4'), own)).rejects.toThrow();
   await writeFile(at('bad.mp4'), '不是视频');
@@ -494,4 +505,96 @@ test('中断时马上停下；坏的文件说明没有做成', async () => {
   } finally {
     process.env.PATH = PATH;
   }
+});
+
+test('照 24 帧导出 24 帧的视频：裁在哪一帧就从哪一帧开始，中间一帧不重、一帧不少', async () => {
+  await countingVideo('exact.mp4', 4);
+  const video = (from: number, to: number) => ({
+    ...{ kind: 'video' as const, jobId: '', mediaId: 'exact' },
+    ...{ fromMs: msOfFrame(from, 24), toMs: msOfFrame(to, 24) },
+  });
+  // 每一个开头都不在整数毫秒上：第 7、13、31 帧。
+  const cuts: [number, number][] = [
+    [7, 30],
+    [13, 20],
+    [31, 72],
+    [0, 11],
+  ];
+  let passed = 0;
+  const shots = cuts.map(([from, to]) => {
+    const startMs = msOfFrame(passed, 24);
+    passed += to - from;
+    return shot(startMs, msOfFrame(passed, 24), video(from, to));
+  });
+  const plan: ExportPlan = {
+    ...{ ...base, frameRate: 24, durationMs: msOfFrame(passed, 24) },
+    shots,
+  };
+  const output = await make('exact', plan, { exact: 'exact.mp4' });
+  await requireFrames(output, passed);
+  const wanted = cuts.flatMap(([from, to]) =>
+    Array.from({ length: to - from }, (_, index) => from + index),
+  );
+  const shown = (await grays(output, '200:200:800:300')).map((gray) => Math.round((gray - 40) / 2));
+  expect(shown).toEqual(wanted);
+  const { stdout } = await run('ffprobe', [
+    ...['-v', 'error', '-select_streams', 'v', '-show_entries', 'stream=r_frame_rate,nb_frames'],
+    ...['-of', 'csv=p=0', output],
+  ]);
+  expect(stdout.trim()).toBe(`24/1,${passed}`);
+});
+
+test('片名：两头渐变，跨过换镜头的地方不断开，和预览用的同一条线', async () => {
+  const title = {
+    ...{ key: '片名', kind: 'title' as const, place: 'high' as const, lines: ['雨停之前'] },
+    ...{ startMs: 500, endMs: 2500 },
+  };
+  const plan: ExportPlan = {
+    ...{ ...base, frameRate: 24, durationMs: 3000, titles: [title] },
+    shots: [shot(0, 1500, { kind: 'blank' }), shot(1500, 3000, { kind: 'blank' })],
+  };
+  const output = await make('title', plan, {});
+  // make 里叠的是一块红色的，灰度约 63，全黑是 16。
+  const picture = await grays(output, '100:60:900:220');
+  expect(picture).toHaveLength(72);
+  for (const [frame, gray] of picture.entries()) {
+    const wanted = 16 + 47 * titleLevelAt(title, (frame * 1000) / 24);
+    expect(Math.abs(gray - wanted), `第 ${frame} 帧`).toBeLessThan(5);
+  }
+});
+
+test('音乐从成片的中间才开始：之前没有声音，从那一刻起正好是它的那一处', async () => {
+  // 前两秒是 200 赫兹，后面是 800 赫兹。
+  await runFfmpeg(
+    [
+      ...['-f', 'lavfi', '-i', 'sine=frequency=200:sample_rate=48000:duration=2'],
+      ...['-f', 'lavfi', '-i', 'sine=frequency=800:sample_rate=48000:duration=3'],
+      ...['-filter_complex', '[0][1]concat=n=2:v=0:a=1[a]', '-map', '[a]', '-ac', '2'],
+      ...['-map_metadata', '-1', '-fflags', '+bitexact', '-c:a', 'pcm_s16le', '-f', 'wav'],
+    ],
+    at('later.wav'),
+  );
+  const music = {
+    ...{ mediaId: 'later', fromMs: 1000, startMs: 11_500, endMs: 14_000 },
+    levels: [{ atMs: 11_500, level: 1 }],
+  };
+  const plan = { cues: [], music, durationMs: 15_000, frameRate: 24 as const };
+  await mixSound(plan, () => at('later.wav'), at('later.f32'), signal);
+  const bytes = await readFile(at('later.f32'));
+  const samples = new Float32Array(Uint8Array.from(bytes).buffer);
+  expect(samples).toHaveLength(15 * 48_000 * 2);
+  /** 一小段里过了几次零，换成每秒几次。 */
+  const pitch = (fromMs: number) => {
+    let crossed = 0;
+    for (let index = fromMs * 48; index < (fromMs + 250) * 48; index += 1) {
+      if ((samples[index * 2] ?? 0) < 0 !== (samples[index * 2 + 2] ?? 0) < 0) crossed += 1;
+    }
+    return crossed * 2;
+  };
+  expect([0, 11_200, 11_500, 12_200, 12_550, 13_700, 14_100].map(pitch)).toEqual([
+    ...[0, 0].map((one) => one),
+    ...[200, 200].map((one) => expect.closeTo(one, -1)),
+    ...[800, 800].map((one) => expect.closeTo(one, -1)),
+    0,
+  ]);
 });

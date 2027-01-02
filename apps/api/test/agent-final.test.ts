@@ -69,7 +69,7 @@ test('读：还差什么、能裁多少；改：裁切、字幕、音乐，一�
   const seen = await agent.use('read_final', { episodeId: episode.id });
   expect(seen.text).toContain('要告诉主人：1 个镜头还没有选用');
   const [one] = seen.data.shots;
-  expect(one).toMatchObject({ number: shot.number, seconds: 5, head: 0, tail: 0 });
+  expect(one).toMatchObject({ number: shot.number, start: 0, length: 5, head: 0, tail: 0 });
   expect(one.headMax).toBeLessThan(1);
   expect(one.tailMax).toBeGreaterThan(1);
   expect(seen.data).toMatchObject({ version: 1, seconds: 5, labeled: true, music: null });

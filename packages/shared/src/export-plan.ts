@@ -3,7 +3,9 @@ import { type CaptionPlace, type CaptionSize, FRAME_SIZES } from './caption.ts';
 import { clipsOf } from './clips.ts';
 import { type Cue, cuesOf } from './cues.ts';
 import type { FinalCaption, FinalMusic, FinalPlan } from './final-cut.ts';
+import { DEFAULT_FRAME_RATE, type FrameRate, frameAt } from './frames.ts';
 import type { LevelPoint, TimelineShot, TimeSpan } from './timeline.ts';
+import type { FinalTitle } from './titles.ts';
 import type { AspectRatio } from './works.ts';
 
 /*
@@ -12,8 +14,6 @@ import type { AspectRatio } from './works.ts';
  * ExportPlan 只留做视频要用的，和镜头进度之类的无关，所以它没有变，导出来的就还和现在的一样。
  */
 
-export const FRAME_RATE = 25;
-const FRAME_MS = 1000 / FRAME_RATE;
 /** 画面最多用这么多，单位是每秒多少位。平常用不到这么多，只用来估计要多少空间。 */
 export const VIDEO_MAX_BITRATE = 12_000_000;
 export const AUDIO_BITRATE = 192_000;
@@ -42,12 +42,16 @@ export type ExportCue = Omit<Cue, 'instead' | 'lineIds'>;
 
 export interface ExportPlan {
   aspectRatio: AspectRatio;
+  /** 每秒几帧。以前存下的没有写，是 DEFAULT_FRAME_RATE。 */
+  frameRate?: FrameRate;
   durationMs: number;
   shots: ExportShot[];
   cues: ExportCue[];
   captions: FinalCaption[];
   captionStyle: { size: CaptionSize; place: CaptionPlace };
   music: FinalMusic | null;
+  /** 片名和片尾的名单。没有时不写，以前存下的也没有。 */
+  titles?: FinalTitle[];
   brightness: LevelPoint[];
   labeled: boolean;
   /** 只有素材包有。 */
@@ -66,11 +70,20 @@ export interface PackDetails {
   candidates: Record<string, number>;
 }
 
+/** 这一份每秒几帧。 */
+export const planFrameRate = ({ frameRate = DEFAULT_FRAME_RATE }: Pick<ExportPlan, 'frameRate'>) =>
+  frameRate;
+/** 一共多少帧。 */
+export const planFrames = (plan: Pick<ExportPlan, 'frameRate' | 'durationMs'>) =>
+  frameAt(plan.durationMs, planFrameRate(plan));
+
 export function toExportPlan(plan: FinalPlan): ExportPlan {
-  const { timeline, captions, captionStyle, music, brightness, labeled } = plan;
-  const { aspectRatio, durationMs, shots } = timeline;
+  const { timeline, captions, captionStyle, music, titles, brightness, labeled } = plan;
+  const { aspectRatio, frameRate, durationMs, shots } = timeline;
   return {
     ...{ aspectRatio, durationMs, captions, captionStyle, music, brightness, labeled },
+    ...(frameRate === undefined ? {} : { frameRate }),
+    ...(titles.length > 0 ? { titles } : {}),
     cues: cuesOf(shots, clipsOf(shots), timeline.bedPasses).map(
       ({ instead, lineIds, ...cue }) => cue,
     ),
@@ -107,9 +120,6 @@ export const mediaIdsOf = ({ shots, cues, music }: ExportPlan): string[] => [
   ]),
 ];
 
-/** 第几帧。切点都按离整集开头多远来算，所以误差不会越积越多，最多差半帧。 */
-export const frameAt = (atMs: number) => Math.round(atMs / FRAME_MS);
-
 /** 单独编成一小段的一个镜头。帧数都从整集的开头数起，不含 endFrame。 */
 export interface ExportPiece {
   /** 镜头的编号，没有做成时写明是哪一个。 */
@@ -118,20 +128,38 @@ export interface ExportPiece {
   endFrame: number;
   picture: ExportPicture;
   captions: { startFrame: number; endFrame: number; lines: string[] }[];
+  /** 盖在字幕上面的片名和名单。一条可能跨过几个镜头，所以渐变照它自己的起止算。 */
+  titles: { startFrame: number; endFrame: number; title: FinalTitle }[];
 }
 
-/** 一个镜头一小段，首尾相接。太短、一帧都轮不到的不要。 */
-export const piecesOf = ({ shots, captions }: ExportPlan): ExportPiece[] =>
-  shots.flatMap(({ number, startMs, endMs, picture }) => {
-    const [startFrame, endFrame] = [frameAt(startMs), frameAt(endMs)];
-    if (endFrame <= startFrame) return [];
-    const own = captions.flatMap((caption) => {
-      const from = Math.max(startFrame, frameAt(caption.startMs));
-      const to = Math.min(endFrame, frameAt(caption.endMs));
-      return to > from ? [{ startFrame: from, endFrame: to, lines: caption.lines }] : [];
-    });
-    return [{ number, startFrame, endFrame, picture, captions: own }];
+/**
+ * 一个镜头一小段，首尾相接。太短、一帧都轮不到的不要。切点都按离整集开头多远来算，所以误差不会越积越多，最多差半帧。
+ */
+export function piecesOf(plan: ExportPlan): ExportPiece[] {
+  const { shots, captions, titles = [] } = plan;
+  const toFrames = ({ startMs, endMs }: TimeSpan) => ({
+    startFrame: frameAt(startMs, planFrameRate(plan)),
+    endFrame: frameAt(endMs, planFrameRate(plan)),
   });
+  return shots.flatMap(({ number, picture, ...span }) => {
+    const { startFrame, endFrame } = toFrames(span);
+    if (endFrame <= startFrame) return [];
+    const inside = <T extends TimeSpan>(all: readonly T[]) =>
+      all.flatMap((one) => {
+        const whole = toFrames(one);
+        const from = Math.max(startFrame, whole.startFrame);
+        const to = Math.min(endFrame, whole.endFrame);
+        return to > from ? [{ one, startFrame: from, endFrame: to }] : [];
+      });
+    return [
+      {
+        ...{ number, startFrame, endFrame, picture },
+        captions: inside(captions).map(({ one: { lines }, ...frames }) => ({ ...frames, lines })),
+        titles: inside(titles).map(({ one: title, ...frames }) => ({ ...frames, title })),
+      },
+    ];
+  });
+}
 
 /**
  * 做的途中最多要占多少空间：每个镜头的小段、接起来的一份，和没有压缩的声音。素材包还要放原片，originalBytes 是它们
@@ -248,7 +276,11 @@ export function compareExports(before: ExportPlan, now: ExportPlan): string[] {
   if (isShown(before) !== isShown(now) || !same(before.captionStyle, now.captionStyle)) {
     changes.push('字幕的样子变了');
   }
-  if (!same(musicOf(before), musicOf(now))) changes.push('背景音乐变了');
+  if (!same(musicOf(before), musicOf(now))) changes.push('音乐变了');
+  if (!same(before.titles ?? [], now.titles ?? [])) changes.push('片名或片尾的字变了');
+  if (planFrameRate(before) !== planFrameRate(now)) {
+    changes.push(`每秒的帧数从 ${planFrameRate(before)} 变成了 ${planFrameRate(now)}`);
+  }
   if (!same(bedsOf(before), bedsOf(now))) changes.push('环境声变了');
   if (!same(fadesOf(before), fadesOf(now))) changes.push('开头结尾的渐变变了');
   if (before.labeled !== now.labeled) changes.push('“AI 生成”的标识变了');
@@ -261,7 +293,10 @@ const sourceOf = (picture: ExportPicture) =>
   picture.kind === 'blank' ? null : [picture.kind, picture.mediaId];
 /** 音量的折线跟着台词变，台词变了已经说过，所以只看最大有多响。 */
 const musicOf = ({ music }: ExportPlan) =>
-  music && [music.mediaId, music.fromMs, Math.max(...music.levels.map(({ level }) => level))];
+  music && [
+    ...[music.mediaId, music.fromMs, music.startMs],
+    Math.max(...music.levels.map(({ level }) => level)),
+  ];
 /** 有哪几条环境声，最响有多响。 */
 const bedsOf = ({ cues }: ExportPlan) =>
   [
@@ -337,7 +372,7 @@ export interface EpisodeExports {
 }
 
 /** 导出的画面多大，给人看。 */
-export const describeFrame = (aspectRatio: AspectRatio) => {
-  const { width, height } = FRAME_SIZES[aspectRatio];
-  return `${width}×${height}，${FRAME_RATE} 帧`;
+export const describeFrame = (plan: Pick<ExportPlan, 'aspectRatio' | 'frameRate'>) => {
+  const { width, height } = FRAME_SIZES[plan.aspectRatio];
+  return `${width}×${height}，${planFrameRate(plan)} 帧`;
 };

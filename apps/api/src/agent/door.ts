@@ -1,13 +1,15 @@
 import { chmod, lstat, rm } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { Readable } from 'node:stream';
-import { type AgentHello, MUSIC_LIMITS } from '@green-fruit/shared';
+import { type AgentHello, MUSIC_LIMITS, VIDEO_IMPORT_LIMITS } from '@green-fruit/shared';
 import Fastify, { type FastifyBaseLogger } from 'fastify';
 import { z } from 'zod';
 import { ApiError, handleError } from '../errors.ts';
 import type { AgentService } from './service.ts';
 import { describeTools } from './tools/index.ts';
 
+/** 能和一步一起交的文件，最大的是视频。各自的上限由接口再查一遍。 */
+const FILE_MAX_BYTES = Math.max(MUSIC_LIMITS.maxBytes, VIDEO_IMPORT_LIMITS.maxBytes);
 /** 一次最多交这么多，和交拆好的剧本的上限一样。 */
 const BODY_MAX_BYTES = 4_000_000;
 
@@ -78,7 +80,7 @@ export async function openDoor({
    */
   door.addContentTypeParser(
     'application/octet-stream',
-    { bodyLimit: BODY_MAX_BYTES + MUSIC_LIMITS.maxBytes },
+    { bodyLimit: BODY_MAX_BYTES + FILE_MAX_BYTES },
     (_request, body, done) => done(null, body),
   );
   door.post('/tools/:name/file', async (request) => {

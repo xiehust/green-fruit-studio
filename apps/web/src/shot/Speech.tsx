@@ -15,6 +15,7 @@ import { BudgetMissing } from '../BudgetSummary.tsx';
 import { FreshnessNotice } from '../FreshnessNotice.tsx';
 import { useRealModelConfirm } from '../generate/useRealModelConfirm.ts';
 import { JumpButton } from '../JumpButton.tsx';
+import { finalPath } from '../links.ts';
 import { formatPrice, formatYuan } from '../money.ts';
 import { expiredCandidate } from '../NextSteps.tsx';
 import type { Offer } from '../PriceHold.tsx';
@@ -176,7 +177,17 @@ function SpeechButton({
 export function SpeechFooter({ speech }: { speech: Speech }) {
   const { shot, preview } = useShot();
   const jobs = useJobs();
-  const { rows, busy, problem, unconfirmed, lacksBudget } = speech;
+  const { busy, problem, unconfirmed, lacksBudget } = speech;
+  // 唱的声音在歌里，不用配音，也不为它催人填预算。
+  const rows = speech.rows.filter((row) => !row.speech.sung);
+  const sung = speech.rows.length - rows.length;
+  const sungNote = sung > 0 && (
+    <p className="hint">
+      {rows.length === 0 ? '这里的台词都是唱的' : `有 ${sung} 句是唱的`}
+      ，声音在歌里，不用配音。在歌里几时唱，
+      <Link to={finalPath(shot.episode.id)}>去成片页的“音乐”里改</Link>。
+    </p>
+  );
   // 照标准音说的用不上配音，不请他花这份钱。
   const isOpened = preview?.opening?.isUsed === true;
   const isSpoken = preview?.speaking?.isUsed === true || isOpened;
@@ -190,8 +201,10 @@ export function SpeechFooter({ speech }: { speech: Speech }) {
   );
   // 视频没有过期时，过期的配音可以先放着。
   const settled = jobs.candidates.length > 0 && !expiredCandidate(jobs);
+  if (rows.length === 0 && sungNote) return <div className="speech-footer">{sungNote}</div>;
   return (
     <div className="speech-footer">
+      {sungNote}
       {isSpoken && (
         <p className="hint">
           这一段{isOpened && '从开场图开始拍，'}
@@ -267,7 +280,7 @@ export function LineSpeechView({
   const number = all.rows.findIndex((row) => row.line.id === line.id) + 1;
   return (
     <section className="speech-line" aria-label={`第 ${number} 句的配音：${line.text}`}>
-      {speech.problem && (
+      {speech.problem && !speech.sung && (
         <span className="warning-text">
           {speech.problem} <Link to={`/characters/${line.characterId}`}>去{name}的角色页</Link>
         </span>
@@ -399,7 +412,11 @@ function Takes({
           {show(fresh)}
         </Notice>
       )}
-      {current ? show(current) : <span className="muted">还没有配音</span>}
+      {current ? (
+        show(current)
+      ) : (
+        <span className="muted">{speech.sung ? '唱的，不用配音' : '还没有配音'}</span>
+      )}
       <div className="actions">
         {/* 位置固定，有了第一个配音之后，上传的提示和重试还在。 */}
         {current && !current.expired && redo(current.uploaded ? '生成配音' : '重做')}

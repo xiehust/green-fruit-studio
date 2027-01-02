@@ -17,7 +17,7 @@ export {
   takeFrame,
   UnsuitableMediaError,
 } from './audio-video.ts';
-export { drawCaption, drawLabel } from './caption.ts';
+export { drawCaption, drawLabel, drawTitle } from './caption.ts';
 export { EAR_MODELS } from './ear-models.ts';
 export { type Ears, type Heard, type HeardWord, openEars } from './ears.ts';
 export { encodeFrames } from './encode-frames.ts';
@@ -30,6 +30,7 @@ export {
   saveTrack,
 } from './export-video.ts';
 export { cropImage, fitImage, inspectImage, UnsuitableImageError } from './image.ts';
+export { convertVideo, type ImportedInfo } from './import-video.ts';
 export { limitConcurrency } from './limit.ts';
 export { findSpoken, keepOnlyField, prepareBed } from './location-sound.ts';
 export { CueError, MusicError, mixSound } from './mix.ts';

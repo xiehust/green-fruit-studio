@@ -1,8 +1,8 @@
 import {
-  type AspectRatio,
   describeFrame,
   describeGaps,
   type EpisodeExports,
+  type EpisodeTimeline,
   EXPORT_KINDS,
   type ExportKind,
   type FinalExport,
@@ -32,7 +32,8 @@ import { usePolling } from '../usePolling.ts';
 interface Props {
   workId: string;
   episodeId: string;
-  aspectRatio: AspectRatio;
+  /** 画面多大、每秒几帧。 */
+  frame: Pick<EpisodeTimeline, 'aspectRatio' | 'frameRate'>;
   /** 没有裁过的，用来列出还差什么。 */
   shots: readonly TimelineShot[];
   settings: FinalSettings;
@@ -59,7 +60,7 @@ const NAMES: Record<ExportKind, string> = { video: '导出 MP4', pack: '导出�
 function Loaded({
   workId,
   episodeId,
-  aspectRatio,
+  frame,
   shots,
   settings,
   durationMs,
@@ -122,7 +123,7 @@ function Loaded({
     <>
       <div className="inspector-section">
         <p>
-          整集 {clock(durationMs)}，{describeFrame(aspectRatio)}，不花钱。
+          整集 {clock(durationMs)}，{describeFrame(frame)}，不花钱。
         </p>
         <div className="actions">
           <Button

@@ -1,4 +1,5 @@
 import type { Database } from '@green-fruit/db';
+import { IMPORTED_VIDEO } from '@green-fruit/models';
 import { ACTIVE_STATUSES, ATTENTION_STATUSES, type JobStatus } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
 import { isOverdue } from './transitions.ts';
@@ -24,6 +25,8 @@ export async function readPendingVideosOf(
     .select(['provider_status', 'problem', 'confirm_reasons', 'model', 'simulated'])
     .where('segment_id', '=', sql<string>`any(${segmentIds}::uuid[])`)
     .where('kind', '=', 'video')
+    // 导进来的没有花钱，也不会花，看过的报价照样算数。
+    .where('model', '<>', IMPORTED_VIDEO.model)
     .$if(scope === 'real', (query) => query.where('simulated', '=', false))
     .orderBy('id')
     .execute();

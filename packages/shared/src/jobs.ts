@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { SpokenDelivery } from './delivery.ts';
 import type { ImageTarget } from './image-generation.ts';
+import { VIDEO_NAME_MAX_LENGTH } from './media.ts';
 import type { PictureTarget } from './openings.ts';
 import type { ReferenceKind } from './settings.ts';
 import { textSchema } from './text.ts';
@@ -451,6 +452,8 @@ export interface CandidateShot {
 /** 视频候选：一次成功的视频任务。 */
 export interface Candidate extends Freshness {
   jobId: string;
+  /** 在别处做好、导进来的：没有提示词，不花钱，也不会过期。 */
+  imported: { name: string; isOriginal: boolean } | null;
   modelLabel: string;
   mode: VideoMode;
   /** 选用之后还要再生成更清晰的一版时，写明是什么。直接就是成片清晰度时为 null。 */
@@ -486,6 +489,8 @@ export interface RetiredCandidate {
   result: JobResult;
   aspectRatio: AspectRatio;
   modelLabel: string;
+  /** 在别处做好、导进来的。 */
+  isImported: boolean;
   simulated: boolean;
   /** 用自己部署的模型做的，不收钱。 */
   free: boolean;
@@ -518,6 +523,8 @@ export interface Take extends Freshness {
 /** 一句台词的配音情况。 */
 export interface LineSpeech {
   lineId: string;
+  /** 成片里写着是唱的：声音在歌里，不用配音，见 ADR 0038。 */
+  sung: boolean;
   /** 全部候选，新的在前。 */
   takes: Take[];
   selection: Selection | null;
@@ -726,4 +733,22 @@ export interface VendorClue {
   receivedAt: string;
   durationSeconds: number;
   aspectRatio: AspectRatio;
+}
+
+/** 导入一个视频，成为镜头的候选，文件放在请求内容里，见 ADR 0038。 */
+export const videoImportQuerySchema = z.strictObject({
+  requestId: z.uuid(),
+  /** 文件原来的名字，只用来显示。 */
+  name: textSchema().min(1, '文件没有名字').max(VIDEO_NAME_MAX_LENGTH),
+});
+/** 导进来之后是什么样。 */
+export interface ImportedVideo {
+  jobId: string;
+  mediaId: string;
+  durationMs: number;
+  width: number;
+  height: number;
+  frameRate: number;
+  /** 画面原样留下，没有重新编码。 */
+  isOriginal: boolean;
 }

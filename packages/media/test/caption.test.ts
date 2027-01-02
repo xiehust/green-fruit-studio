@@ -1,7 +1,14 @@
 import sharp from 'sharp';
 import { expect, test } from 'vitest';
-import { captionBox, labelBox } from '../../shared/src/index.ts';
-import { drawCaption, drawLabel } from '../src/index.ts';
+import {
+  ASPECT_RATIOS,
+  captionBox,
+  labelBox,
+  TITLE_KINDS,
+  TITLE_PLACES,
+  titleBox,
+} from '../../shared/src/index.ts';
+import { drawCaption, drawLabel, drawTitle } from '../src/index.ts';
 
 /** 白字占的范围，和它有多少像素。 */
 async function lettersIn(png: Buffer) {
@@ -59,4 +66,59 @@ test('“AI 生成”和写好的大小一样', async () => {
   const { width, height } = labelBox('9:16');
   expect([found.width, found.height]).toEqual([width, height]);
   expect(found.count).toBeGreaterThan(200);
+});
+
+/** 每个像素叠在 background 上之后有多亮，和字（最亮的）差多少。 */
+async function contrastOn(png: Buffer, background: string) {
+  const { data, info } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
+  const flat = await sharp(png).flatten({ background }).greyscale().raw().toBuffer();
+  const around: number[] = [];
+  for (let y = 2; y < info.height - 2; y += 1) {
+    for (let x = 2; x < info.width - 2; x += 1) {
+      const at = y * info.width + x;
+      const isLetter = (one: number) =>
+        (data[one * 4] ?? 0) > 200 && (data[one * 4 + 3] ?? 0) > 230;
+      // 字外面三个像素以内的。
+      const isNear = [-3, 3, -3 * info.width, 3 * info.width].some((step) => isLetter(at + step));
+      if (!isLetter(at) && isNear) around.push(flat[at] ?? 0);
+    }
+  }
+  const middle = around.sort((a, b) => a - b)[Math.floor(around.length / 2)] ?? 255;
+  return 250 - middle;
+}
+
+test('片名和名单：横屏竖屏、每个位置都画在画面里面；白的背景上字的四周也压得暗', async () => {
+  for (const aspect of ASPECT_RATIOS) {
+    for (const kind of TITLE_KINDS) {
+      for (const place of TITLE_PLACES) {
+        const lines =
+          kind === 'title' ? ['雨停之前'] : ['作曲、演唱：某某', '出品：示例工作室', '谢谢观看'];
+        const png = await drawTitle(lines, aspect, { kind, place });
+        const found = await lettersIn(png);
+        const box = titleBox(aspect, { kind, place }, lines.length);
+        const name = `${aspect} ${kind} ${place}`;
+        expect([found.width, found.height], name).toEqual([box.width, box.height]);
+        expect(found.left, name).toBeGreaterThan(40);
+        expect(found.right, name).toBeLessThan(box.width - 40);
+        expect(found.top, name).toBeGreaterThan(10);
+        expect(found.bottom, name).toBeLessThan(box.height - 10);
+        if (place === 'left') expect(found.left, name).toBeLessThan(box.width * 0.15);
+        if (place === 'middle' && kind === 'title') {
+          expect(Math.abs((found.left + found.right) / 2 - box.width / 2), name).toBeLessThan(20);
+        }
+      }
+    }
+  }
+  const png = await drawTitle(['雨停之前'], '16:9', { kind: 'title', place: 'middle' });
+  expect(await contrastOn(png, '#ffffff')).toBeGreaterThan(120);
+});
+
+test('片名太长时整块缩小，不画到外面去', async () => {
+  const png = await drawTitle(['很长很长的片名'.repeat(6)], '9:16', {
+    kind: 'title',
+    place: 'low',
+  });
+  const { left, right } = await lettersIn(png);
+  expect(left).toBeGreaterThan(100);
+  expect(right).toBeLessThan(980);
 });

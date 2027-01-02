@@ -4,9 +4,9 @@ import {
   CUE_FADE_MS,
   type ExportCue,
   type ExportPlan,
-  FRAME_RATE,
-  frameAt,
   levelAt,
+  planFrameRate,
+  planFrames,
 } from '@green-fruit/shared';
 import { readSamples } from './audio-video.ts';
 
@@ -40,12 +40,12 @@ export class MusicError extends Error {}
 
 /** 混好的声音写进 output：48000 赫兹、立体声、32 位浮点，没有文件头，长度和画面的帧数正好对上。 */
 export async function mixSound(
-  plan: Pick<ExportPlan, 'cues' | 'music' | 'durationMs'>,
+  plan: Pick<ExportPlan, 'cues' | 'music' | 'durationMs' | 'frameRate'>,
   pathOf: (mediaId: string) => string,
   output: string,
   signal: AbortSignal,
 ): Promise<void> {
-  const total = Math.round((frameAt(plan.durationMs) * RATE) / FRAME_RATE);
+  const total = Math.round((planFrames(plan) * RATE) / planFrameRate(plan));
   const loaded = new Map<string, Float32Array>();
   const file = await open(output, 'w');
   try {
@@ -121,20 +121,22 @@ const LEVEL_STEP = 48;
 async function addMusic(
   chunk: Float32Array,
   from: number,
-  { fromMs, endMs, levels }: NonNullable<ExportPlan['music']>,
+  { fromMs, startMs, endMs, levels }: NonNullable<ExportPlan['music']>,
   path: string,
 ) {
+  const start = samplesIn(startMs);
+  const first = Math.max(from, start);
   const last = Math.min(samplesIn(endMs), from + chunk.length / CHANNELS);
-  if (last <= from) return;
+  if (last <= first) return;
   const frameBytes = CHANNELS * 2;
-  const wanted = (last - from) * frameBytes;
+  const wanted = (last - first) * frameBytes;
   const file = await open(path, 'r');
   try {
-    const position = HEADER_BYTES + (samplesIn(fromMs) + from) * frameBytes;
+    const position = HEADER_BYTES + (samplesIn(fromMs) + first - start) * frameBytes;
     const { buffer, bytesRead } = await file.read(Buffer.alloc(wanted), 0, wanted, position);
     const frames = Math.floor(bytesRead / frameBytes);
     for (let block = 0; block < frames; block += LEVEL_STEP) {
-      const msAt = (index: number) => ((from + index) * 1000) / RATE;
+      const msAt = (index: number) => ((first + index) * 1000) / RATE;
       const [before, after] = [
         levelAt(levels, msAt(block)),
         levelAt(levels, msAt(block + LEVEL_STEP)),
@@ -143,8 +145,9 @@ async function addMusic(
       for (let index = block; index < end; index += 1) {
         const level = before + ((after - before) * (index - block)) / LEVEL_STEP;
         for (let channel = 0; channel < CHANNELS; channel += 1) {
-          const at = index * CHANNELS + channel;
-          chunk[at] = (chunk[at] ?? 0) + (buffer.readInt16LE(at * 2) / 32_768) * level;
+          const value = buffer.readInt16LE((index * CHANNELS + channel) * 2) / 32_768;
+          const at = (first - from + index) * CHANNELS + channel;
+          chunk[at] = (chunk[at] ?? 0) + value * level;
         }
       }
     }

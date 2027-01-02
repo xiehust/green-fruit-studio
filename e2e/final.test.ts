@@ -35,14 +35,14 @@ test('从顶栏进成片：写明还差什么；裁切马上看得到，保存�
   await expect(gaps).toContainText('1 个镜头还没有选用，先用最新的候选：镜头 2');
   await expect(page.getByText('3 个镜头，共 0:11')).toBeVisible();
 
-  // 有台词的只能裁到台词，没有台词的至少留半秒。
+  // 有台词的只能裁到台词，没有台词的至少留半秒。滑块一格是一帧，模拟的视频每秒 24 帧。
   const head = settings(page).getByRole('slider', { name: '开头裁掉' });
-  await expect(head).toHaveAttribute('max', '300');
+  await expect(head).toHaveAttribute('max', '7');
   await track(page).press('ArrowRight');
   await expect(settings(page).getByRole('heading', { name: /^镜头 2/ })).toBeVisible();
-  await expect(head).toHaveAttribute('max', '3500');
-  for (let count = 0; count < 10; count += 1) await head.press('ArrowRight');
-  await expect(settings(page)).toContainText('裁完 3.0 秒，原来 4.0 秒');
+  await expect(head).toHaveAttribute('max', '84');
+  for (let count = 0; count < 24; count += 1) await head.press('ArrowRight');
+  await expect(settings(page)).toContainText('现在放 3 秒，镜头写的是 4.0 秒');
   await expect(page.getByText('3 个镜头，共 0:10')).toBeVisible();
   await expect(settings(page)).toContainText('模拟的视频没有自己的声音');
 
@@ -183,7 +183,7 @@ test('放着时别处改了时长：停下来，换上新的，写明为什么�
   await head.press('ArrowRight');
   await save(page);
   await submitVideo(shotIds[1] ?? '');
-  await expect(settings(page)).toContainText('原来那个开头裁了 0.1 秒', { timeout: 30_000 });
+  await expect(settings(page)).toContainText('原来那个开头裁了 0.04 秒', { timeout: 30_000 });
   await expect(page.getByRole('list', { name: '还差什么' })).toContainText(
     '1 个镜头换了候选，原来裁的没有用上：镜头 2',
   );
@@ -191,7 +191,7 @@ test('放着时别处改了时长：停下来，换上新的，写明为什么�
   await track(page).press('End');
   await preview(page).getByRole('button', { name: '播放', exact: true }).click();
   await head.press('ArrowRight');
-  await expect(settings(page)).toContainText('裁完 3.9 秒');
+  await expect(settings(page)).toContainText('现在放 3.96 秒（95 帧）');
   await expect(preview(page).getByRole('button', { name: '暂停', exact: true })).toBeVisible();
 });
 
@@ -215,7 +215,7 @@ test('上传音乐：马上用上，从选的地方开始放，和配音一起�
   await expect(settings(page)).toContainText('一直放到结尾');
   const from = settings(page).getByRole('slider', { name: '从音乐的哪里开始' });
   for (let count = 0; count < 20; count += 1) await from.press('ArrowRight');
-  await expect(preview(page).getByTitle('背景音乐')).toBeVisible();
+  await expect(preview(page).getByTitle('音乐')).toBeVisible();
 
   await preview(page).getByRole('button', { name: '播放', exact: true }).click();
   await expect(preview(page).locator('.preview-time b')).toHaveText('0:04', { timeout: 15_000 });
