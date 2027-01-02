@@ -2,6 +2,7 @@ import {
   AUTH_METHOD_LABELS,
   isSelfHosted,
   type ModelSettings,
+  type MusicMakes,
   needsKey,
   PICTURE_PURPOSES,
   PROTOCOL_LABELS,
@@ -51,6 +52,8 @@ const SERVED: Record<SelfHostedProtocol, string> = {
   self_hosted_magi: '有没有 MAGI-2',
   self_hosted_h3: '是 FastH3（草稿）还是原版 H3（定稿）',
   self_hosted_h3_image: '有没有 H3-Image',
+  self_hosted_yue2: '是不是 YuE2、会不会对歌词',
+  self_hosted_stable_audio: '是不是 Stable Audio 3',
 };
 
 interface Props {
@@ -115,7 +118,8 @@ export function ProviderSection({ kind, provider, settings, refresh, open, searc
     const isVideo = what.label === '供应商' && kind === 'video';
     const isMinimax = what.label === '供应商' && provider.protocol === 'minimax';
     const isOwnImage = what.label === '供应商' && provider.protocol === 'self_hosted_h3_image';
-    if (disable && (uses || isVideo || isMinimax || isOwnImage)) {
+    const isMusic = what.label === '供应商' && kind === 'music';
+    if (disable && (uses || isVideo || isMinimax || isOwnImage || isMusic)) {
       const confirmed = await confirm({
         title: `停用${what.label}“${what.name}”？`,
         body: [
@@ -124,6 +128,7 @@ export function ProviderSection({ kind, provider, settings, refresh, open, searc
             '单独选了它的镜头也不能再生成。还在排队、没有发给供应商的视频会马上结束，不花钱；已经提交的照常查询和下载。',
           isMinimax && '还在排队、没有发给供应商的配音和图会马上结束，不花钱。做好的照样能用。',
           isOwnImage && '还在排队、没有交给机器的图会马上结束。画好的照样能用。',
+          isMusic && '还在排队、没有交给机器的会马上结束。做好的照样能用。',
         ]
           .filter(Boolean)
           .join(''),
@@ -340,6 +345,7 @@ export function ProviderSection({ kind, provider, settings, refresh, open, searc
       )}
       {kind === 'image' && <ImageModels provider={provider} settings={settings} />}
       {kind === 'video' && <VideoModels provider={provider} settings={settings} />}
+      {kind === 'music' && <MusicModels provider={provider} settings={settings} />}
       {kind === 'speech' && <SpeechModels provider={provider} settings={settings} />}
     </section>
   );
@@ -462,6 +468,40 @@ function ImageModels({ provider, settings }: { provider: Provider; settings: Mod
     </section>
   );
 }
+
+/** 做音乐的一种接口只有一个模型。 */
+function MusicModels({ provider, settings }: { provider: Provider; settings: ModelSettings }) {
+  const models = settings.musicModels.filter(({ protocol }) => protocol === provider.protocol);
+  return (
+    <section className="models-part" aria-label={`${provider.name} 的音乐模型`}>
+      <PanelHeader heading="h4" title="音乐模型" />
+      <table className="table models-table">
+        <thead>
+          <tr>
+            <th>模型</th>
+            <th>做什么</th>
+            <th>怎么算的</th>
+          </tr>
+        </thead>
+        <tbody>
+          {models.map((model) => (
+            <tr key={model.id}>
+              <td>
+                <strong>{model.label}</strong>
+              </td>
+              <td>{MUSIC_NOTES[model.makes]}</td>
+              <td className="muted">{model.priceNote}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+const MUSIC_NOTES: Record<MusicMakes, string> = {
+  song: '带人声的歌；给歌对歌词、分人声',
+  score: '没有人声的配乐，5 到 380 秒',
+};
 
 /** 配音的模型也是固定的，用哪个声音在角色的页面选。 */
 function SpeechModels({ provider, settings }: { provider: Provider; settings: ModelSettings }) {

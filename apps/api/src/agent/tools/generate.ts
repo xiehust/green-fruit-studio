@@ -185,7 +185,7 @@ export const generateTools: Tool[] = [
     name: 'generate',
     title: '提交生成',
     description:
-      '提交配音、视频和图片，参数和 quote 时一样，先看过报价再用。全部不收费的（模拟的、用主人自己机器的）直接提交，不用预算、额度和批准。有一个收费的，整份都照收费的来：主人给过额度、够付整笔的，直接从额度里花，回答写还剩多少；不然变成“等主人批准”：什么都没有提交，把网址和金额原样告诉主人，等他在网页上点。收费的尽量一次提全，不收费的分开提。',
+      '提交配音、视频和图片，参数和 quote 一样，先看过报价再用。全部不收费的（模拟的、用主人自己机器的）直接提交。有一个收费的，整份都照收费的来：主人给过额度、够付整笔的，直接从额度里花，回答写还剩多少；不然变成“等主人批准”：什么都没有提交，把网址和金额原样告诉主人，等他在网页上点。收费的尽量一次提全，不收费的分开提。',
     input: z.strictObject(sameFields),
     // 每一项怎样填，quote 里写过了。
     shown: { scope: SHOWN_SCOPE, images: { type: 'array', items: { type: 'object' } } },
@@ -297,7 +297,7 @@ export const generateTools: Tool[] = [
     name: 'check_approval',
     title: '看主人批准了没有',
     description:
-      '看一份“等主人批准”的结果。waitSeconds 填要等几秒，最多 50，有结果就马上回来。主人还没有批准时，结束这一轮等他说话，不要一直反复问。',
+      '看一份“等主人批准”的结果。waitSeconds 最多 50，有结果就马上回来。主人还没有批准时，结束这一轮等他说话，不要一直反复问。',
     input: z.strictObject({ approvalId: z.uuid(), waitSeconds: waitSchema }),
     run: async ({ call }, { approvalId, waitSeconds }) => {
       const deadline = Date.now() + waitSeconds * 1000;
@@ -335,7 +335,7 @@ export const generateTools: Tool[] = [
     name: 'check_jobs',
     title: '看进度，等结果',
     description:
-      '看生成做到哪里。填 batchId（generate 或 check_approval 返回的）、jobIds，或者 workId 看整部作品最近的。waitSeconds 填要等几秒，最多 50，有结果就马上回来；还没有好的，告诉主人在等什么，不要一直反复问。',
+      '看生成做到哪里。填 batchId（generate 或 check_approval 返回的）、jobIds，或者 workId 看整部作品最近的。waitSeconds 最多 50，有结果就马上回来；还没有好的，告诉主人在等什么，不要一直反复问。',
     input: z.strictObject({
       batchId: z.uuid().optional(),
       jobIds: z.array(z.uuid()).max(20).optional(),

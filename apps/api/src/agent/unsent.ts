@@ -49,13 +49,13 @@ export async function cancelUnsent(
   const isShot = ({ kind }: (typeof rows)[number]) =>
     kind === 'video' || kind === 'speech' || kind === 'sound';
   const shots = rows.filter(isShot).map(({ id }) => id);
-  // 图片一个一个来：以前太忙被拒绝过的可能已经扣费，取消之后仍要占着。
+  // 图片和音乐一个一个来：以前太忙被拒绝过的可能已经扣费，取消之后仍要占着。
   const images = rows.filter((row) => !isShot(row));
   await transitions.cancelMany(db, shots, userId);
   for (const { id } of images) {
     const isDone =
       (await transitions.cancelQueued(db, id, userId)) ||
-      (await transitions.cancelSendingImage(db, id, userId));
+      (await transitions.cancelSending(db, id, userId));
     // 两步中间刚好没有交成、又回到了排队。
     if (!isDone) await transitions.cancelQueued(db, id, userId);
   }

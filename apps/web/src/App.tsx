@@ -24,6 +24,7 @@ import {
   HomePage,
   MembersPage,
   ModelsPage,
+  MusicPage,
   NewSettingPage,
   NewWorkPage,
   preloadPages,
@@ -163,6 +164,7 @@ function Frame({ onSignOut }: { onSignOut: () => void }) {
                 <Route path="/works/:id/script/compare" element={<RescriptPage />} />
                 <Route path="/works/:id/settings" element={<SettingsPage />} />
                 <Route path="/works/:id/episodes" element={<EpisodesPage />} />
+                <Route path="/works/:id/music" element={<MusicPage />} />
                 <Route path="/works/:id/jobs" element={<WorkJobsPage />} />
                 <Route path="/episodes/:id" element={<CanvasPage />} />
                 <Route path="/episodes/:id/final" element={<FinalPage />} />

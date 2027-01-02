@@ -16,20 +16,23 @@ mountpoint $D || exit 1
 say DISK
 mkdir -p $D/env $D/models
 aws configure set default.s3.preferred_transfer_client crt
-aws s3 cp --only-show-errors s3://@BUCKET@/boot/server.py $D/server.py || exit 1
+for one in server.py score.py ears.py listen.py; do aws s3 cp --only-show-errors s3://@BUCKET@/boot/$one $D/$one || exit 1; done
 (set -o pipefail; aws s3 cp --only-show-errors s3://@BUCKET@/@ENV@ - | zstd -dc | tar -C $D/env -xf -) & env=$!
+# Listening is an extra: without it the machine still sings
+listen=; pack="@LISTEN@"; [ -z "$pack" ] || { mkdir -p $D/listen; (set -o pipefail; aws s3 cp --only-show-errors "s3://@BUCKET@/$pack" - | zstd -dc | tar -C $D/listen -xf - || rm -rf $D/listen) & listen=$!; }
 aws s3 cp --only-show-errors --recursive s3://@BUCKET@/@MODELS@/ $D/models/ || exit 1
 say MODEL
 wait $env || exit 1
+[ -z "$listen" ] || wait $listen || true
 say ENVIRONMENT
-chmod -R go+rX $D/env $D/models $D/server.py
+chmod -R go+rX $D/env $D/models $D/*.py; [ ! -d $D/listen ] || chmod -R go+rX $D/listen
 # the server runs without root, so make the card's device files for it
 nvidia-modprobe -u -c 0; nvidia-smi || exit 1
 # Its own user without rights, nothing writable but a private /tmp, and no network beyond this machine
 systemd-run --unit yue2 -p DynamicUser=yes -p IPAddressDeny=any -p IPAddressAllow=localhost -p Restart=on-failure \
   -p StandardOutput=append:/var/log/yue2-server.log -p StandardError=append:/var/log/yue2-server.log \
   -E HOME=/tmp -E HF_HUB_OFFLINE=1 -E PYTHONUNBUFFERED=1 \
-  $D/env/bin/python3.12 $D/server.py $D/models --port 8004 || exit 1
+  $D/env/bin/python3.12 $D/server.py $D/models --port 8004 --ears $D/listen || exit 1
 for _ in $(seq 150); do
   if curl -fsS http://127.0.0.1:8004/health; then echo; say HEALTHY; ok=1; exit 0; fi
   sleep 2

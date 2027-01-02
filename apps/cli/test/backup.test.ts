@@ -153,13 +153,18 @@ test('备份之后交过供应商的算哪些：没有交上去的、太忙停�
 });
 
 test('恢复之前的说明：自己部署的和要花钱的分开写，不叫人去控制台核对', ({ expect }) => {
-  const none = { unknown: 0, onOwnMachine: 0, failed: 0, retried: 0 };
+  const none = { unknown: 0, onOwnMachine: 0, failed: 0, music: 0, retried: 0 };
   const own = describeSettled({ ...none, onOwnMachine: 2 }).join();
   expect(own).toContain('备份里有 2 个任务还没有交给自己部署的机器');
   expect(own).not.toMatch(/控制台|供应商|预算/);
   const both = describeSettled({ ...none, unknown: 1, onOwnMachine: 2 });
   expect(both[0]).toContain('有 1 个真实任务还没有交给供应商');
   expect(both.at(-1)).toContain('有 2 个任务还没有交给自己部署的机器');
+
+  // 歌和配乐不收钱，也不是拆剧本，单独说。
+  const songs = describeSettled({ ...none, music: 3 }).join();
+  expect(songs).toMatch(/有 3 首歌、配乐.*没有成功.*不收钱/);
+  expect(songs).not.toMatch(/拆剧本|花费|预算|控制台/);
 
   expect(describeLater({ count: 0, cents: 0, free: 0 })).toBe('备份之后没有提交过要花真钱的任务');
   expect(describeLater({ count: 0, cents: 0, free: 3 })).toMatch(

@@ -15,6 +15,7 @@ import {
 import {
   ACTIVE_STATUSES,
   agentName,
+  isMusicJob,
   type Job,
   type JobKind,
   type JobResult,
@@ -223,7 +224,12 @@ const canCancel = (row: Selectable<Database['jobs']>) =>
   row.status === 'queued' ||
   (row.status === 'submitted' &&
     row.cancel_requested_at === null &&
-    videoModelOf(row)?.canCancel === true);
+    videoModelOf(row)?.canCancel === true) ||
+  // 自己的机器做一首要几分钟，没有编号，也不收钱：不想等了随时能不要。
+  (row.status === 'submitting' &&
+    row.cancel_requested_at === null &&
+    isMusicJob(row.kind) &&
+    isFreeJob(row));
 
 function shotNumbersOf({ kind, input, shot_number }: Selectable<Database['jobs']>): number[] {
   if (kind === 'video') return (input as VideoInput).snapshot.shots.map(({ number }) => number);
@@ -232,7 +238,8 @@ function shotNumbersOf({ kind, input, shot_number }: Selectable<Database['jobs']
 
 function textOf({ kind, input }: { kind: Job['kind']; input: object }): string {
   if (kind === 'speech' || kind === 'voice_sample') return (input as SpeechInput).text;
-  if (kind === 'breakdown' || kind === 'image' || kind === 'image_prompt' || kind === 'sound') {
+  const hasTitle = kind === 'breakdown' || kind === 'image' || kind === 'image_prompt';
+  if (hasTitle || kind === 'sound' || isMusicJob(kind)) {
     return (input as Pick<BreakdownInput, 'title'>).title;
   }
   return '';

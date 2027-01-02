@@ -13,6 +13,7 @@ import { type VideoInput, withSeed } from '@green-fruit/models';
 import { accountOf, type ModelRuntime } from '@green-fruit/models/sand-ai';
 import { listSimulatedVideos } from '@green-fruit/models/simulated';
 import {
+  isMusicJob,
   type Job,
   receivedDecisionSchema,
   resolutionSchema,
@@ -165,6 +166,9 @@ export function jobRoutes(
     return findJob(db, idParamsSchema.parse(request.params).id);
   });
 
+  /** 记下的时候刚好试完、回到排队的，再取消一次。 */
+  const cancelSendingMusic = async (id: string, userId: string) =>
+    (await transitions.cancelSending(db, id, userId)) || transitions.cancelQueued(db, id, userId);
   app.post('/api/jobs/:id/cancel', async (request): Promise<Job> => {
     const job = await findJob(db, idParamsSchema.parse(request.params).id);
     await requireApproved(db, request.agent, { ids: [job.id] });
@@ -177,6 +181,8 @@ export function jobRoutes(
       job.status === 'cancelled' ||
       job.cancelRequested ||
       (await transitions.cancelQueued(db, job.id, userId)) ||
+      // 机器没开时隔一会儿试一次，正好在试的时候点了取消：先记下，没有交成就不做了。
+      (isMusicJob(job.kind) && (await cancelSendingMusic(job.id, userId))) ||
       (await transitions.requestCancel(db, job.id, userId));
     const latest = await findJob(db, job.id);
     // 只有还在排队的能取消。正在提交时不行，因为不知道供应商收到没有。

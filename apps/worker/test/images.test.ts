@@ -228,7 +228,7 @@ test('恢复备份之后：还没有交上去的真实任务都不自动再交�
   const breakdown = (await script.readEpisode(episodes[0]?.id ?? '')).jobs[0];
 
   const takenAt = '2026-12-29 15:30';
-  const none = { unknown: 0, onOwnMachine: 0, failed: 0, retried: 0 };
+  const none = { unknown: 0, onOwnMachine: 0, failed: 0, music: 0, retried: 0 };
   const first = await transitions.settleRestored(studio.db, takenAt);
   expect(first).toEqual({ ...none, unknown: 1, failed: 1 });
   // 再做一遍也不变。

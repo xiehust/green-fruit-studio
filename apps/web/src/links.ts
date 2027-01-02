@@ -1,12 +1,13 @@
-import type {
-  AgentTarget,
-  BatchReason,
-  HomeTodo,
-  Job,
-  RecordsPlace,
-  Reference,
-  ShotProgress,
-  WorkPosition,
+import {
+  type AgentTarget,
+  type BatchReason,
+  type HomeTodo,
+  isMusicJob,
+  type Job,
+  type RecordsPlace,
+  type Reference,
+  type ShotProgress,
+  type WorkPosition,
 } from '@green-fruit/shared';
 import type { ModelKind } from './models/kinds.ts';
 
@@ -16,6 +17,9 @@ export const canvasPath = (episodeId: string, shotId?: string) =>
 
 /** 一集的成片页。 */
 export const finalPath = (episodeId: string) => `/episodes/${episodeId}/final`;
+
+/** 一部作品的音乐：出歌、出配乐、选用和上传。 */
+export const musicPath = (workId: string) => `/works/${workId}/music`;
 
 /** 一个镜头的分镜页。 */
 export const shotPagePath = (shotId: string) => `/shots/${shotId}`;
@@ -76,12 +80,15 @@ export function jobPath(
     kind,
   }: Pick<Job, 'id' | 'shotId' | 'reference'> & { kind?: Job['kind'] },
 ): string {
-  const page = shotId
-    ? `/shots/${shotId}`
-    : // 地点页上只有出图的记录，环境声的在作品的生成记录里。
-      reference && kind !== 'sound'
-      ? referencePath(reference)
-      : `/works/${workId}/jobs`;
+  const page =
+    kind && isMusicJob(kind) && kind !== 'song_parts'
+      ? musicPath(workId)
+      : shotId
+        ? `/shots/${shotId}`
+        : // 地点页上只有出图的记录，环境声的在作品的生成记录里。
+          reference && kind !== 'sound'
+          ? referencePath(reference)
+          : `/works/${workId}/jobs`;
   return `${page}#job-${id}`;
 }
 
@@ -186,6 +193,8 @@ export function agentPath(target: AgentTarget): string {
       return oldStagePath(target.id);
     case 'final':
       return finalPath(target.episodeId);
+    case 'music':
+      return musicPath(target.workId);
     case 'jobs':
       return `/works/${target.workId}/jobs`;
     case 'approval':

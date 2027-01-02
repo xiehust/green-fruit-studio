@@ -478,6 +478,17 @@ export async function convertRecording(path: string, output: string): Promise<Re
 export const convertMusic = (path: string, output: string): Promise<AudioVideoInfo> =>
   convertUpload(path, output, MUSIC);
 
+/** 存好的一段音乐压成 FLAC，声音一点不变，只小一半左右。经过隧道传给自己的机器时用。 */
+export const toFlac = (path: string, output: string, signal?: AbortSignal): Promise<void> =>
+  runFfmpeg(
+    [
+      ...['-protocol_whitelist', 'file', '-i', path, '-map', '0:a:0', '-map_metadata', '-1'],
+      ...['-c:a', 'flac', '-f', 'flac'],
+    ],
+    output,
+    signal,
+  );
+
 /**
  * 把人上传的声音转成一段干净的 WAV：只取声音，去掉封面、位置等附带信息。返回转好之后的真实时长。
  * 转换时从头到尾解码一遍，不完整的不收。

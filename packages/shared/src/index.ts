@@ -30,6 +30,7 @@ export * from './jobs.ts';
 export { levelAt } from './level.ts';
 export { isSong, LYRIC_MIN_MS, type Lyric } from './lyrics.ts';
 export * from './media.ts';
+export * from './music.ts';
 export * from './openings.ts';
 export * from './pack.ts';
 export * from './previz.ts';

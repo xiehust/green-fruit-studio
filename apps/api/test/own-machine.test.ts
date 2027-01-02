@@ -1,5 +1,11 @@
 import { type AgentSource, findPaid, readPaid, submitJobs, transitions } from '@green-fruit/jobs';
-import { findVideoModel, IMAGE_MODELS, VIDEO_MODELS, type VideoInput } from '@green-fruit/models';
+import {
+  findVideoModel,
+  IMAGE_MODELS,
+  MUSIC_MODELS,
+  VIDEO_MODELS,
+  type VideoInput,
+} from '@green-fruit/models';
 import { modelRuntimeFromEnv } from '@green-fruit/models/sand-ai';
 import {
   type AgentOverview,
@@ -413,6 +419,7 @@ test('数据库和程序认得一样严：每种任务、每个模型、每种�
       ...IMAGE_MODELS.flatMap(({ operations }) =>
         Object.values(operations).flatMap((endpoint) => endpoint?.model ?? []),
       ),
+      ...MUSIC_MODELS.map(({ model }) => model),
       ...['speech-2.8-hd', 'fake-model', 'self-hosted-magi-2-pro'],
     ]),
   ];
@@ -442,8 +449,8 @@ test('数据库和程序认得一样严：每种任务、每个模型、每种�
   const byProgram = all.filter((one) => !paid.has(one)).map(nameOf);
   const byDatabase = all.filter((_, index) => rows[index]?.own).map(nameOf);
   expect(byDatabase).toEqual(byProgram);
-  // 三个视频模型各能拍和做声音，一个图片模型。
-  expect(byProgram).toHaveLength(7);
+  // 三个视频模型各能拍和做声音，一个图片模型；一个出歌、也对歌词，一个出配乐。
+  expect(byProgram).toHaveLength(10);
   // 写着用哪个语言模型的，别的都对得上也不算。
   const text = await studio.pool.query(
     `select is_on_own_machine('video', $1, gen_random_uuid(), id, 0) as own from providers

@@ -127,6 +127,11 @@ export const AGENT_ROUTES: ReadonlyMap<string, Guard> = new Map([
 
   // 视频只能来自插件读的那一个文件，见 tools/videos.ts。不花钱，只是多一个候选。
   ['POST /api/shots/:id/videos', ANY],
+  // 出歌和配乐经过 submitJobs，收费的在那里拒绝；选用、对歌词要主人说过，由工具查。
+  ['GET /api/works/:id/music', ANY],
+  ['POST /api/works/:id/music/pieces', ANY],
+  ['POST /api/works/:id/music/choices', ANY],
+  ['POST /api/musics/:id/parts', ANY],
 
   // 音乐只能来自插件读的那一个文件，见 tools/final.ts。导出不花钱。删除音乐，取消、删掉和下载导出的，都由主人在网页上做。
   ['POST /api/works/:id/musics', ANY],

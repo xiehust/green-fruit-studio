@@ -171,7 +171,7 @@ export async function prepareIncoming(
           const agent = settle ? await describeAgentMoney(db, '恢复时') : [];
           const settled = settle
             ? await transitions.settleRestored(db, describeTime(record.takenAt))
-            : { unknown: 0, onOwnMachine: 0, failed: 0, retried: 0 };
+            : { unknown: 0, onOwnMachine: 0, failed: 0, music: 0, retried: 0 };
           return {
             jobs,
             settled,
@@ -355,6 +355,7 @@ export function describeSettled({
   unknown,
   onOwnMachine,
   failed,
+  music,
   retried,
 }: transitions.Settled): string[] {
   return [
@@ -372,6 +373,11 @@ export function describeSettled({
     ...(failed > 0
       ? [
           `还有 ${failed} 个在排队的拆剧本、整理提示词或等着它的出图，改成“没有成功”，花费先按预计的记，可以重新来一次`,
+        ]
+      : []),
+    ...(music > 0
+      ? [
+          `备份里有 ${music} 首歌、配乐或者对歌词的还没有交给自己部署的机器，改成“没有成功”。它们不收钱，要的话在“音乐”页再来一次`,
         ]
       : []),
     ...(retried > 0

@@ -2,6 +2,7 @@ import {
   isPaidModel,
   isPicturePurpose,
   type ModelSettings,
+  type MusicMakes,
   type PicturePurpose,
   type Provider,
   PURPOSE_LABELS,
@@ -16,6 +17,8 @@ import {
   type LucideIcon,
   MapPin,
   Mic,
+  MicVocal,
+  Music,
   Plus,
   UserRound,
   Video,
@@ -59,18 +62,22 @@ export function PurposeCards({ kind, settings, onChanged }: CardProps & { kind: 
   const purposes = settings.purposes.filter(
     ({ purpose }) => isPicturePurpose(purpose) === (kind === 'image'),
   );
+  /** 没有要选的，只说现在能不能用。 */
+  const isFixed = kind === 'speech' || kind === 'music';
   return (
     <section className="purposes" aria-labelledby="purposes-title">
       <header className="section-title">
-        <h2 id="purposes-title">{kind === 'speech' ? '现在怎样' : '每个用途用哪个模型'}</h2>
-        {kind !== 'speech' && (
+        <h2 id="purposes-title">{isFixed ? '现在怎样' : '每个用途用哪个模型'}</h2>
+        {!isFixed && (
           <span className="muted">
             {kind === 'video' ? '选了马上生效' : '选了马上生效，不影响已经做好的'}
           </span>
         )}
       </header>
       <div className="purpose-cards">
-        {kind === 'speech' ? (
+        {kind === 'music' ? (
+          <MusicCards settings={settings} />
+        ) : kind === 'speech' ? (
           <SpeechCard settings={settings} />
         ) : kind === 'video' ? (
           <VideoCard settings={settings} onChanged={onChanged} />
@@ -415,6 +422,49 @@ function PictureCard({
       )}
     </Card>
   );
+}
+
+const MUSIC_CARDS: Record<MusicMakes, { title: string; what: string; icon: LucideIcon }> = {
+  song: {
+    title: '出歌',
+    what: '照写好的歌词和风格出带人声的歌，一次几首，听过选一首。给上传的歌对歌词、分人声也用它。',
+    icon: MicVocal,
+  },
+  score: {
+    title: '出配乐',
+    what: '照描述和秒数出没有人声的配乐，垫在台词下面。',
+    icon: Music,
+  },
+};
+
+/** 歌和配乐各一台机器。没有模拟的：没有填地址，就还不能做。 */
+function MusicCards({ settings }: { settings: ModelSettings }) {
+  return settings.musicModels.map(({ id, makes, label, problem, protocol }) => {
+    const provider = settings.providers.find((one) => one.protocol === protocol);
+    return (
+      <Card
+        key={id}
+        {...MUSIC_CARDS[makes]}
+        state={problem === null ? { text: '已填地址' } : provider ? UNUSABLE : { text: '还没有' }}
+        busy={false}
+        problem=""
+      >
+        {!provider && (
+          <div className="actions">
+            <ButtonLink to={`/models/music/new/${protocol}`} size="small" icon={Plus}>
+              填 {label} 的地址
+            </ButtonLink>
+          </div>
+        )}
+        {provider && problem && <p className="hint warning-text">{problem}</p>}
+        {provider && !problem && (
+          <p className="hint">
+            {provider.name}。{FREE_NOTE}。机器平常关着也不要紧，用的时候开。
+          </p>
+        )}
+      </Card>
+    );
+  });
 }
 
 /** 已有的作品最多直接列这么多部，其余的收起来。 */

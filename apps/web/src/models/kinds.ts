@@ -1,4 +1,5 @@
 import {
+  isMusicProtocol,
   isPicturePurpose,
   isVideoProtocol,
   type ModelSettings,
@@ -15,13 +16,14 @@ import {
  * 模型的类别，也是模型页的几个标签和地址。要加一类：在这里加上，写明哪些供应商能提供，
  * 再给 PurposeCards 和 ProviderSection 加上它的卡片和表格。
  */
-export const MODEL_KINDS = ['text', 'image', 'video', 'speech'] as const;
+export const MODEL_KINDS = ['text', 'image', 'video', 'speech', 'music'] as const;
 export type ModelKind = (typeof MODEL_KINDS)[number];
 export const KIND_LABELS: Record<ModelKind, string> = {
   text: '语言',
   image: '图片',
   video: '视频',
   speech: '配音',
+  music: '音乐',
 };
 export const isModelKind = (value: string | undefined): value is ModelKind =>
   (MODEL_KINDS as readonly (string | undefined)[]).includes(value);
@@ -35,6 +37,7 @@ export function kindsOf(protocol: Protocol, { imageModels }: ImageModels): Model
     image: imageModels.some((model) => model.protocol === protocol),
     video: isVideoProtocol(protocol),
     speech: protocol === 'minimax',
+    music: isMusicProtocol(protocol),
   };
   return MODEL_KINDS.filter((kind) => offers[kind]);
 }
@@ -80,6 +83,9 @@ export function troubleIn(settings: ModelSettings, kind: ModelKind): Trouble {
     const provider = speechProvider(settings);
     return !provider ? 'simulated' : isSpeechBroken(provider) ? 'broken' : null;
   }
+  if (kind === 'music') {
+    return musicProviders(settings).some(({ disabledAt }) => disabledAt) ? 'broken' : null;
+  }
   const model = defaultVideoModel(settings);
   const all =
     kind === 'video'
@@ -95,6 +101,10 @@ export const speechProvider = ({ providers }: Pick<ModelSettings, 'providers'>) 
   providers.find(({ protocol }) => protocol === 'minimax');
 export const isSpeechBroken = ({ disabledAt, key }: Provider) =>
   disabledAt !== null || key?.usable !== true;
+
+/** 做音乐的机器，歌和配乐各最多一台。没有模拟的：没有填地址就是还没有。 */
+export const musicProviders = ({ providers }: Pick<ModelSettings, 'providers'>) =>
+  providers.filter(({ protocol }) => isMusicProtocol(protocol));
 
 export const defaultVideoModel = ({ videoModels, videoDefault }: ModelSettings) =>
   videoModels.find(({ id }) => id === videoDefault.videoModel);
