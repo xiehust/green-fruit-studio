@@ -132,7 +132,7 @@ export class PreviewPlayer {
           (slot) => {
             if (slot === this.#awaited) this.#beginPatience();
           },
-          isExact,
+          { isExact, aspectRatio: timeline.aspectRatio },
         ),
     );
     host.replaceChildren(...this.#slots.map((slot) => slot.root));

@@ -389,22 +389,23 @@ async function isQuiet(path: string): Promise<boolean> {
 /** 比这矮的，没有写明颜色时当作标清。 */
 const HD_HEIGHT = 720;
 
-/** 视频的画面：有多长，和颜色是不是照标清的算法存的。长度不知道时为 null。 */
+/** 视频的画面：有多大、多长，和颜色是不是照标清的算法存的。长度不知道时为 null，大小不知道时为 0。 */
 export async function probePicture(
   path: string,
-): Promise<{ durationMs: number | null; usesOldColors: boolean }> {
+): Promise<{ width: number; height: number; durationMs: number | null; usesOldColors: boolean }> {
   const output = await run('ffprobe', [
     ...['-v', 'error', '-protocol_whitelist', 'file', '-select_streams', 'v:0'],
-    ...['-show_entries', 'stream=color_space,height,duration', '-of', 'json', '-i', path],
+    ...['-show_entries', 'stream=color_space,width,height,duration', '-of', 'json', '-i', path],
   ]);
   const { streams = [] } = JSON.parse(output) as {
-    streams?: { color_space?: string; height?: number; duration?: string }[];
+    streams?: { color_space?: string; width?: number; height?: number; duration?: string }[];
   };
-  const { color_space: colors = 'unknown', height = 0, duration } = streams[0] ?? {};
+  const { color_space: colors = 'unknown', width = 0, height = 0, duration } = streams[0] ?? {};
   const seconds = Number(duration);
   // 没有写明的，浏览器看画面多高来猜，照它一样猜，不然导出的颜色和预览不一样。
   const isGuessedOld = colors === 'unknown' && height < HD_HEIGHT;
   return {
+    ...{ width, height },
     durationMs: seconds > 0 ? seconds * 1000 : null,
     usesOldColors: isGuessedOld || /smpte170m|bt470bg/.test(colors),
   };

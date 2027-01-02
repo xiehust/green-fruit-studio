@@ -210,6 +210,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 整集预演用 `apps/web/src/preview` 的 `<EpisodePreview>`，放在换镜头时不会重建的地方，例如 `WorkspaceLayout` 的 `footer`。**播放不能换页面选中的镜头**：换了的话，手边的付费按钮会变成另一个镜头的，点下去就花错钱。`onShotChange` 只在人自己选的时候调用；页面要标出正在放哪个，用 `usePlayingShot`，样子要和选中分得清。播放器（`player.ts`）不依赖 React，以声卡的时钟为准；视频一直静音，配音和视频自己的声音都由 `cues.ts` 列出、`sounds.ts` 放。改了它，跑 `e2e/preview-playback.test.ts`，它从外面量换镜头晚了多少、声音和画面差多少，机器很忙时不准，要单独跑（GitHub 上带 `@单独跑` 标记的不和别的一起跑，再有这样的测试也加上）；再用 `PREVIEW_LONG=1` 跑 `e2e/preview-long.test.ts`，看 60 个镜头时内存会不会涨。别的页面要打开全屏的预演，用 `useFullPreview`，写明从哪个时间开始：顶栏的总是从头，窄条和抽屉放大时接着现在的位置。页面里有这一集的窄条或抽屉时，它会先让那里停下，关掉后让那里停在看到的地方。
 - 成片（[ADR 0024](docs/adr/0024-final-cut-follows-one-plan.md)）：
   - 每一刻看到什么、听到什么，只由 `packages/shared/src/final-cut.ts` 的 `planFinal` 算，预览和导出都照它做，不要在别处另算。加了新的设置：写进 `finalFields` 和 `DEFAULT_FINAL_SETTINGS`，读以前存下的由 `completeSettings` 补上；再写进计划，两边都要做到。
+  - 视频铺满画面还是整个放进去、四周补黑，只由 `packages/shared/src/framing.ts` 的 `fillsFrame` 决定，预览和导出都用它。
   - 裁切由 `applyCuts` 做，`/api/episodes/:id/timeline` 已经裁过，`/api/episodes/:id/final` 里的没有裁过，页面照着正在改的设置算。能裁多少用 `trimLimits`，不能裁到台词。
   - 字幕断行在 `caption.ts`，字宽取自字体；不能用分词，也不能用别的各处可能不一样的东西。换了字体要重新取字宽。画图在 `packages/media/src/caption.ts`，网页用 `/api/captions` 拿到的和导出叠上去的是同一张。不要为了画图放开 SVG（`image.ts`）。
   - agent 能放主人电脑上的一段音乐（`edit_final` 的 `music.file`）：文件由 `gfs mcp` 用 `owner-file.ts` 的 `readOwnerMusic` 读，和这一步一起经 `door.ts` 的 `/tools/:name/file` 交过来，再走网页上传的同一个接口，不另写核对的规矩。编号从内容算出（`final.ts` 的 `idOf`），所以同一个文件不会存两份。
