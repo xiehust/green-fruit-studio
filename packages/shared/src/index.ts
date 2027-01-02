@@ -22,6 +22,7 @@ export * from './errors.ts';
 export * from './export-plan.ts';
 export * from './final-cut.ts';
 export * from './final-words.ts';
+export * from './framing.ts';
 export * from './home.ts';
 export * from './image-generation.ts';
 export * from './images.ts';

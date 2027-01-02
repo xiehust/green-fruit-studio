@@ -112,6 +112,8 @@ export async function startOmni({
     delayMs: 0,
     /** 不用收到的录音，成片里放这一段 WAV，例如模型自己重新念的。 */
     replaceSound: null as Buffer | null,
+    /** 画面不照要的比例，做成这么大，例如 420x240。 */
+    replaceSize: null as string | null,
   };
   let running: OmniJob | null = null;
   let last = 0;
@@ -338,13 +340,14 @@ export async function startOmni({
     const length = String(isH3 ? h3Frames(request.seconds) / 24 : request.seconds + 0.08);
     const isTall = ['720x1280', '768x1344'].includes(request.size);
     const small = isH3 ? (isTall ? '240x420' : '420x240') : isTall ? '180x320' : '320x180';
+    const size = state.replaceSize ?? small;
     const sound = join(directory, `${id}.wav`);
     const spoken = state.replaceSound ?? request.sourceAudio;
     if (spoken) await writeFile(sound, spoken);
     await runFfmpeg(
       [
         // 画面只有真的三分之一大，不用等它编码。
-        ...['-f', 'lavfi', '-i', `color=c=teal:s=${small}:r=${isH3 ? 24 : 25}:d=${length}`],
+        ...['-f', 'lavfi', '-i', `color=c=teal:s=${size}:r=${isH3 ? 24 : 25}:d=${length}`],
         ...(spoken
           ? ['-i', sound, '-af', `adelay=${state.delayMs}:all=1${isH3 ? ',apad' : ''}`]
           : ['-f', 'lavfi', '-i', `sine=frequency=300:duration=${length}`]),

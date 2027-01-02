@@ -1,6 +1,13 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { runFfmpeg } from '@green-fruit/media';
+import { FRAME_SIZES, labelBox } from '@green-fruit/shared';
 import { expect, type Page, test } from '@playwright/test';
+import sharp from 'sharp';
 import { makeRecording } from '../test/support/recordings.ts';
 import { FASTH3, FULL_H3, type Omni, startOmni } from '../test/support/vllm-omni.ts';
+import { openZip } from '../test/support/zip.ts';
 import { checkAccessibility, THEMES } from './accessibility.ts';
 import { watchPlayback } from './playback.ts';
 import { inStudio, SELF_HOSTED, SELF_HOSTED_H3_PORT } from './studios.ts';
@@ -392,4 +399,78 @@ test('不先配音：选照标准音说，还差什么写在旁边、点得过�
   await expect(next).toContainText('可能过期');
   await expect(next).toContainText('按现在的内容再生成一个候选');
   await expect(next).not.toContainText('配音');
+});
+
+/** 一张图的四边，从正中往里数第三个像素是不是黑的。正中不会碰到左上角的标识。 */
+async function blackEdges(image: Buffer): Promise<string[]> {
+  const { data, info } = await sharp(image).greyscale().raw().toBuffer({ resolveWithObject: true });
+  const { width, height } = info;
+  const [x, y] = [Math.floor(width / 2), Math.floor(height / 2)];
+  const places = {
+    ...{ 左: [2, y], 右: [width - 3, y], 上: [x, 2], 下: [x, height - 3] },
+  } as Record<string, [number, number]>;
+  return Object.entries(places).flatMap(([side, [left, top]]) =>
+    (data[top * width + left] ?? 0) < 40 ? side : [],
+  );
+}
+
+test('H3 的画面和成片差一点点：预览和素材包都铺满，没有黑边，标识还在原处；横屏画面放进竖屏的照旧补黑', async ({
+  page,
+}) => {
+  test.slow();
+  omni.state.models = [FULL_H3];
+  const story = await openReadyShot(page, { name: '不留黑边' });
+  const wide = await story.addShot({ action: '转身' });
+  const film = async (shotId: string) => {
+    await page.goto(`/shots/${shotId}`);
+    await openTab(page, '生成');
+    await choose(panel(page).getByLabel('视频模型'), FINAL);
+    await panel(page).getByRole('button', { name: '生成视频（不另外计费）', exact: true }).click();
+    await expect(page.getByRole('article', { name: '候选 1', exact: true })).toBeVisible(SLOW);
+  };
+  await film(story.shotId);
+  omni.state.replaceSize = '420x240';
+  await film(wide.id);
+  omni.state.replaceSize = null;
+
+  await page.goto(`/episodes/${story.episodeId}/final`);
+  const preview = page.getByRole('region', { name: '成片预览' });
+  const stage = preview.locator('.preview-stage');
+  const edges = async () => blackEdges(await stage.screenshot());
+  await expect.poll(edges, SLOW).toEqual([]);
+  // 标识照导出的画面放，不跟着画面放大。
+  const [frame, label] = [
+    await stage.boundingBox(),
+    await stage.locator('.final-label').boundingBox(),
+  ];
+  const box = labelBox('9:16');
+  const { width } = FRAME_SIZES['9:16'];
+  const scale = (frame?.width ?? 0) / width;
+  expect((label?.x ?? 0) - (frame?.x ?? 0)).toBeCloseTo(box.left * scale, 0);
+  expect((label?.y ?? 0) - (frame?.y ?? 0)).toBeCloseTo(box.top * scale, 0);
+  await preview.getByRole('slider', { name: '时间条' }).press('ArrowRight');
+  await expect.poll(edges, SLOW).toEqual(['上', '下']);
+
+  // 素材包里裁好的镜头也一样。
+  await page.getByRole('tab', { name: '导出' }).click();
+  await page.getByRole('button', { name: '导出素材包' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: '仍然导出' }).click();
+  const link = page.getByRole('list', { name: '导出过的' }).getByRole('link', { name: '下载' });
+  await expect(link).toBeVisible({ timeout: 120_000 });
+  const [packed] = await Promise.all([page.waitForEvent('download'), link.click()]);
+  const files = await openZip(await readFile(await packed.path()));
+  const clips = [...files].filter(([name]) => name.startsWith('镜头/'));
+  const directory = await mkdtemp(join(tmpdir(), 'green-fruit-edges-'));
+  try {
+    const found: string[][] = [];
+    for (const [index, [, bytes]] of clips.entries()) {
+      const [clip, image] = [join(directory, `${index}.mp4`), join(directory, `${index}.png`)];
+      await writeFile(clip, bytes);
+      await runFfmpeg(['-i', clip, '-frames:v', '1'], image);
+      found.push(await blackEdges(await readFile(image)));
+    }
+    expect(found).toEqual([[], ['上', '下']]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });

@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { type ExportPlan, frameAt, piecesOf } from '@green-fruit/shared';
+import { type AspectRatio, type ExportPlan, frameAt, piecesOf } from '@green-fruit/shared';
 import sharp from 'sharp';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import {
@@ -214,6 +214,73 @@ test('颜色不变：高清的原样，写明是标清算法的换算过来；�
     const seen = await yuvOf(await make(`color-${name}`, plan, { [name]: `${name}.mp4` }));
     for (const [index, wanted] of hd.entries()) {
       expect(Math.abs((seen[index] ?? 0) - wanted), `${name}：${seen}`).toBeLessThanOrEqual(2);
+    }
+  }
+});
+
+/** 一段灰的视频，四边各有一圈 16 像素宽的白边：裁掉了多少、有没有补黑，从导出的四边都量得出来。 */
+async function framedVideo(name: string, size: string) {
+  await runFfmpeg(
+    [
+      ...['-f', 'lavfi', '-i', `color=c=gray:s=${size}:r=24:d=1`],
+      ...['-vf', 'drawbox=c=white:t=16', '-c:v', 'libx264', '-crf', '4'],
+      ...['-pix_fmt', 'yuv420p', '-colorspace', 'bt709'],
+    ],
+    at(name),
+  );
+}
+/** 最后一帧的四边，从画面正中往外看：最外面有几个像素是黑的，接着有几个是白的。 */
+async function edgesOf(path: string, { width, height }: { width: number; height: number }) {
+  const { stdout } = await run(
+    'ffmpeg',
+    [
+      ...['-v', 'error', '-sseof', '-0.1', '-i', path, '-frames:v', '1'],
+      ...['-pix_fmt', 'gray', '-f', 'rawvideo', '-'],
+    ],
+    { encoding: 'buffer', maxBuffer: 8 << 20 },
+  );
+  expect(stdout).toHaveLength(width * height);
+  const row = [...stdout.subarray((width * height) / 2, (width * height) / 2 + width)];
+  const column = Array.from({ length: height }, (_, y) => stdout[y * width + width / 2] ?? 0);
+  const measure = (line: number[]) => {
+    const black = line.findIndex((gray) => gray > 40);
+    return { black, white: line.slice(black).findIndex((gray) => gray < 190) };
+  };
+  return {
+    ...{ left: measure(row), right: measure(row.toReversed()) },
+    ...{ top: measure(column), bottom: measure(column.toReversed()) },
+  };
+}
+
+test('比例只差一点点的铺满，四边都没有黑边，两边裁得一样多；16:9 的不裁；差得多的不裁，四周补黑', async () => {
+  // 每一边应该有多少黑的、多少白的：不裁时，白边跟着画面一起放大。
+  const cases: [string, AspectRatio, { across: number[]; down: number[] }][] = [
+    // 放大到 1920×1097，上下一共裁掉 17。
+    ['1344x768', '16:9', { across: [0, 22.9], down: [0, 14.3] }],
+    ['768x1344', '9:16', { across: [0, 14.3], down: [0, 22.9] }],
+    ['1280x720', '16:9', { across: [0, 24], down: [0, 24] }],
+    ['720x1280', '9:16', { across: [0, 24], down: [0, 24] }],
+    ['1280x720', '9:16', { across: [0, 13.5], down: [656, 13.5] }],
+    ['1024x768', '16:9', { across: [240, 22.5], down: [0, 22.5] }],
+  ];
+  for (const [size, aspectRatio, { across, down }] of cases) {
+    const name = `framed-${size}-${aspectRatio[0]}`;
+    await framedVideo(`${name}.mp4`, size);
+    const picture = { kind: 'video', jobId: '', mediaId: name, fromMs: 0, toMs: 400 } as const;
+    const plan = { ...base, aspectRatio, durationMs: 400, shots: [shot(0, 400, picture)] };
+    const output = await make(`${name}-out`, plan, { [name]: `${name}.mp4` });
+    const frame =
+      aspectRatio === '16:9' ? { width: 1920, height: 1080 } : { width: 1080, height: 1920 };
+    const edges = await edgesOf(output, frame);
+    for (const [side, [black = 0, white = 0]] of [
+      ...(['left', 'right'] as const).map((one) => [one, across] as const),
+      ...(['top', 'bottom'] as const).map((one) => [one, down] as const),
+    ]) {
+      const what = `${size} 放进 ${aspectRatio}，${side}：${JSON.stringify(edges[side])}`;
+      // 本来没有黑边的，一个像素都不能有。
+      if (black === 0) expect(edges[side].black, what).toBe(0);
+      else expect(Math.abs(edges[side].black - black), what).toBeLessThanOrEqual(1);
+      expect(Math.abs(edges[side].white - white), what).toBeLessThan(2);
     }
   }
 });

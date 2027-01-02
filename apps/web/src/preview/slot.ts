@@ -1,4 +1,10 @@
-import { type Clip, mediaUrl, SHOT_SIZE_LABELS } from '@green-fruit/shared';
+import {
+  type AspectRatio,
+  type Clip,
+  fillsFrame,
+  mediaUrl,
+  SHOT_SIZE_LABELS,
+} from '@green-fruit/shared';
 
 /** 差得不多就不再定位。 */
 const AIM_TOLERANCE_MS = 20;
@@ -43,7 +49,11 @@ export class Slot {
   readonly #isExact: boolean;
   #load = 0;
 
-  constructor(onSettled: (slot: Slot) => void, onProgress: (slot: Slot) => void, isExact: boolean) {
+  constructor(
+    onSettled: (slot: Slot) => void,
+    onProgress: (slot: Slot) => void,
+    { isExact, aspectRatio }: { isExact: boolean; aspectRatio: AspectRatio },
+  ) {
     this.#onSettled = onSettled;
     this.#isExact = isExact;
     const video = this.#video;
@@ -57,6 +67,11 @@ export class Slot {
     if (!isExact) this.#card.append(this.#size, this.#action);
     this.root.append(video, this.#image, this.#card);
     this.root.setAttribute('aria-hidden', 'true');
+    // 知道视频多大之后，才知道要不要铺满。写在 #check 前面：标成准备好时已经放对了。
+    video.addEventListener('loadedmetadata', () => {
+      const { videoWidth: width, videoHeight: height } = video;
+      video.classList.toggle('fills', fillsFrame({ width, height }, aspectRatio));
+    });
     for (const event of ['loadedmetadata', 'loadeddata', 'canplay', 'seeked'] as const) {
       video.addEventListener(event, () => this.#check());
     }

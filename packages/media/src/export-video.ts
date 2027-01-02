@@ -6,6 +6,7 @@ import {
   type ExportPiece,
   FRAME_RATE,
   FRAME_SIZES,
+  fillsFrame,
   type LevelPoint,
   LOUDNESS_LUFS,
   labelBox,
@@ -129,7 +130,8 @@ export async function encodePiece(
   const size = `${width}:${height}`;
   if (piece.picture.kind === 'video' && files.picture) {
     const { fromMs, toMs } = piece.picture;
-    const { durationMs, usesOldColors } = await probePicture(files.picture);
+    const video = await probePicture(files.picture);
+    const { durationMs, usesOldColors } = video;
     // 声音可能比画面长，裁到画面放完之后的，停在最后一帧。
     const last = Math.max(0, (durationMs ?? Number.POSITIVE_INFINITY) - LAST_FRAME_MS);
     const start = Math.min(fromMs, last);
@@ -138,9 +140,12 @@ export async function encodePiece(
     inputs.push(...local, '-i', files.picture);
     // 导出的一律写成高清的算法，不换算的话颜色会偏。
     const colors = usesOldColors ? ':in_color_matrix=bt601:out_color_matrix=bt709' : '';
-    // 大小不一样的，整个放进去，四周补黑，和预览里一样。放完了停在最后一帧。
+    // 比例只差一点点的铺满，差得多的整个放进去，四周补黑，和预览里一样。放完了停在最后一帧。
+    const [fit, trim] = fillsFrame(video, aspectRatio)
+      ? ['increase', `crop=${size}`]
+      : ['decrease', `pad=${size}:-1:-1`];
     steps.push(
-      `[0:v]fps=${FRAME_RATE}:start_time=0,scale=${size}:force_original_aspect_ratio=decrease:flags=lanczos${colors},pad=${size}:-1:-1,setsar=1,tpad=stop_mode=clone:stop=-1`,
+      `[0:v]fps=${FRAME_RATE}:start_time=0,scale=${size}:force_original_aspect_ratio=${fit}:flags=lanczos${colors},${trim},setsar=1,tpad=stop_mode=clone:stop=-1`,
     );
   } else if (piece.picture.kind === 'still' && files.picture) {
     inputs.push(...local, '-i', files.picture);
