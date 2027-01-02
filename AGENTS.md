@@ -217,7 +217,9 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 主人电脑上的视频由 `gfs mcp` 的 `importVideos` 一个一个读、一个一个交，每个是一步，编号从内容算出（`content-id.ts` 的 `idOf`）。
   - 时间对到帧上只用 `packages/shared/src/frames.ts`。存的是整数毫秒；几十个镜头累加时用 `exactLength`，不把取整过的直接加。裁切用 `snapTrim`，页面和 agent 同一份；`tailMs` 是负的表示结尾多放。一集每秒几帧在 `timeline.frameRate`，导出计划里用 `planFrameRate` 读，没有写就是 25。
   - 音乐是不是主声只用 `isSong` 认。镜头自己的声音、现场声放不放，`playsOwnSound`、`playsField` 都要把 `music` 传进去。
-  - 唱的台词在 `packages/shared/src/lyrics.ts`：排过之后那一句有 `sung`，没有 `speech`，不能当成没有配音。服务器上哪几句是唱的用 `sung.ts` 的 `readSung`，镜头里看 `content.sung`、`LineSpeech.sung`。加了催人配音的地方，都要先去掉它们。
+  - 唱的台词在 `packages/shared/src/lyrics.ts`：排过之后那一句有 `sung`，没有 `speech`，不能当成没有配音。服务器上哪几句是唱的用 `sung.ts` 的 `readSung`，镜头里看 `content.sung`、`LineSpeech.sung`。加了催人配音的地方，都要先去掉它们。画外唱的在 `content.sungOffscreen`：`snapshot` 里没有这几句，镜头照平常拍；`content.shots` 里还有，比较、报价和发出去的都只看 `snapshot`。
+  - 歌词对好的时间搬到台词上，只用 `packages/shared/src/song-times.ts` 的 `lyricsFrom`，只认一字不差的；网页和 agent 同一份，要的内容是 `FinalView.musics` 的 `phrases`。歌有没有放出来由 `gapsOf` 的第三个参数说，生产的几处都要给。
+  - 转换时画面和声音不能各自挪，晚出来的用 `leadMs` 补。成片里的小段叫 `part-`，编码的写法改了、和以前的接不上时要换名字。
   - 片名和名单的位置、大小和渐变只在 `packages/shared/src/titles.ts`，图由 `caption.ts` 的 `drawTitle` 画，预览和导出同一张。
 - 示例作品的内容和建法在 `apps/api/src/samples`，网页第一次打开时的按钮（`POST /api/samples`）和 `npm run demo:create` 用同一份，都走平常的接口，不直接写库。
 - 示例作品的插画和“模拟画面”的标记由 `apps/worker/art` 里的程序画出，画好的图片提交进仓库。不要直接改图片：改程序，再执行 `npm run demo:draw`（用 Playwright 的 Chromium），把图片一起提交。只用自己写的画法，不放第三方图片。
@@ -254,7 +256,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
     - 认章节的规则在 `headings.ts`（一行像不像标题）和 `chapters.ts`（前后接不接得上）。认不出一种新写法时，在 `novel-chapters.test.ts` 加一条再改；正则只看 60 个字以内的行。
     - skill 里教的剧本写法、笔记的写法，要和这里认的一样，`plugin.test.ts` 会把说明里的例子真的核对一遍。
     - 核对剧本用的是真的拆剧本的程序，不另写一份规则。只有多长是自己估的，依据写在 `script-check.ts`；改了要拿真的拆好、改好时长的几集重新量。
-    - 工具的格式改了之后，和 `agent-tools.jsonl` 一起用 `-u` 重新生成 `novel-tools.jsonl`。全部工具的说明合起来不能超过 32000 字，`mcp.test.ts` 会查；新的先想能不能并进已有的。参数的格式都经过 `describeInput`，它去掉对模型没有用的部分。
+    - 工具的格式改了之后，和 `agent-tools.jsonl` 一起用 `-u` 重新生成 `novel-tools.jsonl`。全部工具的说明合起来不能超过 32000 字，`mcp.test.ts` 会查；现在空着的约 1500 字是留给 MV 的，别的先从已有的里省，或者并进已有的。要主人原话、先问再做这类规矩不能省。参数的格式都经过 `describeInput`，它去掉对模型没有用的部分。
 - 安装包（`apps/cli`，说明在 [docs/install.md](docs/install.md)）：
   - 只读写 `Home` 里列出的地方，测试用 `test/support/home-test.ts` 的临时目录，不碰真的 `~/.green-fruit`。给人看的错误抛 `Problem`，写明怎么办。
   - 会改变状态的命令都用 `withOperation` 排队；要独占数据的先 `lockStudio`。锁是系统的文件锁，进程一结束就放开，不要换成记编号的文件。

@@ -7,6 +7,7 @@ import {
 } from '@green-fruit/shared';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import { type AgentClient, connectAgent } from '../../../test/support/agent.ts';
+import { overlap, slowly } from '../../../test/support/overlap.ts';
 import { makeRecording } from '../../../test/support/recordings.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
 import { makeVideo } from '../../../test/support/videos.ts';
@@ -362,6 +363,37 @@ test('唱的词在画外：照平常的办法拍，发出去的没有这一句�
   await me.saveShot(now, offscreen(false));
   const facing = await me.preview(await me.readShot(shot.id));
   expect(facing.problems).toEqual([expect.stringContaining('是画面里的人在唱')]);
+});
+
+test('正在把台词标成唱的时来提交：等它写完再看，内容变了就不提交，不白花钱', async () => {
+  const { shot, work, episode } = await me.newReadyShot({ texts: ['雨停了。'] });
+  await me.speak(shot.id);
+  await completeJobs(studio);
+  const ready = await me.readShot(shot.id);
+  const query = new URLSearchParams({ requestId: crypto.randomUUID(), name: '雨停之前' });
+  const music = await me.send('POST', `/api/works/${work.id}/musics?${query}`, {
+    body: await makeRecording({ format: 'mp3', seconds: 20 }),
+    headers: { 'content-type': 'application/octet-stream' },
+  });
+  const [saved, submitted] = await slowly(studio.pool, 'insert on final_cuts', () =>
+    overlap(
+      () =>
+        me.send('PATCH', `/api/episodes/${episode.id}/final-cut`, {
+          body: {
+            ...{ version: 1, saveId: crypto.randomUUID() },
+            music: {
+              ...{ musicId: music.json().id, fromMs: 0, volume: 100, ducks: false },
+              ...{ fadesOut: false, role: 'song' },
+            },
+            lyrics: [{ lineId: shot.lines[0]?.id, startMs: 1000, endMs: 2500 }],
+          },
+        }),
+      () => me.trySubmitVideo(ready),
+    ),
+  );
+  expect([saved.statusCode, saved.body]).toEqual([200, expect.anything()]);
+  expect([submitted.statusCode, submitted.body]).toEqual([409, expect.anything()]);
+  expect((await me.shotJobs(shot.id)).candidates).toEqual([]);
 });
 
 test('agent 剪：裁切对到帧、能多放，歌、唱的台词和片名一次写好；不对的写明；能改回去', async () => {

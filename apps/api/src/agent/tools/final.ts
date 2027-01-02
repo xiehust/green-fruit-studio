@@ -297,7 +297,10 @@ export const finalTools: Tool[] = [
       const added =
         music?.file === undefined ? null : await addMusic(context, before, version, music);
       const musics = added
-        ? [{ ...added, phrases: null }, ...before.musics.filter(({ id }) => id !== added.id)]
+        ? [
+            before.musics.find(({ id }) => id === added.id) ?? { ...added, phrases: null },
+            ...before.musics.filter(({ id }) => id !== added.id),
+          ]
         : before.musics;
       const given = added ? { ...music, musicId: added.id } : music;
       const chosen = given === undefined ? before.cut.music : musicOf({ ...before, musics }, given);
