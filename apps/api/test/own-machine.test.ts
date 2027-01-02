@@ -1,5 +1,5 @@
 import { type AgentSource, findPaid, submitJobs, transitions } from '@green-fruit/jobs';
-import type { VideoInput } from '@green-fruit/models';
+import { findVideoModel, type VideoInput } from '@green-fruit/models';
 import { modelRuntimeFromEnv } from '@green-fruit/models/sand-ai';
 import type {
   Approval,
@@ -204,6 +204,20 @@ test('提了之后把里面不收费的换成收费的：不能照旧批准，�
   expect([refused.statusCode, refused.json().error]).toEqual([409, 'quote_changed']);
   expect((await readApproval(data.approvalId)).status).toBe('void');
   expect(await jobs()).toEqual([]);
+});
+
+test('更新之前提的、全部不收费的那一份，主人还能照样批准，没有预算上限也行', async () => {
+  const { shots, workId } = await newShots([OWN], 10_000);
+  // 那时用自己机器的也要批准，和收费的一样提。
+  const model = findVideoModel(OWN) as { free: boolean };
+  model.free = false;
+  const { data } = await generate(shots).finally(() => {
+    model.free = true;
+  });
+  expect(data.approvalId).toEqual(expect.any(String));
+  await me.setBudget(workId, null);
+  expect((await approve(data.approvalId)).statusCode).toBe(200);
+  expect(await jobs()).toMatchObject([{ model: OWN, approval_id: data.approvalId, cost_cents: 0 }]);
 });
 
 /** 像 agent 一样直接调用接口，不经过工具。 */
