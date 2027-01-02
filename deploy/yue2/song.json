@@ -1,0 +1,12 @@
+{
+  "lyrics": "[Verse]\n晚风绕过窗台 把信纸吹开\n我在第一行字里 听见了大海\n灯塔一明一暗 像有人在猜\n远行的船 几时会回来\n\n[Chorus]\n等潮水退去 等天色发白\n我把想说的话 轻轻放进海\n如果你也听见 请慢慢回来\n我还在这里 等你靠岸\n\n[Outro]\n等你靠岸\n",
+  "styles": {
+    "tags": "Mandarin, C-pop ballad, young female vocal, clean breathy soft voice, clear diction, intimate verses, open emotional chorus, solo piano intro, warm strings and light drums in the chorus, piano outro, 72 BPM",
+    "prose": "Mandarin pop ballad at 74 BPM. Solo piano opens under a gentle, airy young female voice, close and intimate. The chorus opens up with warm strings and light brushed drums while the voice stays soft. The ending returns to solo piano and fades to silence."
+  },
+  "seed": 1001,
+  "seconds": [45, 90],
+  "intro": 12,
+  "ending": 7,
+  "bpm": [66, 80]
+}
