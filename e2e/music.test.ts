@@ -250,5 +250,5 @@ test('上传现成的歌：写上歌词，对好每一句', async ({ page }) => 
   await library.getByLabel('歌词', { exact: true }).fill(LYRICS);
   await listen.click();
   await expect(library).toContainText('分好了人声', SLOW);
-  await expect(library.getByRole('button', { name: /晚风绕过窗台/ })).toBeVisible();
+  await expect(library.getByRole('button', { name: /^\d+:\d+ ?晚风绕过窗台/ })).toBeVisible();
 });
