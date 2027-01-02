@@ -6,6 +6,7 @@ import {
   type ExportPlan,
   FRAME_SIZES,
   fillsFrame,
+  frameAt,
   type LevelPoint,
   LOUDNESS_LUFS,
   labelBox,
@@ -193,12 +194,13 @@ export async function encodePiece(
     const file = files.titles[index];
     if (!file) throw new Error('片名的图不够');
     // 时间换成从这一条开始算起，渐变就和它在哪几个镜头里没有关系。加上 zero 秒，免得在它开始之前是负的：fade 不认负的时间。
+    // 图读进来时一格是 1/25 秒，别的帧数对不上，有的版本会漏掉一两帧，所以先换成一格一帧，都用整数算。
     const zero = Math.ceil(frames / frameRate) + 1;
-    const moved = zero + piece.startFrame / frameRate - title.startMs / 1000;
+    const moved = zero * frameRate + piece.startFrame - frameAt(title.startMs, frameRate);
     const fade = titleFadeMs(title) / 1000;
     const last = zero + (title.endMs - title.startMs) / 1000 - fade;
     const fades = `fade=in:st=${zero}:d=${fade}:alpha=1,fade=out:st=${last}:d=${fade}:alpha=1`;
-    const before = `format=rgba,loop=-1:1,setpts=N/${frameRate}/TB+${moved}/TB,${fades},setpts=PTS-${moved}/TB,`;
+    const before = `format=rgba,loop=-1:1,settb=1/${frameRate},setpts=N+${moved},${fades},setpts=PTS-${moved},`;
     overlay(file.path, { x: 0, y: file.top, before, when: during(span) });
   }
   if (files.label) {
