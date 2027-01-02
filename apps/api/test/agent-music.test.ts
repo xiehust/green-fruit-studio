@@ -1,7 +1,9 @@
+import type { FinalView } from '@green-fruit/shared';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { type AgentClient, connectAgent } from '../../../test/support/agent.ts';
 import { addMusicMachine, LYRICS, musicClient } from '../../../test/support/music-client.ts';
 import { receiveSong } from '../../../test/support/music-results.ts';
+import { makeRecording } from '../../../test/support/recordings.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
 import { settingsClient } from './support.ts';
 
@@ -104,4 +106,55 @@ test('给歌对歌词：在 studio 里出的不用再写词，上传的要写；
   expect([twice.isError, twice.text]).toEqual([true, expect.stringContaining('正在对')]);
   const bare = await agent.tryUse('make_music', { workId, do: 'times', ...words });
   expect([bare.isError, bare.text]).toEqual([true, expect.stringContaining('musicId')]);
+});
+
+test('选用的歌设成这一集的歌：和歌词一样的台词自动有了时间，再来一次不动调过的；没有对过的说得出怎么办', async () => {
+  const me = settingsClient(owner);
+  const { episode, shot } = await me.newReadyShot({
+    texts: ['晚风绕过窗台，', '等你靠岸', '走吧'],
+  });
+  const [first, second, third] = shot.lines.map(({ id }) => id);
+  const songOf = episode.work.id;
+  await addMusicMachine(owner, 'self_hosted_yue2', MACHINE);
+  await agent.use('make_music', { ...SONG, workId: songOf, ...YES });
+  const music = musicClient(owner, songOf);
+  const [piece] = (await music.read()).pieces;
+  await receiveSong(studio, piece?.job.id ?? '');
+  const chosen = await music.choose(
+    (await music.read()).pieces.find(({ job }) => job.id === piece?.job.id),
+  );
+  const view = async () =>
+    (await owner.send('GET', `/api/episodes/${episode.id}/final`)).json<FinalView>();
+  const edit = async (changes: object) =>
+    agent.use('edit_final', {
+      episodeId: episode.id,
+      version: (await view()).cut.version,
+      ...changes,
+    });
+  const read = await agent.use('read_final', { episodeId: episode.id });
+  expect(read.data.musics).toEqual([expect.objectContaining({ musicId: chosen.id, timed: true })]);
+
+  const done = await edit({ music: { musicId: chosen.id, role: 'song' } });
+  expect(done.text).toContain('填上了 2 句');
+  expect(done.data.notFound).toEqual([third]);
+  // 每个字 50 毫秒，见 receiveSong。
+  const filled = [
+    { lineId: first, startMs: 0, endMs: 300 },
+    { lineId: second, startMs: 550, endMs: 750 },
+  ];
+  expect((await view()).cut.lyrics).toEqual(filled);
+  await edit({ lyrics: [{ lineId: first, start: 0.1, end: 0.4 }] });
+  await edit({ music: { role: 'song' } });
+  expect((await view()).cut.lyrics).toEqual([
+    { lineId: first, startMs: 100, endMs: 400 },
+    filled[1],
+  ]);
+
+  const plain = await music.upload(await makeRecording({ seconds: 3 }));
+  const other = await edit({ music: { musicId: plain.id, role: 'song' } });
+  expect(other.text).toContain('还没有对过歌词');
+  expect((await view()).musics.map(({ phrases }) => phrases?.length ?? null)).toEqual([null, 3]);
+  // 换回对过的那一首，全部照它的。
+  await edit({ music: { musicId: chosen.id, role: 'song' } });
+  expect((await view()).cut.lyrics).toEqual(filled);
 });

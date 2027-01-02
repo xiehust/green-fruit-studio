@@ -103,7 +103,7 @@ const quoteText = textSchema().refine(
   `主人的原话最多 ${AGENT_QUOTE_MAX_LENGTH} 个字，只抄最要紧的一两句`,
 );
 const REQUIRED_QUOTE = '主人的原话，逐字抄一两句，不要编。没有明确说过就先去问，不要调用';
-const OPTIONAL_QUOTE = '主人的原话，逐字抄一两句；没说过就不填';
+const OPTIONAL_QUOTE = '逐字抄主人的话；没说过就不填';
 
 /** 实际收的参数。会改东西的都多一个“主人的原话”。 */
 export function inputOf(tool: Tool): z.ZodObject {
@@ -135,7 +135,12 @@ export function pageOf<T>(
   return { items: page, next: next <= items.length ? next : null };
 }
 
-export const fromSchema = z.int().positive().default(1).describe('接着读填上次回答的 next');
+export const fromSchema = z
+  .int()
+  .positive()
+  .default(1)
+  // 不填就是从头读，不用写出来。
+  .meta({ description: '接着读填上次回答的 next', default: undefined });
 
 /** 太长的截断，只给人看。数据库存不了的字去掉。 */
 export const cut = (value: string, max: number): string => {

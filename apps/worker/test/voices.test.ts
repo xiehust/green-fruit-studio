@@ -1,6 +1,13 @@
 import { rm } from 'node:fs/promises';
-import type { EpisodeTimeline, Shot } from '@green-fruit/shared';
+import {
+  applyVoices,
+  type EpisodeTimeline,
+  type FinalView,
+  gapsOf,
+  type Shot,
+} from '@green-fruit/shared';
 import { expect, test } from 'vitest';
+import { makeVideo } from '../../../test/support/videos.ts';
 import { join, speak, toWav, worsen } from '../../../test/support/voice.ts';
 import { cleanMedia } from '../../api/src/clean-media.ts';
 import { expectRecordsHaveFiles } from '../../api/test/support.ts';
@@ -196,4 +203,37 @@ test('以前的视频也补上；算法改了会重新比；文件找不到时�
   expect((await heard())[0]).toMatchObject({ sound_id: null, lines: [{ alike: 0 }] });
   expect((await heard())[0]?.problem).not.toBe('');
   expect((await firstShot(episode)).voice).toBe('unknown');
+});
+
+test('导入的视频，声音轨是静音的：不能说成放着它自己的声音，照旧提醒台词没有配音；有声音的照放', async () => {
+  const { me } = context;
+  await start();
+  const bring = async (sound: string[]) => {
+    const { episode, shot } = await me.newReadyShot({ texts: ['你来了。'] });
+    const query = new URLSearchParams({ requestId: crypto.randomUUID(), name: '海边.mp4' });
+    const made = await me.send('POST', `/api/shots/${shot.id}/videos?${query}`, {
+      body: await makeVideo({ size: '360x640', seconds: 3, sound }),
+      headers: { 'content-type': 'application/octet-stream' },
+    });
+    expect(made.statusCode, made.body).toBe(201);
+    return episode;
+  };
+  const silent = await bring(['-af', 'volume=0', '-c:a', 'aac']);
+  const loud = await bring(['-c:a', 'aac']);
+  await compared(2);
+  const read = async ({ id }: { id: string }) => {
+    const { cut, timeline } = (await me.send('GET', `/api/episodes/${id}/final`)).json<FinalView>();
+    const { shots } = applyVoices(timeline, cut);
+    return [
+      shots[0]?.voice,
+      gapsOf(shots, cut)
+        .map(({ text }) => text)
+        .join('；'),
+    ];
+  };
+  expect(await read(silent)).toEqual([
+    'unmatched',
+    expect.stringContaining('1 个镜头有台词还没有配音，没有声音'),
+  ]);
+  expect(await read(loud)).toEqual(['chosen', expect.not.stringContaining('还没有配音')]);
 });

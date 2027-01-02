@@ -46,7 +46,7 @@ export const candidateTools: Tool[] = [
     name: 'view_candidates',
     title: '看候选的画面',
     description:
-      '把定稿和几个候选拼成一张图给你看，每一格上面写着是第几个：填 shotId 看镜头的视频候选，每个取几帧；填 lookId 或 locationId 看出好的图。对照定稿看脸、头发、衣服、人数、左右和手，再说哪里不像，推荐一个。和主人说时用格子里写的编号，网页上也是它。你可能看错，要告诉主人自己再看一眼。',
+      '把定稿和几个候选拼成一张图，每一格写着是第几个：shotId 看视频候选，每个取几帧；lookId 或 locationId 看出好的图。对照定稿看脸、头发、衣服、人数、左右和手，说哪里不像，推荐一个。和主人说时用格子里的编号。你可能看错，请主人自己再看一眼。',
     input: z.strictObject({
       shotId: z.uuid().optional(),
       ...oneOf,
@@ -55,7 +55,7 @@ export const candidateTools: Tool[] = [
         .min(1)
         .max(4)
         .optional()
-        .describe('看哪几个，填编号；不填就看最新的'),
+        .describe('看哪几个编号，不填看最新的'),
     }),
     run: async ({ call }, { shotId, numbers, ...reference }) => {
       const base = shotId ? `/api/shots/${shotId}` : urlOf(reference);
@@ -79,7 +79,7 @@ export const candidateTools: Tool[] = [
     name: 'use_image',
     title: '把图放进图位',
     description:
-      '把出好的一张图放进造型或地点的图位，换下来的还在。三视图会自动裁成正面、侧面、脸部特写，purposes 可以只写其中几格。放进去还不是定稿。',
+      '把出好的一张图放进造型或地点的图位，换下来的还在。三视图自动裁成正面、侧面、脸部特写，purposes 可以只写几格。放进去还不是定稿。',
     input: z.strictObject({
       ...oneOf,
       jobId: z.uuid().describe('view_candidates 里的候选'),
@@ -142,7 +142,7 @@ export const candidateTools: Tool[] = [
     name: 'approve_reference',
     title: '定稿',
     description:
-      '主人看过图和描述、说可以之后才能调用。定稿之后镜头才能生成视频，生成时用的是定稿那一刻的文字和图。一次可以定很多个，一起成功或者一起不定。',
+      '主人看过图和描述、说可以之后才能调用。定稿之后镜头才能生成视频，用的是那一刻的文字和图。一次定几个，一起成功或者一起不定。',
     input: z.strictObject({
       items: z.array(z.strictObject(oneOf)).min(1).max(50),
     }),
@@ -192,7 +192,7 @@ export const candidateTools: Tool[] = [
     name: 'choose_candidate',
     title: '选用候选',
     description:
-      '主人看过候选、说用哪个之后才能调用。一次可以选很多个，一起成功或者一起不选。videos 选视频，lines 选配音；jobId 和 number 都填 null 是取消选用。候选因为内容改过而可能过期，主人说不影响、继续用的，写进 keep。',
+      '主人看过候选、说用哪个之后才能调用。一次选几个，一起成功或者一起不选。videos 选视频，lines 选配音；jobId 和 number 都填 null 是取消选用。可能过期的，主人说继续用，写进 keep。',
     input: z.strictObject({
       videos: z
         .array(z.strictObject({ shotId: z.uuid(), ...choice }))

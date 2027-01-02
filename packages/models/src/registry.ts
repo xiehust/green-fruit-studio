@@ -70,7 +70,44 @@ export interface VideoInput {
     /** 这一次用的随机种子，每个候选都不同。只有自己选种子的模型才有。 */
     seed?: number;
   };
+  /** 在别处做好、导进来的才有。这时 snapshot 只用来知道每个镜头在哪一截，request 里没有提示词。 */
+  imported?: ImportedFile;
   scenario: Scenario;
+}
+
+/** 在别处做好、导进来的视频，见 ADR 0038。也是一个视频候选，但没有请模型生成，不花钱。 */
+export const IMPORTED_VIDEO = { model: 'imported', label: '导入的', simulated: false };
+/** 导进来的文件是什么样。 */
+export interface ImportedFile {
+  /** 文件原来的名字。 */
+  name: string;
+  /** 存下来的每秒几帧。 */
+  frameRate: number;
+  /** 画面原样留下，没有重新编码。 */
+  isOriginal: boolean;
+}
+
+/**
+ * 导进来时记下的内容。只留镜头和台词：它不是照定稿和提示词做的，记着那些，定稿就撤不回来了，也会以为它会过期。
+ */
+export function importedInput(
+  { aspectRatio, style, shots }: SegmentSnapshot,
+  imported: ImportedFile,
+  durationMs: number,
+): VideoInput {
+  const nothing = { approvedId: '', name: '', description: '', images: [] };
+  return {
+    snapshot: {
+      ...{ aspectRatio, style, shots, time: '', blocking: '', location: nothing },
+      ...{ characters: [], names: [] },
+    },
+    request: {
+      ...{ prompt: '', durationSeconds: durationMs / 1000, aspectRatio, imageIds: [] },
+      audio: false,
+    },
+    imported,
+    scenario: 'success',
+  };
 }
 
 /** 照提交时写定的请求，该有多少用量。白模和视频等长。 */

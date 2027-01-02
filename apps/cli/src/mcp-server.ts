@@ -23,7 +23,7 @@ const say = (text: string, isError = false): ToolResult => ({
  * 两问已经由 opening 应答，见 mcp.ts。
  *
  * 工具的清单由正在运行的 studio 给，没有在运行时用这一份程序里的，两份平常是同一版。只有启动 studio、和只读主人给的小说
- * 是它自己做的；主人电脑上的音乐也由它读，再和那一步一起交过去。
+ * 是它自己做的；主人电脑上的音乐和视频也由它读，再和那一步一起交过去。
  */
 export async function serveMcp(home: Home, opening: Opening, ended: Promise<void>): Promise<void> {
   const door = new AgentDoor(agentSocketOf(home));
@@ -62,6 +62,11 @@ export async function serveMcp(home: Home, opening: Opening, ended: Promise<void
         return { ...(await runNovelTool(name, input, home.root)) };
       }
       try {
+        if (name === IMPORT) {
+          const call = (own: unknown, file: AgentFile) =>
+            door.call(clientOf(server, context), name, own, file, IMPORT_TIMEOUT_MS);
+          return { ...(await importVideos(home, input, call)) };
+        }
         const given = await withMusic(home, name, input);
         return { ...(await door.call(clientOf(server, context), name, ...given)) };
       } catch (error) {
@@ -99,6 +104,69 @@ async function withMusic(
   const { readOwnerMusic } = await import('./novel/owner-file.ts');
   const file = await readOwnerMusic(music.file, home.root);
   return [{ ...(input as object), music: { ...music, file: file.name } }, file];
+}
+
+const IMPORT = 'import_videos';
+/** 转换一个视频，FFmpeg 每一步最多 5 分钟，前后还要各看一遍。比它等得久，studio 自己会说为什么没有做成。 */
+const IMPORT_TIMEOUT_MS = 15 * 60_000;
+
+/**
+ * 一次给很多个镜头导入视频：文件大，一个一个地读、一个一个地交，每个都是主人看得到的一步，中间断了，做好的都在。一个不行
+ * 不影响别的，最后合在一起说。
+ */
+export async function importVideos(
+  home: Home,
+  input: unknown,
+  call: (input: unknown, file: AgentFile) => Promise<ToolResult>,
+): Promise<ToolResult> {
+  const { videos, ...rest } = (input ?? {}) as { videos?: { shotId?: unknown; file?: unknown }[] };
+  const given = Array.isArray(videos) ? videos : [];
+  if (given.length === 0 || given.some((one) => typeof one?.file !== 'string')) {
+    return say('没有做。videos 要写明每个镜头的 shotId 和 file', true);
+  }
+  const { readOwnerVideo } = await import('./novel/owner-file.ts');
+  const { formatAgentData, readAgentData } = await import('@green-fruit/shared');
+  const results: ToolResult[] = [];
+  for (const [index, { file: path, ...video }] of given.entries()) {
+    try {
+      const file = await readOwnerVideo(path as string, home.root);
+      results.push(await call({ ...rest, videos: [{ ...video, file: file.name }] }, file));
+    } catch (error) {
+      results.push(say(`第 ${index + 1} 个${whyNotImported(error)}`, true));
+      // studio 已经停了，后面的也交不进去。前面做好的照样要说。
+      if (error instanceof DoorClosedError) {
+        const left = given.length - index - 1;
+        if (left > 0) results.push(say(`后面 ${left} 个没有交。`, true));
+        break;
+      }
+    }
+  }
+  const failed = given.length - results.filter(({ isError }) => !isError).length;
+  const next =
+    '请主人在分镜页看一遍，他说用哪几个，再用 choose_candidate 选用；从第几秒开始、放多久用 edit_final。';
+  const sum = `导入了 ${given.length - failed} 个${failed > 0 ? `，${failed} 个没有导成，原因在下面` : ''}。${next}`;
+  // 和别的工具一样，第一段是说明，第二段是作品里的内容，合在一起。
+  const textOf = ({ content: [first] }: ToolResult) => (first?.type === 'text' ? first.text : '');
+  const made = results.flatMap(({ isError, content: [, second] }) =>
+    !isError && second?.type === 'text' ? readAgentData(second.text) : [],
+  );
+  return {
+    isError: failed === given.length,
+    content: [
+      { type: 'text', text: [sum, ...results.map(textOf)].join('\n') },
+      ...(made.length > 0
+        ? [{ type: 'text' as const, text: formatAgentData({ videos: made }) }]
+        : []),
+    ],
+  };
+}
+
+/** 一个没有导成的原因。没有收到回答的，studio 可能还在做，所以不能说成没有导入；再交一次不会多出一份。 */
+function whyNotImported(error: unknown): string {
+  if (error instanceof Problem) return `没有导入。${error.message}`;
+  if (error instanceof DoorClosedError) return `没有做完，不确定有没有导成。${NOT_RUNNING}`;
+  console.error('导入视频没有收到回答', error);
+  return '没有收到回答，不确定有没有导成。先用 read_shot 看有没有多出这个候选，没有就再交一次，不会多出一份';
 }
 
 /** 是哪一家的。只用来显示。新的协议每次请求都带着，旧的只在刚连上时说一次。 */

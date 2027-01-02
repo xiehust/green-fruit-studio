@@ -118,10 +118,17 @@ test('裁掉开头：画面和台词一起往前移；后面的镜头和场都�
 
 test('不能裁到台词；没有台词的至少留半秒；存下的太多时照上限收紧', () => {
   const timeline = timelineOf({ seconds: 5, lines: [[1240, 3850]] }, { seconds: 2 });
-  expect(trimLimits(timeline.shots, 0)).toEqual({ headMs: 1200, tailMs: 1100, totalMs: 4500 });
-  expect(trimLimits(timeline.shots, 1)).toEqual({ headMs: 1500, tailMs: 1500, totalMs: 1500 });
+  const most = { moreMs: 0 };
+  expect(trimLimits(timeline.shots, 0)).toEqual({
+    ...{ headMs: 1240, tailMs: 1150, totalMs: 4500 },
+    ...most,
+  });
+  expect(trimLimits(timeline.shots, 1)).toEqual({
+    ...{ headMs: 1500, tailMs: 1500, totalMs: 1500 },
+    ...most,
+  });
   const { shots } = applyCuts(timeline, [cut(1, 9000, 9000), cut(2, 1000, 1000)]);
-  expect(shots[0]).toMatchObject({ endMs: 2700, lines: [{ startMs: 40, endMs: 2650 }] });
+  expect(shots[0]).toMatchObject({ endMs: 2610, lines: [{ startMs: 0, endMs: 2610 }] });
   expect((shots[1]?.endMs ?? 0) - (shots[1]?.startMs ?? 0)).toBe(500);
 });
 
@@ -337,11 +344,14 @@ test('照标准音重说的：核对过的自动放，现场声不再叠；有�
   expect(automatic.captions[1]).toMatchObject({ startMs: 4400, endMs: 7800 });
   // 台词和现场声都在里面，配音和另外补的都不再放。
   expect(toExportPlan(automatic).cues.map(({ mediaId }) => mediaId)).toEqual(['重说']);
-  expect(gapsOf(applyVoices(withRevoice(), []).shots.slice(0, 2), settings())).toEqual([]);
+  expect(gapsOf(applyVoices(withRevoice(), settings()).shots.slice(0, 2), settings())).toEqual([]);
 
   const files: VoiceChoice = { jobId: '任务', use: 'files', lines: [] };
   expect(
-    gapsOf(applyVoices(withRevoice(), [files]).shots, settings({ voices: [files] })),
+    gapsOf(
+      applyVoices(withRevoice(), settings({ voices: [files] })).shots,
+      settings({ voices: [files] }),
+    ),
   ).toContainEqual(
     expect.objectContaining({
       ...{ text: '2 个镜头照角色的声音重说好了，放的是你选的别的声音', isMinor: true },
@@ -354,22 +364,21 @@ test('照标准音重说的：核对过的自动放，现场声不再叠；有�
 
   for (const verdict of ['bad', 'unchecked'] as const) {
     const doubtful = withRevoice({ verdict });
-    const { shots } = applyVoices(doubtful, []);
+    const { shots } = applyVoices(doubtful, settings());
     expect(shots[0]?.voice).toBe('unmatched');
     expect(gapsOf(shots, settings()).map(({ text }) => text)).toContain(
       '2 个镜头照角色的声音重说过，核对没有过或者没有核对，先不放，请听一遍',
     );
     const heard: VoiceChoice = { jobId: '任务', use: 'revoiced', soundId: '重说', lines: [] };
-    expect(applyVoices(doubtful, [heard]).shots[0]?.voice).toBe('revoiced');
+    expect(applyVoices(doubtful, settings({ voices: [heard] })).shots[0]?.voice).toBe('revoiced');
     // 听的是以前那一条，不算听过现在的。
-    expect(applyVoices(doubtful, [{ ...heard, soundId: '以前的' }]).shots[0]?.voice).toBe(
-      'unmatched',
-    );
+    const stale = settings({ voices: [{ ...heard, soundId: '以前的' }] });
+    expect(applyVoices(doubtful, stale).shots[0]?.voice).toBe('unmatched');
   }
   // 台词改过，说的就不是它了。
   const edited = withRevoice({ lines: lines.map((line) => ({ ...line, text: '别的话' })) });
-  expect(applyVoices(edited, []).shots[0]?.voice).toBe('unmatched');
-  const old = applyVoices(withRevoice({ isOld: true }), []).shots.slice(0, 2);
+  expect(applyVoices(edited, settings()).shots[0]?.voice).toBe('unmatched');
+  const old = applyVoices(withRevoice({ isOld: true }), settings()).shots.slice(0, 2);
   expect(gapsOf(old, settings())).toMatchObject([
     { text: '2 个镜头的台词照的是以前的标准音', isMinor: true },
   ]);
@@ -380,7 +389,7 @@ test('认出来了又不想用：换回我们的录音，照台词的长短和�
   const [first] = timeline.shots as [TimelineShot];
   const slow = { ...first, lines: first.lines.map((line) => ({ ...line, pauseMs: 2000 })) };
   const voices: VoiceChoice[] = [{ jobId: '任务1', use: 'files', lines: [] }];
-  expect(applyVoices({ ...timeline, shots: [slow] }, voices)).toMatchObject({
+  expect(applyVoices({ ...timeline, shots: [slow] }, settings({ voices }))).toMatchObject({
     durationMs: 3800,
     shots: [
       {
@@ -395,7 +404,7 @@ test('台词改过、加减过，换了候选，或者视频没有声音：选�
   const timeline = shared([320, 3600], [4500, 6000]);
   const good = chosen([320, 3600], [4500, 6000]);
   const unused = (voices: VoiceChoice[], from = timeline) => {
-    const { shots } = applyVoices(from, voices);
+    const { shots } = applyVoices(from, settings({ voices }));
     expect(shots).toEqual(from.shots);
     return gapsOf(shots, settings({ voices })).filter(({ text }) => text.includes('没有用上'));
   };
@@ -455,7 +464,10 @@ test('随便怎么选：镜头首尾相接，每一截画面都在自己的那�
     const timeline = shared(...times);
     const lines = suggestTimes(sharingVideo(timeline.shots, '任务'));
     const use = random.chance(0.8) ? ('video' as const) : ('files' as const);
-    const { shots, durationMs } = applyVoices(timeline, [{ jobId: '任务', use, lines }]);
+    const { shots, durationMs } = applyVoices(
+      timeline,
+      settings({ voices: [{ jobId: '任务', use, lines }] }),
+    );
     let end = 0;
     for (const { startMs, endMs, picture } of shots) {
       expect(startMs).toBe(end);
@@ -556,7 +568,10 @@ test('改设置的输入：不认识的字段、超出范围的都不收', () =>
   expect(accepts({ zoom: 2 })).toBe(false);
   const shot = { ...{ shotId: crypto.randomUUID(), jobId: crypto.randomUUID() }, ownSound: false };
   expect(accepts({ shots: [{ ...shot, headMs: 100, tailMs: 0 }] })).toBe(true);
-  expect(accepts({ shots: [{ ...shot, headMs: 150, tailMs: 0 }] })).toBe(false);
+  // 能停在任何一毫秒，结尾还能多放。
+  expect(accepts({ shots: [{ ...shot, headMs: 292, tailMs: -308 }] })).toBe(true);
+  expect(accepts({ shots: [{ ...shot, headMs: -40, tailMs: 0 }] })).toBe(false);
+  expect(accepts({ shots: [{ ...shot, headMs: 41.7, tailMs: 0 }] })).toBe(false);
   // 每一句先开口再说完，后一句在前一句说完之后。
   const lines = (...times: [number, number][]) => [
     {

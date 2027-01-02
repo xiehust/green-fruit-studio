@@ -1,11 +1,12 @@
 import {
-  type AspectRatio,
   describeFrame,
   describeGaps,
   type EpisodeExports,
+  type EpisodeTimeline,
   EXPORT_KINDS,
   type ExportKind,
   type FinalExport,
+  type FinalPlan,
   type FinalSettings,
   PACK_TOO_LARGE,
   SPACE_RESERVE,
@@ -32,11 +33,12 @@ import { usePolling } from '../usePolling.ts';
 interface Props {
   workId: string;
   episodeId: string;
-  aspectRatio: AspectRatio;
+  /** 画面多大、每秒几帧。 */
+  frame: Pick<EpisodeTimeline, 'aspectRatio' | 'frameRate'>;
   /** 没有裁过的，用来列出还差什么。 */
   shots: readonly TimelineShot[];
   settings: FinalSettings;
-  durationMs: number;
+  plan: FinalPlan;
   /** 照保存好的设置，现在导出的会是哪一份。刚保存、还没有读到新的时为 null。 */
   fingerprint: string | null;
   /** 有没保存的修改，导出的就不是眼前看到的。 */
@@ -59,10 +61,10 @@ const NAMES: Record<ExportKind, string> = { video: '导出 MP4', pack: '导出�
 function Loaded({
   workId,
   episodeId,
-  aspectRatio,
+  frame,
   shots,
   settings,
-  durationMs,
+  plan,
   fingerprint,
   isSaved,
   loaded,
@@ -106,7 +108,7 @@ function Loaded({
     }
   }
   async function start(kind: ExportKind) {
-    const gaps = describeGaps(shots, settings);
+    const gaps = describeGaps(shots, settings, plan);
     if (gaps) {
       const isSure = await confirm({
         title: '还有这些没有处理，仍然导出？',
@@ -122,7 +124,7 @@ function Loaded({
     <>
       <div className="inspector-section">
         <p>
-          整集 {clock(durationMs)}，{describeFrame(aspectRatio)}，不花钱。
+          整集 {clock(plan.timeline.durationMs)}，{describeFrame(frame)}，不花钱。
         </p>
         <div className="actions">
           <Button

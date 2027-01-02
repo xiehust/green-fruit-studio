@@ -41,25 +41,25 @@ const agentAnswerShape = {
     answerShape.scenes.element.extend({
       shots: z.array(
         sceneShape.shots.element.extend({
-          seconds: z.int().positive().optional().describe('几秒，整数。不填按字数估，多半偏长'),
+          seconds: z.int().positive().optional().describe('不填按字数估，多半偏长'),
         }),
       ),
     }),
   ),
 };
 
-const versionSchema = z.int().positive().describe('用 read_breakdown 读到的 version');
+const versionSchema = z.int().positive();
 
 export const scriptTools: Tool[] = [
   readTool({
     name: 'read_script',
     title: '读剧本原文',
     description:
-      '读一集剧本的原文，每段都有编号 n。不知道是哪一集时，只填 workId，先列出每一集和它的拆分稿。第一次拆之前，另外填 rules: true 读一遍怎样拆，再读原文。',
+      '读一集剧本的原文，每段都有编号 n。只填 workId 是列出每一集和它的拆分稿。第一次拆之前，先填 rules: true 读怎样拆。',
     input: z.strictObject({
-      workId: z.uuid().optional().describe('列出这部作品的每一集剧本'),
-      scriptEpisodeId: z.uuid().optional().describe('读这一集的原文'),
-      rules: z.boolean().default(false).describe('只读怎样拆和要交的格式，不读原文'),
+      workId: z.uuid().optional(),
+      scriptEpisodeId: z.uuid().optional(),
+      rules: z.boolean().default(false),
       from: fromSchema,
     }),
     run: async ({ call }, { workId, scriptEpisodeId, rules, from }) => {
@@ -136,11 +136,11 @@ export const scriptTools: Tool[] = [
     name: 'add_script',
     title: '存进一份剧本',
     description:
-      '把主人给的剧本原文一字不改地存进作品。里面有“第 1 集”“第 2 集”这样的标题时会自动分集。Word 文件请主人在网页的剧本页导入。存进去之后不能改，也不能删。',
+      '把主人给的剧本原文一字不改地存进作品，“第 1 集”这样的标题会自动分集。Word 文件请主人在剧本页导入。存进去之后不能改，也不能删。',
     input: z.strictObject({
       workId: z.uuid(),
-      name: pastedScriptSchema.shape.name.describe('文件名或剧本的名字，没有就不填'),
-      text: z.string().min(1).describe('完整的原文，不要删改、不要概括'),
+      name: pastedScriptSchema.shape.name.describe('没有就不填'),
+      text: z.string().min(1).describe('完整的原文'),
     }),
     run: async ({ call }, { workId, name, text }) => {
       const script = await call<Script>('POST', `/api/works/${workId}/scripts`, {
@@ -173,14 +173,14 @@ export const scriptTools: Tool[] = [
     name: 'submit_breakdown',
     title: '交拆好的剧本',
     description:
-      '把一集剧本拆成场和镜头之后交上来。程序逐字核对：引用的台词要在那一段里找得到，原文的每一段都要有去处。对不上的会列出来，这时什么都没有保存，改好再交。很长的一集分几次交：前几次填 more: true，之后的填 mode: append；只改几场时用 mode: replace，不用整集重写。',
+      '把拆好场和镜头的一集交上来。程序逐字核对：引用的台词要在那一段里找得到，原文每一段都要有去处。对不上的会列出来，什么都不保存，改好再交。长的分几次交：前几次填 more: true，之后的填 mode: append；只改几场用 mode: replace。',
     input: z.strictObject({
       scriptEpisodeId: z.uuid(),
       mode: z
         .enum(['start', 'append', 'replace'])
         .default('start')
         .describe(
-          'start：从头交；append：接在上次交的后面；replace：用 scenes 换掉上次交的第 replaceFrom 到 replaceTo 场，别的字段填了才换',
+          'append 接在上次的后面；replace 用 scenes 换掉第 replaceFrom 到 replaceTo 场，别的字段填了才换',
         ),
       replaceFrom: z.int().positive().optional(),
       replaceTo: z.int().positive().optional(),
@@ -193,7 +193,7 @@ export const scriptTools: Tool[] = [
       acceptProblems: z
         .boolean()
         .default(false)
-        .describe('改过还是对不上，而你确定原文就是这样时才填 true。问题会留着给主人看'),
+        .describe('改过还对不上、你确定原文就是这样才填 true，问题留给主人看'),
     }),
     shown: Object.fromEntries(
       Object.entries(agentAnswerShape).map(([field, schema]) => [field, describeInput(schema)]),
@@ -234,7 +234,7 @@ export const scriptTools: Tool[] = [
     name: 'read_breakdown',
     title: '看拆分稿',
     description:
-      '看一份拆分稿。part 填 issues 看还要处理的问题和每个问题的办法（默认）；shots 看每一场和每个镜头；characters 看角色和地点。改之前要先读，拿到 version。',
+      '看一份拆分稿，改之前先读。part：issues 还要处理的问题和办法；shots 每一场和每个镜头；characters 角色和地点。',
     input: z.strictObject({
       breakdownId: z.uuid(),
       part: z.enum(['issues', 'shots', 'characters']).default('issues'),
@@ -289,7 +289,7 @@ export const scriptTools: Tool[] = [
   writeTool({
     name: 'edit_breakdown',
     title: '改拆分稿',
-    description: `改一份还没有确认的拆分稿。可以用 resolve 照问题里给的办法处理，也可以用 operations 直接改，一次最多 50 处，按先后执行，有一处不行就全部不改。编号用 read_breakdown 读到的，after 填 null 是放到最前。operations 里每一项是 {"type": …, 其余字段}：
+    description: `改还没有确认的拆分稿。resolve 照问题里给的办法处理，operations 直接改，一次最多 50 处，按先后执行，有一处不行就全部不改。编号和 version 用 read_breakdown 读到的，after 填 null 是放到最前。operations 里每一项是 {"type": …, 其余字段}：
 edit_title title；
 add_scene after location；edit_scene sceneId changes{location,time,setting}；split_scene shotId（从它起另成一场）；merge_scene sceneId（和下一场合并）；move_scene sceneId after；remove_scene sceneId；rename_location from to；
 add_shot sceneId after paragraphs[]；edit_shot shotId changes{durationMs,size,cameraMove,action,cast[角色编号]}；split_shot shotId paragraph at（在这一段的第几个字拆开）；merge_shot shotId（和下一个合并）；move_shot shotId sceneId after；remove_shot shotId；
@@ -304,7 +304,7 @@ edit_props props[]；dismiss key（看过，不用处理）。`,
         .array(z.strictObject({ key: z.string(), option: z.int().positive() }))
         .max(50)
         .default([])
-        .describe('照问题里给的办法处理：key 是问题的，option 是第几个办法'),
+        .describe('key 是问题的，option 是第几个办法'),
       operations: z.array(z.unknown()).max(50).default([]),
     }),
     destructive: true,
@@ -347,14 +347,11 @@ edit_props props[]；dismiss key（看过，不用处理）。`,
     name: 'confirm_breakdown',
     title: '确认剧本',
     description:
-      '主人看过拆分稿、说可以之后才能调用。建成正式的一集：场、镜头、台词，还有里面新的角色和地点。确认之后拆分稿不能再改，要改就到镜头里改。',
+      '主人看过拆分稿、说可以之后才能调用，version 用 read_breakdown 读到的。建成正式的一集，连同新的角色和地点。之后拆分稿不能再改，要改就到镜头里改。',
     input: z.strictObject({
       breakdownId: z.uuid(),
       version: versionSchema,
-      again: z
-        .boolean()
-        .default(false)
-        .describe('这一集剧本已经建过一集，主人仍然要再多建一集时才填 true'),
+      again: z.boolean().default(false).describe('已经建过，主人仍要再多建一集才填 true'),
     }),
     needsQuote: true,
     run: async ({ call }, { breakdownId, version, again }) => {

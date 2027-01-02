@@ -1,17 +1,19 @@
 import { spawn } from 'node:child_process';
 import { setPriority } from 'node:os';
 import {
-  type AspectRatio,
   AUDIO_BITRATE,
   type ExportPiece,
-  FRAME_RATE,
+  type ExportPlan,
   FRAME_SIZES,
   fillsFrame,
+  frameAt,
   type LevelPoint,
   LOUDNESS_LUFS,
   labelBox,
   levelAt,
   PEAK_DBTP,
+  planFrameRate,
+  titleFadeMs,
   VIDEO_MAX_BITRATE,
 } from '@green-fruit/shared';
 import { measureLoudness, passedEnv, probeFrames, probePicture } from './audio-video.ts';
@@ -104,12 +106,16 @@ function encode(
 
 /** 至少取这么长，才一定有一帧。 */
 const LAST_FRAME_MS = 100;
+/** 从要的地方再早这么多开始读，正在显示的那一帧才一定读得到。比一帧长就够。 */
+const LEAD_MS = 100;
 
 export interface PieceFiles {
   /** 视频或图。全黑时为 null。 */
   picture: string | null;
   /** 和 piece.captions 一一对应的图，以及放在画面的哪里。 */
   captions: { path: string; top: number }[];
+  /** 和 piece.titles 一一对应。 */
+  titles: { path: string; top: number }[];
   /** “AI 生成”的图。不标明时为 null。 */
   label: string | null;
 }
@@ -118,10 +124,12 @@ export interface PieceFiles {
 export async function encodePiece(
   piece: ExportPiece,
   files: PieceFiles,
-  { aspectRatio, brightness }: { aspectRatio: AspectRatio; brightness: readonly LevelPoint[] },
+  plan: Pick<ExportPlan, 'aspectRatio' | 'frameRate' | 'brightness'>,
   output: string,
   { threads, ...options }: RunOptions & { threads: number },
 ): Promise<void> {
+  const { aspectRatio, brightness } = plan;
+  const frameRate = planFrameRate(plan);
   const { width, height } = FRAME_SIZES[aspectRatio];
   const frames = piece.endFrame - piece.startFrame;
   const local = ['-protocol_whitelist', 'file'];
@@ -135,8 +143,9 @@ export async function encodePiece(
     // 声音可能比画面长，裁到画面放完之后的，停在最后一帧。
     const last = Math.max(0, (durationMs ?? Number.POSITIVE_INFINITY) - LAST_FRAME_MS);
     const start = Math.min(fromMs, last);
-    const length = Math.max(LAST_FRAME_MS, toMs - start);
-    inputs.push(...['-ss', String(start / 1000), '-t', String(length / 1000)]);
+    const lead = Math.min(start, LEAD_MS);
+    const length = lead + Math.max(LAST_FRAME_MS, toMs - start);
+    inputs.push(...['-ss', String((start - lead) / 1000), '-t', String(length / 1000)]);
     inputs.push(...local, '-i', files.picture);
     // 导出的一律写成高清的算法，不换算的话颜色会偏。
     const colors = usesOldColors ? ':in_color_matrix=bt601:out_color_matrix=bt709' : '';
@@ -145,41 +154,60 @@ export async function encodePiece(
       ? ['increase', `crop=${size}`]
       : ['decrease', `pad=${size}:-1:-1`];
     steps.push(
-      `[0:v]fps=${FRAME_RATE}:start_time=0,scale=${size}:force_original_aspect_ratio=${fit}:flags=lanczos${colors},${trim},setsar=1,tpad=stop_mode=clone:stop=-1`,
+      // 那一刻正在显示的那一帧放在最前面，和浏览器一样，不是下一帧。
+      `[0:v]setpts=PTS-${lead / 1000}/TB,fps=${frameRate}:start_time=0,scale=${size}:force_original_aspect_ratio=${fit}:flags=lanczos${colors},${trim},setsar=1,tpad=stop_mode=clone:stop=-1`,
     );
   } else if (piece.picture.kind === 'still' && files.picture) {
     inputs.push(...local, '-i', files.picture);
     // 图铺满画面，多出来的裁掉。
     steps.push(
-      `[0:v]scale=${size}:force_original_aspect_ratio=increase:flags=lanczos:out_color_matrix=bt709:out_range=tv,crop=${size},setsar=1,format=yuv420p,loop=-1:1,fps=${FRAME_RATE}`,
+      `[0:v]scale=${size}:force_original_aspect_ratio=increase:flags=lanczos:out_color_matrix=bt709:out_range=tv,crop=${size},setsar=1,format=yuv420p,loop=-1:1,fps=${frameRate}`,
     );
   } else {
-    inputs.push('-f', 'lavfi', '-i', `color=c=black:s=${width}x${height}:r=${FRAME_RATE}`);
+    inputs.push('-f', 'lavfi', '-i', `color=c=black:s=${width}x${height}:r=${frameRate}`);
     steps.push('[0:v]setsar=1');
   }
-  steps[0] += `,trim=end_frame=${frames},setpts=N/${FRAME_RATE}/TB,format=yuv420p[p0]`;
+  steps[0] += `,trim=end_frame=${frames},setpts=N/${frameRate}/TB,format=yuv420p[p0]`;
 
   let last = 'p0';
-  const overlay = (path: string, x: number, y: number, when: string) => {
+  /** before 是叠上去之前先做什么，when 是哪几帧要叠。 */
+  const overlay = (
+    path: string,
+    { x, y, before = '', when = '' }: { x: number; y: number; before?: string; when?: string },
+  ) => {
     const index = inputs.filter((one) => one === '-i').length;
     inputs.push(...local, '-i', path);
     const next = `p${index}`;
     const matrix = 'scale=out_color_matrix=bt709:out_range=tv,format=yuva420p';
-    steps.push(`[${index}:v]${matrix}[o${index}]`);
+    steps.push(`[${index}:v]${before}${matrix}[o${index}]`);
     steps.push(`[${last}][o${index}]overlay=${x}:${y}${when}[${next}]`);
     last = next;
   };
-  for (const [index, { startFrame, endFrame }] of piece.captions.entries()) {
+  const during = ({ startFrame, endFrame }: { startFrame: number; endFrame: number }) =>
+    `:enable='between(n,${startFrame - piece.startFrame},${endFrame - piece.startFrame - 1})'`;
+  for (const [index, caption] of piece.captions.entries()) {
     const file = files.captions[index];
     if (!file) throw new Error('字幕的图不够');
-    const [from, to] = [startFrame - piece.startFrame, endFrame - piece.startFrame - 1];
-    overlay(file.path, 0, file.top, `:enable='between(n,${from},${to})'`);
+    overlay(file.path, { x: 0, y: file.top, when: during(caption) });
+  }
+  for (const [index, { title, ...span }] of piece.titles.entries()) {
+    const file = files.titles[index];
+    if (!file) throw new Error('片名的图不够');
+    // 时间换成从这一条开始算起，渐变就和它在哪几个镜头里没有关系。加上 zero 秒，免得在它开始之前是负的：fade 不认负的时间。
+    // 图读进来时一格是 1/25 秒，别的帧数对不上，有的版本会漏掉一两帧，所以先换成一格一帧，都用整数算。
+    const zero = Math.ceil(frames / frameRate) + 1;
+    const moved = zero * frameRate + piece.startFrame - frameAt(title.startMs, frameRate);
+    const fade = titleFadeMs(title) / 1000;
+    const last = zero + (title.endMs - title.startMs) / 1000 - fade;
+    const fades = `fade=in:st=${zero}:d=${fade}:alpha=1,fade=out:st=${last}:d=${fade}:alpha=1`;
+    const before = `format=rgba,loop=-1:1,settb=1/${frameRate},setpts=N+${moved},${fades},setpts=PTS-${moved},`;
+    overlay(file.path, { x: 0, y: file.top, before, when: during(span) });
   }
   if (files.label) {
     const { left, top } = labelBox(aspectRatio);
-    overlay(files.label, left, top, '');
+    overlay(files.label, { x: left, y: top });
   }
-  const dim = dimming(piece, brightness);
+  const dim = dimming(piece, brightness, frameRate);
   steps.push(
     `[${last}]${dim ? `${dim},` : ''}setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709[out]`,
   );
@@ -187,12 +215,14 @@ export async function encodePiece(
     [
       ...inputs,
       ...['-filter_complex', steps.join(';'), '-map', '[out]', '-an'],
-      ...['-frames:v', String(frames), '-threads', String(threads)],
+      // 不写明的话，编码时一律当成 25 帧，24 帧的时间就乱了。
+      ...['-frames:v', String(frames), '-r', String(frameRate), '-threads', String(threads)],
       ...['-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-profile:v', 'high'],
       ...['-maxrate', String(VIDEO_MAX_BITRATE), '-bufsize', String(VIDEO_MAX_BITRATE * 2)],
-      ...['-pix_fmt', 'yuv420p', '-g', String(FRAME_RATE * 2)],
+      ...['-pix_fmt', 'yuv420p', '-g', String(frameRate * 2)],
       ...['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709'],
-      ...['-video_track_timescale', '12800', '-f', 'mp4', output],
+      // 24、25 和 30 帧都除得尽，每一帧的时间都是准的。
+      ...['-video_track_timescale', '19200', '-f', 'mp4', output],
     ],
     options,
   );
@@ -202,15 +232,19 @@ export async function encodePiece(
 const BLACK = 16 / 255;
 
 /** 渐入渐出：整个画面连同字幕一起变暗。这一段一直是亮的时为空。 */
-function dimming({ startFrame, endFrame }: ExportPiece, brightness: readonly LevelPoint[]): string {
-  const msAt = (frame: number) => (frame * 1000) / FRAME_RATE;
+function dimming(
+  { startFrame, endFrame }: ExportPiece,
+  brightness: readonly LevelPoint[],
+  frameRate: number,
+): string {
+  const msAt = (frame: number) => (frame * 1000) / frameRate;
   const isBright = [startFrame, endFrame].every((frame) => levelAt(brightness, msAt(frame)) === 1);
   const isInside = brightness.some(
     ({ atMs, level }) => level < 1 && atMs > msAt(startFrame) && atMs < msAt(endFrame),
   );
   if (isBright && !isInside) return '';
   // 折线写成一层套一层的判断。T 是从整集开头数起的毫秒。
-  const at = `((n+${startFrame})*${1000 / FRAME_RATE})`;
+  const at = `((n+${startFrame})*${1000 / frameRate})`;
   const last = brightness.at(-1)?.level ?? 1;
   let level = String(last);
   for (let index = brightness.length - 1; index >= 0; index -= 1) {

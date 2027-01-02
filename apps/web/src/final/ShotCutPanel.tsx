@@ -1,15 +1,22 @@
 import {
   type Ambience,
   chooseField,
+  DEFAULT_FRAME_RATE,
+  describeLength,
+  type FinalSettings,
+  type FrameRate,
+  frameAt,
   isPlainCut,
+  isSong,
   limitTrim,
+  msOfFrame,
   playsField,
   playsOwnSound,
   playsVideo,
   type ShotCut,
   shotCutOf,
+  snapTrim,
   type TimelineShot,
-  TRIM_STEP_MS,
   trimLimits,
   unusedCutOf,
 } from '@green-fruit/shared';
@@ -23,7 +30,7 @@ import { Button, ButtonLink } from '../ui/Button.tsx';
 import { Switch } from '../ui/Field.tsx';
 import { Slider } from '../ui/Slider.tsx';
 
-const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} 秒`;
+const seconds = (ms: number) => `${(ms / 1000).toFixed(ms % 100 === 0 ? 1 : 2)} 秒`;
 /** 停在结尾之前一点点，看得到裁完之后的最后一帧。 */
 const LAST_FRAME_MS = 60;
 
@@ -32,12 +39,16 @@ export function ShotCutPanel({
   shots,
   index,
   cuts,
+  music,
+  frameRate = DEFAULT_FRAME_RATE,
   onChange,
   player,
 }: {
   shots: readonly TimelineShot[];
   index: number;
   cuts: readonly ShotCut[];
+  music: FinalSettings['music'];
+  frameRate?: FrameRate | undefined;
   onChange: (cuts: ShotCut[]) => void;
   player: RefObject<PreviewPlayer | null>;
 }) {
@@ -84,38 +95,43 @@ export function ShotCutPanel({
   const look = (insideMs: number) => {
     requestAnimationFrame(() => player.current?.seekTo({ shotId, insideMs }));
   };
+  const snap = (trim: Pick<ShotCut, 'headMs' | 'tailMs'>) =>
+    snapTrim(trim, limits, { fullMs, frameRate });
   const setHead = (headMs: number) => {
-    change({ headMs });
+    change(snap({ headMs, tailMs: cut.tailMs }));
     look(0);
   };
   const setTail = (tailMs: number) => {
-    change({ tailMs });
-    look(fullMs - cut.headMs - tailMs - LAST_FRAME_MS);
+    const next = snap({ headMs: cut.headMs, tailMs });
+    change(next);
+    look(fullMs - next.headMs - next.tailMs - LAST_FRAME_MS);
   };
   /** 用播放头停着的地方裁。 */
   const cutHere = (edge: 'head' | 'tail') => {
     const place = player.current?.place;
     if (place?.shotId !== shotId) return setNote('播放头不在这个镜头里，请先移过来');
-    const step = (ms: number) => Math.round(ms / TRIM_STEP_MS) * TRIM_STEP_MS;
     const at = cut.headMs + place.insideMs;
-    const wanted = edge === 'head' ? step(at) : step(fullMs - at);
+    const wanted = edge === 'head' ? at : fullMs - at;
     const max =
       edge === 'head'
-        ? Math.min(limits.headMs, limits.totalMs - cut.tailMs)
+        ? Math.min(limits.headMs, limits.totalMs + limits.moreMs - Math.max(0, cut.tailMs))
         : Math.min(limits.tailMs, limits.totalMs - cut.headMs);
     if (edge === 'head') setHead(Math.min(max, wanted));
     else setTail(Math.min(max, wanted));
-    if (wanted > max) setNote('再多就裁到台词，或者太短了，已经裁到最多');
+    if (wanted > max + 1000 / frameRate) {
+      setNote('再多就裁到台词，或者太短了，已经裁到最多');
+    }
   };
-  const hasLines = shot.lines.length > 0;
-  const sound = soundOf(shot);
-  const isPlaying = playsOwnSound(shot, cut);
+  const hasLines = shot.lines.some(({ sung }) => !sung);
+  const sound = soundOf(shot, music);
+  const isPlaying = playsOwnSound(shot, cut, music);
   const unused = unusedCutOf(cuts, shot);
   return (
     <div className="inspector-section">
       {header}
       <p className="muted">
-        裁完 {seconds(fullMs - cut.headMs - cut.tailMs)}，原来 {seconds(fullMs)}
+        现在放 {describeLength(fullMs - cut.headMs - cut.tailMs, frameRate)}，镜头写的是{' '}
+        {seconds(fullMs)}
         {hasLines && '。不能裁到台词'}
       </p>
       {picture.isOpened && spareMs >= SPARE_MIN_MS && (
@@ -134,15 +150,37 @@ export function ShotCutPanel({
       <Trim
         label="开头裁掉"
         value={cut.headMs}
-        max={Math.min(limits.headMs, limits.totalMs - cut.tailMs)}
+        max={Math.min(limits.headMs, limits.totalMs + limits.moreMs - Math.max(0, cut.tailMs))}
+        frameRate={frameRate}
         onChange={setHead}
       />
       <Trim
         label="结尾裁掉"
-        value={cut.tailMs}
-        max={Math.min(limits.tailMs, limits.totalMs - cut.headMs)}
+        value={Math.max(0, cut.tailMs)}
+        max={Math.max(0, Math.min(limits.tailMs, limits.totalMs - cut.headMs))}
+        frameRate={frameRate}
         onChange={setTail}
       />
+      {limits.moreMs >= 1000 / frameRate && (
+        <Trim
+          label="结尾多放"
+          value={Math.max(0, -cut.tailMs)}
+          max={limits.moreMs}
+          frameRate={frameRate}
+          note="视频后面还有"
+          onChange={(moreMs) => setTail(moreMs === 0 ? 0 : -moreMs)}
+        />
+      )}
+      {cut.tailMs + Math.min(cut.headMs, limits.moreMs) > 1000 / frameRate && cut.headMs > 0 && (
+        <div className="actions">
+          {/* 只想换一个开头、长短不变，是最常见的一种。 */}
+          <Button size="small" onClick={() => setTail(-Math.min(cut.headMs, limits.moreMs))}>
+            {limits.moreMs >= cut.headMs
+              ? `结尾补上，还是放 ${seconds(fullMs)}`
+              : '结尾补到视频放完为止'}
+          </Button>
+        </div>
+      )}
       <div className="actions">
         <Button size="small" icon={Scissors} onClick={() => cutHere('head')}>
           从现在这一帧开始
@@ -164,7 +202,7 @@ export function ShotCutPanel({
             disabled={!sound.canChoose}
             // 选得和平常一样的不用记，以后听出别的来还照平常的。
             onChange={(on) =>
-              change({ ownSound: on === playsOwnSound(shot, undefined) ? null : on })
+              change({ ownSound: on === playsOwnSound(shot, undefined, music) ? null : on })
             }
           >
             {hasLines ? '再叠上视频自己的声音' : '放视频自己的声音'}
@@ -180,9 +218,9 @@ export function ShotCutPanel({
       {(picture.fieldId || picture.canAddField) && hasLines && shot.voice !== 'revoiced' && (
         <div className="final-group">
           <Switch
-            checked={playsField(shot, cut)}
+            checked={playsField(shot, cut, music)}
             disabled={!picture.fieldId}
-            onChange={(on) => save(chooseField(shot, cut, on))}
+            onChange={(on) => save(chooseField(shot, cut, on, music))}
           >
             放补的现场声
           </Switch>
@@ -206,6 +244,7 @@ const describeCut = ({ headMs, tailMs, ownSound, fieldSound }: ShotCut) =>
   [
     headMs > 0 && `开头裁了 ${seconds(headMs)}`,
     tailMs > 0 && `结尾裁了 ${seconds(tailMs)}`,
+    tailMs < 0 && `结尾多放了 ${seconds(-tailMs)}`,
     ownSound !== null && (ownSound ? '放着视频自己的声音' : '关掉了视频自己的声音'),
     fieldSound !== undefined && (fieldSound ? '放着补的现场声' : '关掉了补的现场声'),
   ]
@@ -213,13 +252,19 @@ const describeCut = ({ headMs, tailMs, ownSound, fieldSound }: ShotCut) =>
     .join('、');
 
 /** 能不能放视频自己的声音，以及为什么。 */
-function soundOf({ picture }: TimelineShot): {
-  canChoose: boolean;
-  text: string;
-} {
+function soundOf(
+  { picture }: TimelineShot,
+  music: FinalSettings['music'],
+): { canChoose: boolean; text: string } {
   if (picture.kind === 'video' && picture.ownSoundId) {
     if (picture.ambience === 'silent') {
       return { canChoose: false, text: '这个视频从头到尾没有声音。' };
+    }
+    if (isSong(music)) {
+      return { canChoose: true, text: `歌是主声，镜头自己的声音平常不放。${LOUDER}` };
+    }
+    if (picture.ambience === 'talking' && picture.isUploaded) {
+      return { canChoose: true, text: '里面像是有人在说话，所以先不放。打开听一遍再决定。' };
     }
     return { canChoose: true, text: OWN_SOUNDS[picture.ambience ?? 'speech'] };
   }
@@ -243,27 +288,35 @@ function Trim({
   label,
   value,
   max,
+  frameRate,
+  note = '最多',
   onChange,
 }: {
   label: string;
   value: number;
   max: number;
+  /** 每次动一帧。 */
+  frameRate: number;
+  note?: string;
   onChange: (value: number) => void;
 }) {
+  // 拖的时候数第几帧，不数毫秒：一帧常常不是整数毫秒。
+  const frames = Math.floor((max * frameRate) / 1000 + 0.01);
+  const toMs = (frame: number) => (frame === frames ? max : msOfFrame(frame, frameRate));
   return (
     <div className="final-range">
       <span>{label}</span>
       <b>{seconds(value)}</b>
       <Slider
         label={label}
-        value={value}
-        max={Math.max(TRIM_STEP_MS, max)}
-        step={TRIM_STEP_MS}
-        disabled={max === 0}
-        format={seconds}
-        onChange={onChange}
+        value={Math.min(frames, frameAt(value, frameRate))}
+        max={Math.max(1, frames)}
+        step={1}
+        disabled={frames === 0}
+        format={(frame) => seconds(toMs(frame))}
+        onChange={(frame) => onChange(toMs(frame))}
       />
-      <span className="hint">{max === 0 ? '不能再裁' : `最多 ${seconds(max)}`}</span>
+      <span className="hint">{frames === 0 ? '不能再裁' : `${note} ${seconds(max)}`}</span>
     </div>
   );
 }

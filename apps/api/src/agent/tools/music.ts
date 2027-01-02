@@ -44,7 +44,7 @@ export const musicTools: Tool[] = [
     name: 'read_music',
     title: '看音乐',
     description:
-      '看歌和配乐：出好的几首里哪些字可能没唱准，已有的是哪些。等结果填 waitSeconds，最多 50。一首歌每句几时唱，填 musicId。',
+      '看歌和配乐：出好的几首里哪些字可能没唱准，已有的是哪些。等结果填 waitSeconds。一首歌每句几时唱，填 musicId。',
     input: z.strictObject({
       workId: z.uuid(),
       musicId: z.uuid().optional(),

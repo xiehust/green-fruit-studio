@@ -50,7 +50,7 @@ test('每个镜头一小段，首尾相接，帧数加起来正好；字幕跨�
     [43, 88],
     [88, 133],
   ]);
-  expect(pieces.at(-1)?.endFrame).toBe(frameAt(5300));
+  expect(pieces.at(-1)?.endFrame).toBe(frameAt(5300, 25));
   expect(pieces.map(({ captions }) => captions.map((c) => [c.startFrame, c.endFrame]))).toEqual([
     [[38, 43]],
     [[43, 53]],
@@ -119,7 +119,7 @@ test('不一样的写明是哪个镜头、哪里不一样，前面的长短变�
   expect(now({ captionStyle: { size: 'large', place: 'low' } })).toEqual(['字幕的样子变了']);
   const levels = [{ atMs: 0, level: 0.4 }];
   const music = { mediaId: '音乐', fromMs: 0, startMs: 0, endMs: 9000, levels };
-  expect(now({ music })).toEqual(['背景音乐变了']);
+  expect(now({ music })).toEqual(['音乐变了']);
   expect(now({ brightness: [{ atMs: 0, level: 0 }] })).toEqual(['开头结尾的渐变变了']);
   expect(now({ labeled: false })).toEqual(['“AI 生成”的标识变了']);
 

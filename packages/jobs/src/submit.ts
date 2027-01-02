@@ -2,6 +2,7 @@ import type { Database } from '@green-fruit/db';
 import {
   type AgentBreakdownInput,
   type BreakdownInput,
+  IMPORTED_VIDEO,
   type ImageInput,
   type MusicInput,
   RECORDING_MODEL,
@@ -522,6 +523,85 @@ export async function addRecording(
     const message = '自己上传的录音，没有花费';
     await recordEvents(trx, [{ ...job, status: 'succeeded', message, userId }]);
     return true;
+  });
+}
+
+/**
+ * 在别处做好、导进来的视频，直接就是一个成功的视频任务，见 ADR 0038：没有请模型生成，花费是 0，不检查预算。文件要先写好。
+ * 同一个请求编号重复导入时什么都不做。段刚刚合成或拆开、镜头变过时返回 null，什么都不写。
+ */
+export async function addImportedVideo(
+  db: Kysely<Database>,
+  video: {
+    requestId: string;
+    workId: string;
+    userId: string;
+    /** agent 的哪一步导进来的。 */
+    activityId: string | null;
+    segmentId: string;
+    /** 导入时看到的这一段的镜头，按先后。 */
+    shots: readonly { id: string; number: number }[];
+    input: VideoInput;
+    file: ResultFile;
+  },
+): Promise<{ id: string; created: boolean } | null> {
+  const { requestId, workId, userId, segmentId, shots, input, file } = video;
+  const [first] = shots;
+  if (!first) return null;
+  return db.transaction().execute(async (trx) => {
+    // 锁住段，合成一段、拆开和删镜头都要等着。
+    const segment = await trx
+      .selectFrom('segments')
+      .select('id')
+      .where('id', '=', segmentId)
+      .where('retired_shots', 'is', null)
+      .forShare()
+      .executeTakeFirst();
+    const now = await trx
+      .selectFrom('shots')
+      .select('id')
+      .where('segment_id', '=', segmentId)
+      .orderBy('position')
+      .execute();
+    const isSame = now.length === shots.length && now.every(({ id }, at) => id === shots[at]?.id);
+    if (!segment || !isSame) return null;
+    const added = await trx
+      .insertInto('jobs')
+      .values({
+        request_id: requestId,
+        request_item: '',
+        work_id: workId,
+        kind: 'video',
+        model: IMPORTED_VIDEO.model,
+        model_label: IMPORTED_VIDEO.label,
+        simulated: IMPORTED_VIDEO.simulated,
+        segment_id: segmentId,
+        shot_id: first.id,
+        shot_number: first.number,
+        agent_activity_id: video.activityId,
+        input: JSON.stringify(input),
+        estimated_cents: 0,
+        cost_cents: 0,
+        cost_state: 'settled',
+        status: 'succeeded',
+        created_by: userId,
+      })
+      .onConflict((conflict) => conflict.constraint('jobs_request_unique').doNothing())
+      .returning('id')
+      .executeTakeFirst();
+    if (!added) {
+      const { id } = await trx
+        .selectFrom('jobs')
+        .select('id')
+        .where('request_id', '=', requestId)
+        .executeTakeFirstOrThrow();
+      return { id, created: false };
+    }
+    const job = { id: added.id, workId };
+    await attachResult(trx, job, file);
+    const message = '在别处做好、导入的视频，没有花费';
+    await recordEvents(trx, [{ ...job, status: 'succeeded', message, userId }]);
+    return { id: added.id, created: true };
   });
 }
 

@@ -13,6 +13,7 @@ import { EmptyState } from '../ui/EmptyState.tsx';
 import { Segmented } from '../ui/Field.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { ProgressBar } from '../ui/Progress.tsx';
+import { useImportVideos } from './ImportVideos.tsx';
 import { ChosenCandidate, NextShot } from './NextShot.tsx';
 import { Overlay } from './Overlay.tsx';
 import { References } from './References.tsx';
@@ -142,6 +143,7 @@ export function Compare({
   /** 正在放大对照的那张定稿。 */
   const [zoom, setZoom] = useState<{ imageId: string | null } | null>(null);
   const expired = expiredCandidate(jobs);
+  const importing = useImportVideos();
 
   // 上面多出来的几条，每条占一些高度，画面让出来，不用滚动就能看到播放和选用。
   const above =
@@ -149,6 +151,7 @@ export function Compare({
     (candidates.length > CAPACITY[view] ? 70 : 0) +
     (running.length > 0 ? 72 : 0) +
     (paused.length > 0 ? 92 : 0) +
+    importing.rows * 62 +
     // 播放下面多写一行：和哪个镜头合成一段。
     ((shown[0]?.shots.length ?? 0) > 1 ? 16 : 0);
   const ratio = candidates[0]?.aspectRatio === '16:9' ? 16 / 9 : 9 / 16;
@@ -195,6 +198,7 @@ export function Compare({
               onChange={(next) => onChoices({ ...choices, view: next })}
             />
           )}
+          <span className="shot-import">{importing.button}</span>
         </header>
         {reminders}
         {candidates.length > CAPACITY[view] && (
@@ -206,6 +210,7 @@ export function Compare({
             onToggle={(id) => setStage(toggled(stage, view, id))}
           />
         )}
+        {importing.status}
         <Running />
         {paused.length > 0 && (
           <Notice tone="warning">
@@ -372,10 +377,21 @@ function Running() {
 
 /** 一个候选都没有时，说明差哪一步，直接带过去。 */
 function NothingYet() {
-  const { preview } = useShot();
+  const { preview, shot } = useShot();
   const jobs = useJobs();
-  const isSpeechMissing = jobs.lines.some((line) => !line.take);
+  const isSpeechMissing = jobs.lines.some(({ take, sung }) => !take && !sung);
   const isFilled = preview?.quote != null;
+  // 画面里的人在唱的，要照着歌的口型拍，studio 里拍不了。画外的照平常拍。
+  const sung = new Set(jobs.lines.flatMap((line) => (line.sung ? line.lineId : [])));
+  const isSung = shot.lines.some(({ id, offscreen }) => sung.has(id) && !offscreen);
+  if (isSung) {
+    return (
+      <EmptyState icon={Clapperboard}>
+        画面里的人在唱，studio
+        里还不能照着歌拍。在别处拍好之后，点上面的“导入视频”。画面里没有人在唱的，把这句改成画外音，就能在这里生成。
+      </EmptyState>
+    );
+  }
   return (
     <EmptyState
       icon={Clapperboard}
@@ -390,7 +406,7 @@ function NothingYet() {
       }
     >
       {isFilled
-        ? '内容齐了，还没有生成过。每次成功生成的视频都是一个候选。'
+        ? '内容齐了，还没有生成过。每次成功生成的视频都是一个候选，也可以导入在别处拍好的。'
         : isSpeechMissing
           ? '还没有候选。先把台词的配音准备好，再生成视频。'
           : '还没有候选。先把右边的内容填完，再生成视频。'}

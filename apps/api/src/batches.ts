@@ -413,7 +413,7 @@ class Planner {
   }
 
   /** 没有能用的配音的台词：能配的，和不能配的原因。 */
-  #planSpeech({ shots, speaking, opening }: SegmentContent) {
+  #planSpeech({ shots, speaking, opening, sung }: SegmentContent) {
     const todo: SpeechQuote[] = [];
     const reasons: BatchReason[] = [];
     // 照标准音说的用不到配音，不替主人花这份钱；还差东西的，由视频那边说差什么。
@@ -425,7 +425,7 @@ class Planner {
     for (const shot of shots) {
       const waiting = shot.lines.flatMap(({ id, characterId }) => {
         const line = this.#known.lines.get(id);
-        return line && !line.take ? [{ ...line, characterId }] : [];
+        return line && !line.take && !sung.has(id) ? [{ ...line, characterId }] : [];
       });
       const byReason = Map.groupBy(waiting, (line) => {
         const reason = this.#whyNotSpeak(line, this.#options.remakeExpired);

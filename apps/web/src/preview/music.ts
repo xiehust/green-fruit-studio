@@ -45,7 +45,10 @@ export class MusicTrack {
   /** 换音乐，或者只是改了音量。只改音量时，正在放的不停。 */
   set(music: FinalMusic | null) {
     const before = this.#music;
-    const isSame = before?.mediaId === music?.mediaId && before?.fromMs === music?.fromMs;
+    const isSame =
+      before?.mediaId === music?.mediaId &&
+      before?.fromMs === music?.fromMs &&
+      before?.startMs === music?.startMs;
     this.#music = music;
     this.#isShaped = false;
     if (isSame && before?.endMs === music?.endMs) return;
@@ -65,8 +68,10 @@ export class MusicTrack {
   #wanted(atMs: number): number[] {
     const music = this.#music;
     if (!music || atMs >= music.endMs) return [];
-    const first = Math.floor((music.fromMs + atMs) / CHUNK_MS);
-    const last = Math.ceil((music.fromMs + music.endMs) / CHUNK_MS) - 1;
+    // 还没有轮到时，先把开头的准备好。
+    const playedMs = Math.max(0, atMs - music.startMs);
+    const first = Math.floor((music.fromMs + playedMs) / CHUNK_MS);
+    const last = Math.ceil((music.fromMs + music.endMs - music.startMs) / CHUNK_MS) - 1;
     return Array.from({ length: AHEAD }, (_, index) => first + index).filter((one) => one <= last);
   }
 
@@ -132,8 +137,8 @@ export class MusicTrack {
     if (!this.#isShaped) this.#shape(music, nowMs, atContext);
     for (const [index, { buffer }] of this.#chunks) {
       if (!buffer || this.#scheduled.has(index)) continue;
-      const startMs = index * CHUNK_MS - music.fromMs;
-      const fromMs = Math.max(nowMs, startMs, 0);
+      const startMs = music.startMs + index * CHUNK_MS - music.fromMs;
+      const fromMs = Math.max(nowMs, startMs, music.startMs);
       const lengthMs = Math.min(startMs + buffer.duration * 1000, music.endMs) - fromMs;
       const { at, lateMs } = startAt(this.#context, atContext(fromMs));
       if (lengthMs <= lateMs) continue;

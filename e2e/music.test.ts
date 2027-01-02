@@ -1,9 +1,9 @@
 import { expect, type Page, test } from '@playwright/test';
 import { type MusicMachine, startMusicMachine } from '../test/support/music-machine.ts';
 import { makeRecording } from '../test/support/recordings.ts';
-import { checkAccessibility, THEMES } from './accessibility.ts';
+import { checkAccessibility, THEMES, theme } from './accessibility.ts';
 import { inStudio, SELF_HOSTED, SELF_HOSTED_SCORE_PORT, SELF_HOSTED_SONG_PORT } from './studios.ts';
-import { answer, createWork, signIn } from './support.ts';
+import { answer, createWork, openReadyShot, signIn } from './support.ts';
 
 /** 用自己的机器出歌、出配乐，两台机器都是本机的假服务。第一条接好，后面的都要用它。 */
 test.describe.configure({ mode: 'serial' });
@@ -149,6 +149,51 @@ test('出歌：词写错了先说，写好出两首；听得到，可疑的字�
     return scroll ? scroll.scrollWidth > scroll.clientWidth : true;
   });
   expect(isWide).toBe(false);
+});
+
+test('音乐页选用的歌，成片页设成这一集的歌：和歌词一样的台词自动有时间；手动调过能照歌词重填', async ({
+  page,
+}) => {
+  test.slow();
+  const { shotId, episodeId, workId } = await openReadyShot(page, {
+    ...{ name: '歌直接用', text: '晚风，绕过窗台。', durationMs: 4000 },
+  });
+  await page.goto(`/works/${workId}/music`);
+  await writeSong(page, '信纸');
+  await page.getByRole('radio', { name: '1', exact: true }).check();
+  await button(page, '出 1 首').click();
+  const first = region(page, '信纸的候选').getByRole('listitem').filter({ hasText: '1 号' });
+  await first.getByRole('button', { name: '用这一首' }).click(SLOW);
+  await expect(first).toContainText('已经放进音乐');
+
+  await page.goto(`/episodes/${episodeId}/final`);
+  const settings = page.getByRole('region', { name: '成片的设置' });
+  await settings.getByRole('tab', { name: '音乐' }).click();
+  const song = settings.locator('.final-music', { hasText: '信纸' });
+  await expect(song).toContainText('对过歌词');
+  await song.getByRole('radio').check();
+  await settings.getByText('这一集的歌', { exact: true }).click();
+  const line = settings.getByRole('group', { name: '晚风，绕过窗台。' });
+  await expect(line.getByRole('switch')).toBeChecked();
+  const from = line.getByLabel(/从歌的第几秒开始$/);
+  const wanted = await from.inputValue();
+  expect(Number(wanted)).toBeGreaterThan(0);
+  const refill = settings.getByRole('button', { name: '照歌词的时间填 1 句' });
+  await expect(refill).toHaveCount(0);
+  await from.fill('0.1');
+  await refill.click();
+  await expect(from).toHaveValue(wanted);
+  await checkAccessibility(await theme(page))(page, '成片：对过歌词的歌');
+  await settings.getByRole('button', { name: '保存' }).click();
+  await expect(settings.getByText('已保存')).toBeVisible();
+  const { cut } = await (await page.request.get(`/api/episodes/${episodeId}/final`)).json();
+  expect(cut).toMatchObject({
+    music: { role: 'song' },
+    lyrics: [{ startMs: Math.round(Number(wanted) * 1000) }],
+  });
+  // 在唱的人画面里看得见：写明拍不了和怎么办。
+  await page.goto(`/shots/${shotId}`);
+  await expect(page.getByText('画面里没有人在唱的，把这句改成画外音').first()).toBeVisible();
 });
 
 test('机器没开：写明怎样开；交了先排着，能不要；开好了自动做', async ({ page }) => {

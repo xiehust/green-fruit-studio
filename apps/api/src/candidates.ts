@@ -143,7 +143,8 @@ export async function compareCandidates(
     .where('jobs.id', '=', anyOf(jobIds))
     .execute();
   const inputs = new Map(rows.map((row) => [row.id, row.input as VideoInput]));
-  const snapshots = [...inputs.values()].map((input) => input.snapshot);
+  // 导进来的不是照定稿和配音做的，不用查。
+  const snapshots = [...inputs.values()].flatMap((one) => (one.imported ? [] : one.snapshot));
   const origins = await readOrigins(db, snapshots);
   const voices = await readVoices(db, snapshots);
   const acceptances = await readAcceptances(db, [...inputs.keys()]);
@@ -153,9 +154,9 @@ export async function compareCandidates(
   const compared = rows.flatMap((row) => {
     const content = contents.get(row.segment_id ?? '');
     if (!content) return [];
-    const { snapshot: then, request } = inputs.get(row.id) as VideoInput;
+    const { snapshot: then, request, imported } = inputs.get(row.id) as VideoInput;
     const before: ComparedSegment = {
-      segment: then,
+      segment: withoutLines(then, content.sungOffscreen),
       location: origins.get(then.location.approvedId) ?? UNKNOWN,
       looks: new Map(
         then.characters.flatMap(({ characterId, look }) =>
@@ -182,9 +183,11 @@ export async function compareCandidates(
       isSpoken: then.voice !== undefined,
       isOpened: then.opening !== undefined,
     });
-    const changes = compareSegments(before, now);
+    // 导进来的不会过期：它和提示词、定稿没有关系。
+    const changes = imported ? [] : compareSegments(before, now);
     const candidate: Candidate = {
       jobId: row.id,
+      imported: imported ? { name: imported.name, isOriginal: imported.isOriginal } : null,
       modelLabel: row.model_label,
       mode: row.video_mode ?? 'realtime',
       upscale: model?.upscale ?? null,
@@ -194,18 +197,25 @@ export async function compareCandidates(
         durationMs: row.duration_ms ?? 0,
       },
       aspectRatio: then.aspectRatio,
-      frameRate: model?.frameRate ?? DEFAULT_FRAME_RATE,
+      frameRate: imported?.frameRate ?? model?.frameRate ?? DEFAULT_FRAME_RATE,
       ...describeTimes(then),
+      // 里面几时说、说没说，都不知道。
+      ...(imported ? { captions: [] } : {}),
       soundNotes: [
-        ...describeSound(then, row.heard_lines ?? [], row.extra_ms ?? 0, row.talk_ms ?? 0),
+        ...describeSound(then, {
+          heard: row.heard_lines ?? [],
+          extraMs: row.extra_ms ?? 0,
+          talkMs: row.talk_ms ?? 0,
+          isImported: imported !== undefined,
+        }),
         ...(request.voice ? describeSpoken(then, row.speech) : []),
       ],
       simulated: row.simulated,
       free: model?.free ?? false,
       costCents: row.cost_cents,
       createdAt: row.created_at.toISOString(),
-      approvals: describeApprovals(before),
-      content: describeContent(then),
+      approvals: imported ? [] : describeApprovals(before),
+      content: imported ? [] : describeContent(then),
       prompt: request.prompt,
       ...toFreshness(changes, acceptances.get(row.id), (accepted) =>
         withoutSettled(accepted, changes, before, now),
@@ -219,9 +229,12 @@ export async function compareCandidates(
 /** 视频里的声音和发出去的录音比过之后，选用之前就该知道的。 */
 function describeSound(
   { shots }: SegmentSnapshot,
-  heard: readonly HeardLine[],
-  extraMs: number,
-  talkMs: number,
+  {
+    heard,
+    extraMs,
+    talkMs,
+    isImported,
+  }: { heard: readonly HeardLine[]; extraMs: number; talkMs: number; isImported: boolean },
 ): string[] {
   const textOf = new Map(shots.flatMap(({ lines }) => lines.map(({ id, text }) => [id, text])));
   const unfinished = heard.filter((line) => heardAs(line) === 'partial');
@@ -233,7 +246,9 @@ function describeSound(
       talkMs,
       shots.map(({ english }) => english?.sound ?? ''),
     )
-      ? ['没有台词，视频里却像是有人在说话，可能是模型自己编的，成片里先不放它的声音']
+      ? [
+          `没有台词，视频里却像是有人在说话，${isImported ? '' : '可能是模型自己编的，'}成片里先不放它的声音`,
+        ]
       : []),
   ];
 }
@@ -248,6 +263,18 @@ function describeSpoken({ shots }: SegmentSnapshot, speech: SpeechCheck | null):
   const { problems, details } = judgeSpeech(speech, (id) => names.get(id) ?? '');
   return [...problems, ...details];
 }
+
+/** 后来标成画外唱的那几句，现在的内容里没有，当时的也去掉再比：画面里本来就没有人在说，不用重新拍。 */
+const withoutLines = (segment: SegmentSnapshot, without: ReadonlySet<string>): SegmentSnapshot =>
+  without.size === 0
+    ? segment
+    : {
+        ...segment,
+        shots: segment.shots.map((shot) => ({
+          ...shot,
+          lines: shot.lines.filter(({ id }) => !without.has(id)),
+        })),
+      };
 
 /** 同一段、同一个模型、同一种拍法只算一次。 */
 function memoizeNow() {

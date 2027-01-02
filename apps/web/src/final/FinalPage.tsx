@@ -4,6 +4,9 @@ import {
   type FinalCut,
   type FinalSettings,
   type FinalView,
+  fillLyrics,
+  isSong,
+  lyricsFrom,
   planFinal,
 } from '@green-fruit/shared';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -25,9 +28,11 @@ import { useVersionedForm } from '../useVersionedForm.ts';
 import { CaptionPanel } from './CaptionPanel.tsx';
 import { ExportPanel } from './ExportPanel.tsx';
 import { Gaps } from './Gaps.tsx';
+import { LyricsPanel } from './LyricsPanel.tsx';
 import { MusicPanel } from './MusicPanel.tsx';
 import { ShotCutPanel } from './ShotCutPanel.tsx';
 import { SoundPanel } from './SoundPanel.tsx';
+import { TitlesPanel } from './TitlesPanel.tsx';
 import { VoicePanel } from './VoicePanel.tsx';
 import './final.css';
 
@@ -76,9 +81,17 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
   const { form, edit } = editor;
   const plan = useMemo(() => planFinal(timeline, form, musics), [timeline, form, musics]);
   /** 照主人选的换过声音，还没有裁。能裁多少、还差什么都看它。 */
-  const voiced = useMemo(() => applyVoices(timeline, form.voices).shots, [timeline, form.voices]);
+  const { voices, lyrics, music } = form;
+  const voiced = useMemo(
+    () => applyVoices(timeline, { voices, lyrics, music }).shots,
+    [timeline, voices, lyrics, music],
+  );
   /** 主人什么都没有选时放哪里的声音。 */
-  const automatic = useMemo(() => applyVoices(timeline, []).shots, [timeline]);
+  const automatic = useMemo(
+    () => applyVoices(timeline, { voices: [], lyrics, music }).shots,
+    [timeline, lyrics, music],
+  );
+  const song = isSong(music) ? musics.find(({ id }) => id === music?.musicId) : undefined;
 
   const [tab, setTab] = useState<TabName>('shot');
   /** 打开过一次之后就一直留着，正在做的进度和没弄清的提交都还在。 */
@@ -105,6 +118,17 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
     if (next === 'sound') setHasOpenedSound(true);
   };
   const change = (changes: Partial<FinalSettings>) => edit({ ...form, ...changes });
+  /** 设成这一集的歌、或者换了一首时，歌词对好的时间直接搬过来。没有换歌的，调过的那几句不动。 */
+  const changeMusic = (next: FinalSettings['music']) => {
+    const phrases = musics.find(({ id }) => id === next?.musicId)?.phrases;
+    const isOther = next?.musicId !== music?.musicId;
+    if (!next || !phrases || !isSong(next) || (isSong(music) && !isOther)) {
+      return change({ music: next });
+    }
+    const lines = timeline.shots.flatMap((one) => one.lines);
+    const found = lyricsFrom(phrases, lines, next.fromMs);
+    change({ music: next, lyrics: fillLyrics(lyrics, found, { keeps: !isOther }) });
+  };
   return (
     <div className="workspace final-workspace">
       <Workspace
@@ -132,6 +156,8 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
                         shots={voiced}
                         index={shotIndex}
                         cuts={form.shots}
+                        music={music}
+                        frameRate={timeline.frameRate}
                         onChange={(shots) => change({ shots })}
                         player={player}
                       />
@@ -149,7 +175,18 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
                 {
                   value: 'captions',
                   label: '字幕和画面',
-                  children: <CaptionPanel form={form} onChange={change} />,
+                  children: (
+                    <>
+                      <CaptionPanel form={form} onChange={change} />
+                      <TitlesPanel
+                        titles={form.titles}
+                        name={timeline.label}
+                        durationMs={plan.timeline.durationMs}
+                        onChange={(titles) => change({ titles })}
+                        player={player}
+                      />
+                    </>
+                  ),
                 },
                 {
                   value: 'music',
@@ -161,9 +198,21 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
                         musics={musics}
                         music={form.music}
                         durationMs={plan.timeline.durationMs}
-                        onChange={(music) => change({ music })}
+                        onChange={changeMusic}
                         refresh={refresh}
                       />
+                      {song && music && (
+                        <LyricsPanel
+                          shots={plan.timeline.shots}
+                          workId={workId}
+                          song={song}
+                          music={music}
+                          lyrics={lyrics}
+                          savedSongId={editor.saved.music?.musicId ?? null}
+                          onChange={(next) => change({ lyrics: next })}
+                          player={player}
+                        />
+                      )}
                     </>
                   ),
                 },
@@ -186,10 +235,10 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
                     <ExportPanel
                       workId={workId}
                       episodeId={episodeId}
-                      aspectRatio={timeline.aspectRatio}
+                      frame={timeline}
                       shots={voiced}
                       settings={form}
-                      durationMs={plan.timeline.durationMs}
+                      plan={plan}
                       fingerprint={
                         latest.cut.version === editor.saved.version ? latest.fingerprint : null
                       }
@@ -213,6 +262,7 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
         <Gaps
           shots={voiced}
           settings={form}
+          plan={plan}
           onChange={(shots) => change({ shots })}
           onFill={() => open('sound')}
           onOpen={(shotId) => {

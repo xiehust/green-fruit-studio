@@ -248,6 +248,8 @@ async function listen(
     const recorded = lines.flatMap(({ id, speech }) => (speech ? { id, ...speech } : []));
     const clips = recorded.map(({ mediaId }) => media.localPath(mediaId));
     const sounds = await readSounds(context, recorded);
+    // 带着一条静音的声音轨的很多，不能当成里面有人在说台词。
+    const { isSilent } = await findTalking(sound, signal);
     const { places, extraMs } = await findVoices(sound, clips, signal, sounds);
     const placeOf = new Map<string, VoicePlace | undefined>(
       recorded.map(({ id }, index) => [id, places[index]]),
@@ -266,7 +268,7 @@ async function listen(
       }),
       extraMs,
       talkMs: null,
-      isSilent: false,
+      isSilent,
     };
   } finally {
     await rm(directory, { recursive: true, force: true });

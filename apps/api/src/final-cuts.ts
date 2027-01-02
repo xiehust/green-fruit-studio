@@ -9,10 +9,13 @@ import {
   type FinalSettings,
   type FinalView,
   type Music,
+  phrasesOf,
   planFinal,
+  type SongTiming,
+  type TimedMusic,
   toExportPlan,
 } from '@green-fruit/shared';
-import type { Kysely } from 'kysely';
+import { type Kysely, sql } from 'kysely';
 import { readConsistently } from './consistent-read.ts';
 import { ApiError } from './errors.ts';
 import { readTimelineIn } from './timeline.ts';
@@ -57,6 +60,25 @@ export async function readMusics(db: Kysely<Database>, workId: string): Promise<
   }));
 }
 
+/** 对过歌词的，带上每一小段几时唱。 */
+async function withPhrases(
+  db: Kysely<Database>,
+  workId: string,
+  musics: readonly Music[],
+): Promise<TimedMusic[]> {
+  const rows = await db
+    .selectFrom('musics')
+    .innerJoin('song_details as own', 'own.media_id', 'musics.media_id')
+    .select(['musics.id', sql<SongTiming['lines'] | null>`own.timing -> 'lines'`.as('lines')])
+    .where('musics.work_id', '=', workId)
+    .execute();
+  const linesOf = new Map(rows.map(({ id, lines }) => [id, lines]));
+  return musics.map((music) => {
+    const lines = linesOf.get(music.id);
+    return { ...music, phrases: lines ? phrasesOf({ lines }) : null };
+  });
+}
+
 /** 照现在保存好的设置，要导出的是什么。 */
 export const exportPlanOf = ({
   cut,
@@ -76,7 +98,8 @@ export const readFinalView = (
   readConsistently(db, async (snapshot) => {
     const cut = await readFinalCut(snapshot, episodeId);
     const timeline = await readTimelineIn(snapshot, runtime, episodeId);
-    const musics = await readMusics(snapshot, timeline.workId);
+    const { workId } = timeline;
+    const musics = await withPhrases(snapshot, workId, await readMusics(snapshot, workId));
     const view = { cut, timeline, musics };
     return { ...view, fingerprint: fingerprintOf(exportPlanOf(view)) };
   });

@@ -643,9 +643,11 @@ export class PreviewPlayer {
     const { shots } = this.#timeline;
     const shotIndex = shotIndexAt(shots, at);
     // 视频里说晚了的话，会说到下一个镜头里去，所以也看前一个镜头的。
+    // 唱的跟着歌走，不一定在它自己的镜头里。
     const line = shots
-      .slice(Math.max(0, shotIndex - 1), shotIndex + 1)
-      .flatMap(({ lines }) => lines)
+      .flatMap(({ lines }, index) =>
+        lines.filter(({ sung }) => sung || index === shotIndex || index === shotIndex - 1),
+      )
       .find(({ startMs, endMs }) => startMs <= at && at < endMs);
     const failed = this.#cuesFrom(at).filter((one) => this.#sounds?.hasFailed(one));
     // 有配音代替的不算没有声音。

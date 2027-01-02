@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { describeSheet, VIDEO_MODELS, videoModelId } from '@green-fruit/models';
+import { describeSheet, VIDEO_MODELS, type VideoModel, videoModelId } from '@green-fruit/models';
 import {
   ACTIVE_STATUSES,
   type Allowance,
@@ -50,14 +50,13 @@ const WAIT_MAX_SECONDS = 50;
 const CHECK_EVERY_MS = 1000;
 const waitSchema = z.int().min(0).max(WAIT_MAX_SECONDS).default(0);
 
-/** 例如“magi-2（MAGI-2，真的花钱）”。 */
+/** 例如“magi-2（真的花钱）”，一样的写在一起。 */
+const modelsWhere = (isOne: (model: VideoModel) => boolean) =>
+  VIDEO_MODELS.filter(isOne).map(videoModelId).join('、');
 const MODELS = [
-  ...VIDEO_MODELS.filter(({ free }) => !free).map(
-    (model) => `${videoModelId(model)}（${model.simulated ? '模拟，不花钱' : '真的花钱'}）`,
-  ),
-  `用主人自己的机器、不收钱的 ${VIDEO_MODELS.filter(({ free }) => free)
-    .map(videoModelId)
-    .join('、')}`,
+  `${modelsWhere(({ free, simulated }) => !free && !simulated)}（真的花钱）`,
+  `${modelsWhere(({ free }) => free === true)}（主人自己的机器，不收钱）`,
+  `${modelsWhere(({ free, simulated }) => !free && simulated)}（模拟，不花钱）`,
 ];
 /** 按三种范围分开写太长，合成一种，收的时候照样逐种核对。 */
 const SHOWN_SCOPE = {
@@ -69,33 +68,32 @@ const SHOWN_SCOPE = {
   },
   required: ['kind'],
 };
-const SCOPE_TEXT =
-  '给镜头做时填：episode 一集、scene 一场，填 id；segments 选中的几段，填 ids（segmentId）';
+const SCOPE_TEXT = 'episode 一集、scene 一场，填 id；segments 几段，填 ids（segmentId）';
 const fields = {
   scope: batchScopeSchema.optional(),
-  speech: z.boolean().default(true).describe('补齐还没有的配音'),
-  video: z.boolean().default(true).describe('补齐还没有的视频。照配音拍的先要有配音，可能分两次'),
+  speech: z.boolean().default(true).describe('补齐配音'),
+  video: z.boolean().default(true).describe('补齐视频。照配音拍的先要有配音，可能分两次'),
   fromOpenings: z
     .boolean()
     .default(false)
     .describe('平常禁止，主人点名才填 true：只拍选好开场图的，拍过也再拍；false 不用开场图'),
-  remakeExpired: z.boolean().default(false).describe('可能过期的也再做一个'),
+  remakeExpired: z.boolean().default(false).describe('过期的也再做'),
   candidates: z.int().min(1).max(BATCH_CANDIDATES_MAX).default(1).describe('每段出几个候选'),
   videoModel: z
     .string()
     .nullable()
     .default(null)
-    .describe(`只这一次统一用的视频模型：${MODELS.join('、')}。不填就用主人选好的`),
+    .describe(`只这一次用：${MODELS.join('、')}。不填就用主人选好的`),
   mode: z
     .enum(VIDEO_MODES)
     .nullable()
     .default(null)
-    .describe('只这一次用的生成方式：batch 批量，便宜，要等；realtime 实时。不填就用主人选好的'),
+    .describe('只这一次用：batch 批量，便宜，要等；realtime 实时。不填就用主人选好的'),
   images: z
     .array(
       z.strictObject({
-        lookId: z.uuid().optional().describe('给这个造型出三视图'),
-        locationId: z.uuid().optional().describe('给这个地点出全景'),
+        lookId: z.uuid().optional().describe('出三视图'),
+        locationId: z.uuid().optional().describe('出全景'),
         count: z.int().min(1).max(IMAGES_AT_ONCE_MAX).default(1).describe('几张'),
       }),
     )
@@ -106,7 +104,7 @@ const fields = {
     .enum(['missing', 'remake', 'revoice', 'revoice_all'])
     .optional()
     .describe(
-      '只补声音：missing 做没有的现场声和环境声，remake 全部重做；revoice 照角色的标准音重说拍好的台词，revoice_all 全部重说',
+      '只补声音：missing 没有的现场声和环境声，remake 全部重做；revoice 照标准音重说台词，revoice_all 全部重说',
     ),
 };
 type Options = z.output<z.ZodObject<typeof fields>>;
@@ -120,7 +118,7 @@ export const generateTools: Tool[] = [
     name: 'quote',
     title: '报价',
     description:
-      '生成之前先报价：能做几个、多少钱、是模拟的还是真的花钱、哪些还不能做和为什么。只算，不提交。给镜头报价填 scope，给造型和地点的图报价填 images，可以一起填。',
+      '生成之前先报价：能做几个、多少钱、是不是真的花钱、哪些不能做和为什么。只算，不提交。镜头填 scope，造型和地点的图填 images，可以一起填。',
     input: z.strictObject(fields),
     shown: { scope: { description: SCOPE_TEXT, ...SHOWN_SCOPE } },
     run: async ({ call }, options) => {
@@ -185,10 +183,15 @@ export const generateTools: Tool[] = [
     name: 'generate',
     title: '提交生成',
     description:
-      '提交配音、视频和图片，参数和 quote 一样，先看过报价再用。全部不收费的（模拟的、用主人自己机器的）直接提交。有一个收费的，整份都照收费的来：主人给过额度、够付整笔的，直接从额度里花，回答写还剩多少；不然变成“等主人批准”：什么都没有提交，把网址和金额原样告诉主人，等他在网页上点。收费的尽量一次提全，不收费的分开提。',
+      '提交配音、视频和图片，参数和 quote 一样，先看过报价再用。全部不收费的（模拟的、用主人自己机器的）直接提交。有一个收费的，整份都照收费的来：主人给过额度、够付整笔的直接花，回答写还剩多少；不然变成“等主人批准”：什么都没有提交，把网址和金额原样告诉主人，等他在网页上点。收费的一次提全，不收费的分开提。',
     input: z.strictObject(sameFields),
-    // 每一项怎样填，quote 里写过了。
-    shown: { scope: SHOWN_SCOPE, images: { type: 'array', items: { type: 'object' } } },
+    // 每一项怎样填、能填哪几种，quote 里写过了，这里只列名字。
+    shown: {
+      ...{ scope: { type: 'object' }, images: { type: 'array', items: { type: 'object' } } },
+      ...{ speech: { type: 'boolean' }, video: { type: 'boolean' } },
+      ...{ candidates: { type: 'integer' }, sound: { type: 'string' } },
+      ...{ videoModel: { type: ['string', 'null'] }, mode: { type: ['string', 'null'] } },
+    },
     run: async ({ call, quote: words }, options) => {
       const sounds = await readSounds(call, options);
       if (sounds) {
@@ -270,7 +273,7 @@ export const generateTools: Tool[] = [
     name: 'change_jobs',
     title: '取消任务，或者接着交',
     description:
-      '取消还没有做完的，或者让余额不足停下、又变了的接着交。不收费的直接取消；里面有收费的，整份变成“等主人批准”。写着“状态不明”的，只能由主人在网页上处理。',
+      '取消没有做完的，或者让余额不足停下、又变了的接着交。有收费的，整份变成“等主人批准”。“状态不明”的只能由主人在网页上处理。',
     input: z.strictObject({
       do: z.enum(['cancel', 'resume']).describe('cancel 填 jobIds 或 batchId；resume 填 workId'),
       jobIds: z.array(z.uuid()).max(100).default([]),
@@ -297,7 +300,7 @@ export const generateTools: Tool[] = [
     name: 'check_approval',
     title: '看主人批准了没有',
     description:
-      '看一份“等主人批准”的结果。waitSeconds 最多 50，有结果就马上回来。主人还没有批准时，结束这一轮等他说话，不要一直反复问。',
+      '看一份“等主人批准”的结果。等结果填 waitSeconds。主人还没有批准时，结束这一轮等他说话。',
     input: z.strictObject({ approvalId: z.uuid(), waitSeconds: waitSchema }),
     run: async ({ call }, { approvalId, waitSeconds }) => {
       const deadline = Date.now() + waitSeconds * 1000;
@@ -316,7 +319,7 @@ export const generateTools: Tool[] = [
   writeTool({
     name: 'withdraw_approval',
     title: '撤回等批准的一份',
-    description: '主人还没有批准，又不要做了时，撤回你提的那一份。',
+    description: '撤回你提的、主人还没有批准的那一份。',
     input: z.strictObject({ approvalId: z.uuid() }),
     run: async ({ call }, { approvalId }) => {
       const approval = await call<Approval>('POST', `/api/approvals/${approvalId}/withdraw`);
@@ -335,7 +338,7 @@ export const generateTools: Tool[] = [
     name: 'check_jobs',
     title: '看进度，等结果',
     description:
-      '看生成做到哪里。填 batchId（generate 或 check_approval 返回的）、jobIds，或者 workId 看整部作品最近的。waitSeconds 最多 50，有结果就马上回来；还没有好的，告诉主人在等什么，不要一直反复问。',
+      '看生成做到哪里。填 batchId（generate 或 check_approval 返回的）、jobIds，或者 workId 看最近的。等结果填 waitSeconds；还没有好的，告诉主人在等什么，不要一直反复问。',
     input: z.strictObject({
       batchId: z.uuid().optional(),
       jobIds: z.array(z.uuid()).max(20).optional(),
