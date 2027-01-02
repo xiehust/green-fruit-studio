@@ -312,6 +312,8 @@ test.describe('用真实的模型', () => {
 
   test('预算在别的窗口设好了，切回来就能出图，不用再填', async ({ page }) => {
     await signIn(page);
+    // 收费的才要预算，所以先接上真的图片模型。
+    await connect(page);
     await createLook(page, '别处设预算');
     const pay = bar(page).getByRole('button', { name: /出 \d 套/ });
     await expect(bar(page).getByRole('region', { name: '设置预算上限' })).toContainText('是收费的');
