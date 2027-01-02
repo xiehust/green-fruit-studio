@@ -7,6 +7,7 @@ import {
   type Protocol,
   type SongTiming,
   sungCharacters,
+  sungLines,
   toStorable,
 } from '@green-fruit/shared';
 import { z } from 'zod';
@@ -87,6 +88,8 @@ export interface MusicRequestToVendor
   song: Uint8Array | null;
   /** 机器确实开着，马上要做。只用来更新界面，不能抛出错误。 */
   onReady?: () => Promise<void>;
+  /** 人不等了。 */
+  signal?: AbortSignal;
 }
 
 /** 一次请求就有结果，没有任务编号。错误的分法和 ImageVendor 一样。 */
@@ -159,12 +162,19 @@ export function readListening(
     values.every((value, index) => index === 0 || value >= (values[index - 1] ?? 0));
   const all = lines.flatMap(({ characters }) => characters);
   const isSung =
-    all.map((one) => one.text).join('') === sungCharacters(lyricsOnly(lyrics)).join('') &&
+    all.map((one) => one.text).join('') === sungLines(lyrics).flatMap(sungCharacters).join('') &&
     lines.every((line) => line.characters.length > 0 && line.end >= line.start) &&
     all.every(({ start, end }) => end >= start);
+  // 一处不一样说的是歌词里的几个字，不会超出去；加起来也不会比歌词还多。
+  const wanted = differences.map((one) => sungCharacters(one.wanted).length);
+  const isAbout =
+    differences.every(({ at }, index) => at + (wanted[index] ?? 0) <= all.length) &&
+    wanted.reduce((sum, one) => sum + one, 0) <= all.length &&
+    differences.length <= 2 * all.length + 1;
   const times = [...beats, ...downbeats, ...lines.map(({ end }) => end)];
   if (
     !isSung ||
+    !isAbout ||
     !isRising(all.map(({ start }) => start)) ||
     !isRising(beats) ||
     !isRising(downbeats) ||
@@ -198,12 +208,25 @@ export function readListening(
     ),
   };
 }
-/** 去掉写段落的那几行。 */
-const lyricsOnly = (lyrics: string) =>
-  lyrics
-    .split('\n')
-    .filter((line) => !/^\s*[[［【]/.test(line))
-    .join('\n');
+/**
+ * 歌做出来了，但要告诉主人的：没有唱完，或者没有一份谱合适。机器写的是英文的细节，这里换成他看得懂的。没有要说的为空字符串。
+ */
+export function describeResult(text: string): string {
+  let said: { cut_short?: unknown; problems?: unknown } | null = null;
+  try {
+    said = JSON.parse(text);
+  } catch {
+    return '';
+  }
+  return [
+    said?.cut_short === true && '可能没有唱完，模型到了上限。词短一些再出',
+    Array.isArray(said?.problems) &&
+      said.problems.length > 0 &&
+      '写了几份谱都不太合适，用的是最接近的一份，可能漏唱、多唱，或者前奏很长',
+  ]
+    .filter(Boolean)
+    .join('；');
+}
 
 /** 机器交回来的一份里有哪几个文件，各最多多大。上限照最长的歌、无损压缩算，多留一些。 */
 export const PACK_FILES: Record<Exclude<MusicJobKind, 'score'>, Record<string, number>> = {

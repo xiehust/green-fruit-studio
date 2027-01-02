@@ -545,6 +545,7 @@ export const failCharged = (db: Db, sent: Sent, reason: string, cents: number) =
  * - 拆剧本和整理提示词没有“状态不明”，标为失败，照“中断了”的规矩按预计的记账。
  * - 等着提示词的图片还没有定下要发什么，数据库不让它变成状态不明，也标为失败，按预计的记账。
  *
+ * - 交给自己机器的歌和配乐标为失败、释放：不收钱，也没有编号可以核对，再出一次就行。
  * - 供应商太忙停下、等人决定的图，状态和占用都不变，只写明备份之后可能又试过。
  *
  * agent 提的、等主人批准的也全部作废，给它的额度也收回：备份之后可能已经批准过、花过钱了。
@@ -566,7 +567,7 @@ export async function settleRestored(
     .orderBy(sql`kind = 'image_prompt'`)
     .orderBy('id')
     .execute();
-  const count: Settled = { unknown: 0, onOwnMachine: 0, failed: 0, retried: 0 };
+  const count: Settled = { unknown: 0, onOwnMachine: 0, failed: 0, music: 0, retried: 0 };
   const why = `恢复了 ${takenAt} 的备份，这个任务当时还没有交给供应商，之后可能已经交过、扣过费`;
   const cleared = {
     provider_status: null,
@@ -590,7 +591,7 @@ export async function settleRestored(
         message: problem,
         set: { ...cleared, problem, ...RELEASED },
       });
-      count.failed += 1;
+      count.music += 1;
       continue;
     }
     if (isText || (prompt_job_id !== null && final_input === null)) {
@@ -684,8 +685,10 @@ export interface Settled {
   unknown: number;
   /** 也改成“状态不明”，但是交给自己部署的机器的，不收钱，不用核对。 */
   onOwnMachine: number;
-  /** 改成“没有成功”的。 */
+  /** 改成“没有成功”的，花费先按预计的记。 */
   failed: number;
+  /** 也改成“没有成功”的歌和配乐：交给自己部署的机器的，不收钱。 */
+  music: number;
   /** 供应商太忙停下的图，备份之后可能又试过。 */
   retried: number;
 }
@@ -1397,6 +1400,15 @@ export const cancelUnsent = async (db: Db, id: string): Promise<boolean> =>
     onlyIf: sql<boolean>`cancel_requested_at is not null`,
     message: '这次没有交成，按之前的要求取消，已释放预算',
     set: CANCELLED,
+  });
+
+/** 自己的机器还在做音乐，人不等了：不收钱，也没有编号，不管它做成没有都不要了。 */
+export const stopMaking = (db: Db, sent: Sent): Promise<boolean> =>
+  writeBack(db, sent, {
+    from: ['submitting'],
+    to: 'cancelled',
+    message: '不等机器做完了，已经取消。没有花钱',
+    set: { ...CANCELLED, ...NOT_STALLED, problem: '' },
   });
 
 /** 已经在供应商那边的，记下来由后台去取消。能不能取消要看供应商有没有开始生成。 */

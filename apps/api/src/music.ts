@@ -91,6 +91,7 @@ export async function readMusicStudio(
           ...{ job, makes: row.kind as MusicMakes, number: Number(row.request_item) },
           ...{ name: input.name, lyrics: input.lyrics || null, style: input.style },
           ...{ seed: input.seed, timing: own?.timing ?? null, timingProblem: own?.problem ?? '' },
+          notes: own?.notes ?? '',
           musicId: row.music_id,
         },
       ];
@@ -113,7 +114,7 @@ export async function readMusicStudio(
 async function readDetails(db: Db, workId: string) {
   const rows = await db
     .selectFrom('song_details')
-    .select(['media_id', 'lyrics', 'timing', 'problem', 'vocals_id', 'accompaniment_id'])
+    .select(['media_id', 'lyrics', 'timing', 'problem', 'notes', 'vocals_id', 'accompaniment_id'])
     .where('work_id', '=', workId)
     .execute();
   return new Map(rows.map((row) => [row.media_id, row]));

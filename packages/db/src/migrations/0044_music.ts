@@ -103,6 +103,8 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       -- 每句每字几时唱、拍点和听写，类型是 SongTiming。没有对成的为 null，原因在 problem 里。
       timing jsonb check (jsonb_typeof(timing) = 'object'),
       problem text not null default '',
+      -- 歌本身要告诉主人的，例如没有唱完。再对一次歌词也不变。
+      notes text not null default '',
       -- 分出来的两条，要么都有，要么都没有。
       vocals_id uuid,
       accompaniment_id uuid,

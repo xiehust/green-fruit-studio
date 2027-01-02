@@ -72,6 +72,7 @@ export { MINIMAX } from './minimax/sites.ts';
 export { isMinimaxVoice, toVoiceId } from './minimax/voice-id.ts';
 export { MINIMAX_VOICES, type MinimaxVoice } from './minimax/voices.ts';
 export {
+  describeResult,
   findMusicModel,
   LISTENING_MAX_MS,
   LISTENING_MODEL,

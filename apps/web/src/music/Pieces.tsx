@@ -23,7 +23,7 @@ import { Panel } from '../ui/Panel.tsx';
 import { ProgressBar } from '../ui/Progress.tsx';
 import { notify } from '../ui/Toast.tsx';
 import { useAction } from '../useAction.ts';
-import { Lyrics } from './Lyrics.tsx';
+import { findSung, Lyrics } from './Lyrics.tsx';
 import { SongPlayer, type SongPlayerHandle } from './SongPlayer.tsx';
 
 /** 先显示这么多批，以前的收起来。 */
@@ -98,10 +98,10 @@ function Piece({
   unit: string;
   onChanged: () => Promise<void>;
 }) {
-  const { job, number, name, timing, timingProblem, musicId } = piece;
+  const { job, number, name, timing, timingProblem, notes, musicId } = piece;
   const { run, busy, problem } = useAction();
   const player = useRef<SongPlayerHandle>(null);
-  const [atMs, setAtMs] = useState<number | null>(null);
+  const [sungIndex, setSungIndex] = useState(-1);
   const [isOpen, setOpen] = useState(false);
   const title = `${name} ${number} 号`;
   const hasDoubts = timing !== null && findDoubts(timing).some(({ note }) => note !== '');
@@ -152,11 +152,12 @@ function Piece({
           mediaId={job.result.mediaId}
           durationMs={job.result.durationMs}
           label={title}
-          onTime={setAtMs}
+          onTime={(ms) => setSungIndex(findSung(timing, ms))}
         />
       ) : (
         <Making {...{ job, unit, busy }} onCancel={() => void cancel()} />
       )}
+      {notes && <p className="hint warning-text">{notes}。</p>}
       {timingProblem && <p className="hint">{timingProblem}。</p>}
       {timing && (
         <>
@@ -172,7 +173,11 @@ function Piece({
             {isOpen ? '收起歌词' : '看每一句'}
           </Button>
           {isOpen && (
-            <Lyrics timing={timing} atMs={atMs} onPlay={(ms) => player.current?.playFrom(ms)} />
+            <Lyrics
+              timing={timing}
+              sungIndex={sungIndex}
+              onPlay={(ms) => player.current?.playFrom(ms)}
+            />
           )}
         </>
       )}
@@ -207,7 +212,7 @@ export function Making({
         <strong>{status}</strong>
         <span className="muted">
           {job.cancelRequested
-            ? '正好在交给机器，没有交成就不做了'
+            ? '一两秒就好。机器可能还在做这一首，做完才轮到下一首'
             : isMaking
               ? `${MUSIC_BUSY_WORDS[job.kind as MusicJobKind]}。关掉页面也不影响`
               : isWaiting

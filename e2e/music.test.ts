@@ -49,6 +49,11 @@ test('没有填地址时写明去哪里设置；两台机器各填各的，测�
   await region(page, '出歌')
     .getByRole('link', { name: /填 自部署 YuE2/ })
     .click();
+  await expect(page.getByRole('link', { name: '看它的许可' })).toHaveAttribute(
+    'href',
+    /^https:\/\/github\.com\/multimodal-art-projection\/YuE\//,
+  );
+  await expect(page.getByText('公司要用，得另外向作者取得授权')).toBeVisible();
   // 填反了地址：存得进去，一测就知道。
   await page.getByLabel('接口地址').fill(`${composer.url}/v1/music`);
   await button(page, /^保存/).click();
@@ -62,6 +67,10 @@ test('没有填地址时写明去哪里设置；两台机器各填各的，测�
   await expect(own).toContainText('能连上，机器上有 YuE2');
   await expect(own.getByRole('row', { name: /自部署 YuE2/ })).toContainText('不另外计费');
   await page.goto('/models/music/new/self_hosted_stable_audio');
+  await expect(page.getByRole('link', { name: '去登记、看许可' })).toHaveAttribute(
+    'href',
+    'https://stability.ai/community-license',
+  );
   await page.getByLabel('接口地址').fill(composer.url);
   await button(page, /^保存/).click();
   await expect(region(page, '出配乐')).toContainText('已填地址');
@@ -99,6 +108,20 @@ test('出歌：词写错了先说，写好出两首；听得到，可疑的字�
   await line.click();
   await expect(second.getByRole('button', { name: '暂停信纸 2 号' })).toBeVisible();
   await expect(second.locator('li[aria-current]')).toHaveCount(1);
+  // 放的时候每一帧最多画一次。以前会不停地重画，占满一个处理器。
+  const drawn = await second.locator('.song-bars').evaluate(async (bars) => {
+    let count = 0;
+    const observer = new MutationObserver((changes) => {
+      count += changes.length;
+    });
+    observer.observe(bars, { attributes: true });
+    const from = performance.now();
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    observer.disconnect();
+    return (count / (performance.now() - from)) * 1000;
+  });
+  expect(drawn).toBeGreaterThan(5);
+  expect(drawn).toBeLessThan(130);
   // 放另一首，这一首停下。
   await batch.getByRole('button', { name: '播放信纸 1 号' }).click();
   await expect(second.getByRole('button', { name: '播放信纸 2 号' })).toBeVisible();

@@ -141,7 +141,7 @@ export async function startMusicMachine(
     }
     const failed = lyrics.includes('对不成');
     const result = {
-      ...{ seconds: SONG_SECONDS, cut_short: false },
+      ...{ seconds: SONG_SECONDS, cut_short: lyrics.includes('没唱完') },
       ...(body.listen && failed ? { listening_problem: 'listening failed: no memory' } : {}),
     };
     return packZip({

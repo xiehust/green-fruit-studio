@@ -5,11 +5,14 @@ import {
   type MusicMachine,
   startMusicMachine,
 } from '../../../test/support/music-machine.ts';
-import { readListening } from '../src/index.ts';
+import { describeResult, readListening } from '../src/index.ts';
 
 const LYRICS = '[主歌]\n晚风绕过窗台\n\n[副歌]\nlet it go 等你';
 const SONG = { durationMs: 6000, lyrics: LYRICS };
 const good = () => listeningOf('[Verse]\n晚风绕过窗台\n\n[Chorus]\nlet it go 等你', 6);
+const different = (at: number, wanted: string, heard: string) => ({
+  ...{ kind: 'different', at, wanted, heard },
+});
 const read = (value: object) => readListening(JSON.stringify(value), SONG);
 
 test('机器对出来的时间：换成毫秒，不超过歌的长度', () => {
@@ -39,6 +42,11 @@ test('不相信机器给的：写法不对、倒着走、超出长度、字对�
     changed({ end: 0 }),
     changed({ clear: 2 }),
     changed({ characters: [] }),
+    // 听写不一样的地方说的字比歌词还多：算起来会很久。
+    { ...rest, lines, differences: [different(99, '晚', '碗')] },
+    { ...rest, lines, differences: [different(0, '晚'.repeat(3000), '碗')] },
+    { ...rest, lines, differences: new Array(40).fill(different(0, '晚', '碗')) },
+    { ...rest, lines, differences: new Array(3000).fill(different(0, '', '碗')) },
     changed({ characters: first.characters.map((one) => ({ ...one, text: '坏' })) }),
   ]) {
     expect(read(wrong)).toEqual({ problem: '机器给的歌词时间不对，没有用' });
@@ -47,6 +55,14 @@ test('不相信机器给的：写法不对、倒着走、超出长度、字对�
   // 数据库存不了的字符去掉。
   const odd = changed({ section: 'A\0B' });
   expect(read(odd)).toMatchObject({ lines: [{ section: 'AB' }, {}] });
+});
+
+test('没有唱完的、没有一份谱合适的，告诉主人；看不懂的不说', () => {
+  expect(describeResult('{"cut_short": true, "problems": ["9 notes"]}')).toMatch(
+    /没有唱完.*；.*漏唱、多唱/,
+  );
+  const plain = ['{"cut_short": false, "problems": []}', '{}', 'null', '', '[1]'];
+  expect(plain.map(describeResult)).toEqual(plain.map(() => ''));
 });
 
 let singer: MusicMachine;

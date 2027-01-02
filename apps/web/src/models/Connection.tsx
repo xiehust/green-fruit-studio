@@ -11,6 +11,7 @@ import {
 import { useEffect } from 'react';
 import { SaveSection } from '../SaveSection.tsx';
 import { describeProvider } from './describe.ts';
+import { MusicLicense } from './MusicLicense.tsx';
 import { KeyFields, ProviderFields } from './ProviderFields.tsx';
 import { toForm, useProviderEditor } from './useProviderEditor.ts';
 
@@ -72,6 +73,7 @@ export function Connection({
       {alsoIn.length > 0 && (
         <p className="hint">这份连接也用在{alsoIn.join('、')}里，只填一次，在哪边改都一样。</p>
       )}
+      <MusicLicense protocol={provider.protocol} />
       <ProviderFields form={form} original={toForm(saved)} onChange={editor.edit} />
       <KeyFields
         auth={form.auth}

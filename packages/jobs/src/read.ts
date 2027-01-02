@@ -223,7 +223,12 @@ const canCancel = (row: Selectable<Database['jobs']>) =>
   row.status === 'queued' ||
   (row.status === 'submitted' &&
     row.cancel_requested_at === null &&
-    videoModelOf(row)?.canCancel === true);
+    videoModelOf(row)?.canCancel === true) ||
+  // 自己的机器做一首要几分钟，没有编号，也不收钱：不想等了随时能不要。
+  (row.status === 'submitting' &&
+    row.cancel_requested_at === null &&
+    isMusicJob(row.kind) &&
+    isFreeJob(row));
 
 function shotNumbersOf({ kind, input, shot_number }: Selectable<Database['jobs']>): number[] {
   if (kind === 'video') return (input as VideoInput).snapshot.shots.map(({ number }) => number);

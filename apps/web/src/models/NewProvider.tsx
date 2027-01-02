@@ -19,6 +19,7 @@ import { useCreate } from '../useCreate.ts';
 import { contains } from '../useVersionedForm.ts';
 import { describeAddress, PROTOCOL_GUIDES, suggestName } from './describe.ts';
 import { KIND_LABELS, kindsOf, type ModelKind } from './kinds.ts';
+import { MusicLicense } from './MusicLicense.tsx';
 import {
   connectionOf,
   emptyProvider,
@@ -243,6 +244,7 @@ export function NewProvider({
           。
         </p>
       )}
+      <MusicLicense protocol={protocol} />
       <ProviderFields form={form} onChange={setForm} fixedProtocol />
       {same && (
         <Notice tone="warning" role="status">

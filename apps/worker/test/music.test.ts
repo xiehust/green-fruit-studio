@@ -1,3 +1,4 @@
+import { writeFile } from 'node:fs/promises';
 import { transitions } from '@green-fruit/jobs';
 import { findDoubts, type Music, type MusicStudio, toModelLyrics } from '@green-fruit/shared';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -318,4 +319,49 @@ test('正好在交的时候点了取消：先记下，没有交成就取消，�
   await transitions.returnToQueue(studio.db, sent, '没有开', 0);
   await transitions.cancelUnsent(studio.db, id);
   expect(only(await me.read()).job.status).toBe('cancelled');
+});
+
+test('可能没有唱完的写明；之后再对一次歌词，这句话还在', async () => {
+  await sing({ lyrics: `${LYRICS}\n这一首没唱完` });
+  await start();
+  const piece = only(await me.settled());
+  expect(piece).toMatchObject({ notes: expect.stringContaining('没有唱完'), timingProblem: '' });
+  expect((await me.tryParts(await me.choose(piece))).statusCode).toBe(201);
+  const after = await me.settled();
+  expect(after.musics[0]?.parts).not.toBeNull();
+  expect(only(after).notes).toBe(piece.notes);
+});
+
+test('对歌词还排着，把那首歌删掉：轮到时写明删掉了，不交给机器，也不露出文件在哪里', async () => {
+  const music = await me.upload(await makeRecording({ format: 'mp3', seconds: 6 }));
+  expect((await me.tryParts(music, { lyrics: LYRICS })).statusCode).toBe(201);
+  await me.remove(music.id);
+  await start();
+  const problemOf = async () => {
+    const { rows } = await studio.pool.query(`select status, problem from jobs`);
+    return rows[0];
+  };
+  await expect.poll(problemOf, { timeout: 20_000 }).toEqual({
+    ...{ status: 'failed', problem: '那首歌已经删掉了，没有对' },
+  });
+  // 文件还在，但是打不开的，也不把程序的原话给人看。
+  const broken = await me.upload(await makeRecording({ format: 'mp3', seconds: 6 }));
+  await writeFile(studio.media.localPath(broken.mediaId), 'broken');
+  await me.tryParts(broken, { lyrics: LYRICS });
+  const [own] = (await me.settled()).musics;
+  expect(own?.partsJob?.problem).toBe('要对歌词的那首歌打不开，没有交给机器。请重新上传再试');
+  expect(singer.asked).toEqual([]);
+});
+
+test('机器正在唱，不想等了：马上取消，不花钱；机器上唱完的那一首不要', async () => {
+  singer.state.runMs = 20_000;
+  await sing();
+  await start();
+  await expect.poll(() => singer.asked.length, { timeout: 15_000 }).toBe(1);
+  const { job } = only(await me.read());
+  expect(job).toMatchObject({ status: 'submitting', canCancel: true });
+  expect(only(await me.cancel(job.id)).job).toMatchObject({ cancelRequested: true });
+  const after = only(await me.settled()).job;
+  expect([after.status, costOf(after)]).toEqual(['cancelled', RELEASED]);
+  expect(after.events.at(-1)?.message).toContain('不等机器做完了');
 });

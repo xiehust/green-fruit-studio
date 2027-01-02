@@ -107,7 +107,7 @@ export function createSelfHostedMusicVendor(
     model: model.model,
     simulated: false,
     giveUpAfterMs: runtime.selfHosted.giveUpAfterMs.submit,
-    async make({ kind, lyrics, style, seconds, seed, song, onReady }) {
+    async make({ kind, lyrics, style, seconds, seed, song, onReady, signal }) {
       const isOwn = kind === 'score' ? SELF_HOSTED_STABLE_AUDIO : SELF_HOSTED_YUE2;
       if (isOwn.model !== model.model) throw new RejectedError(`${model.label} 做不了这个`);
       const { isNew, listens } = await checkMusic(runtime, machine, model);
@@ -140,7 +140,11 @@ export function createSelfHostedMusicVendor(
       const { answer, file } = await askForFile(
         runtime,
         { baseUrl: machine.baseUrl, key: machine.key, allowsLoopback: true },
-        { ...{ method: 'POST', timeoutMs, maxBytes: PACK_MAX_BYTES }, ...asked[kind]() },
+        {
+          ...{ method: 'POST', timeoutMs, maxBytes: PACK_MAX_BYTES },
+          ...asked[kind](),
+          ...(signal ? { signal } : {}),
+        },
       ).catch((error) => {
         if (isNotSent(error)) throw explainNotSent(error, machine.name);
         throw new RejectedError(`等机器做的时候断开了，或者等得太久，没有拿到。${LOST}`);

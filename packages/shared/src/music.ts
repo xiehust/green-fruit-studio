@@ -39,6 +39,7 @@ export const SONG_SECTIONS = [
   { tag: 'Outro', label: '尾奏' },
 ] as const;
 const SECTION_LINE = /^[[［【]([^\]］】]{1,20})[\]］】]$/;
+const BRACKET = /[[［【\]］】]/;
 const sectionOf = (name: string) => {
   // 主歌 1、Verse 2 这样编号的也认。
   const plain = name.replace(/\s{0,3}\d{1,2}$/, '').trim();
@@ -55,6 +56,10 @@ const linesOf = (lyrics: string) =>
     .map((line) => line.trim())
     .filter(Boolean);
 
+/** 要唱的那几行，不算写段落的。发出去、收回来核对都用它，两边才对得上。 */
+export const sungLines = (lyrics: string): string[] =>
+  linesOf(lyrics).filter((line) => !SECTION_LINE.test(line));
+
 /** 唱得出来的字：汉字一个算一个，外文一个词算一个。 */
 export const sungCharacters = (line: string): string[] =>
   line.match(/[\u4e00-\u9fff]|[A-Za-z']+/g) ?? [];
@@ -69,9 +74,14 @@ export function lyricsProblem(lyrics: string): string | null {
       return `认不出段落“${name}”，只能写 ${known}`;
     }
   }
-  return lines.some((line) => !SECTION_LINE.test(line) && sungCharacters(line).length > 0)
-    ? null
-    : '还没有写歌词';
+  const sung = sungLines(lyrics);
+  // 写在一行里的，方括号里的字会被唱出来，每句的时间也对不上。
+  const mixed = sung.find((line) => BRACKET.test(line));
+  if (mixed) {
+    const shown = mixed.length > 20 ? `${mixed.slice(0, 20)}…` : mixed;
+    return `“${shown}”：段落要单独写一行，词写在下一行。方括号只用来写段落`;
+  }
+  return sung.some((line) => sungCharacters(line).length > 0) ? null : '还没有写歌词';
 }
 
 /** 发给模型的写法：段落换成英文，空行只留段落之间的。开头没有写段落的算主歌，不然前几句可能不唱。 */
@@ -253,6 +263,8 @@ export interface MusicPiece {
   timing: SongTiming | null;
   /** 出了歌，却没有对成歌词的原因。 */
   timingProblem: string;
+  /** 歌做好了，但要留意的，例如可能没有唱完。没有为空字符串。 */
+  notes: string;
   /** 放进音乐之后是哪一段。还没有选用为 null。 */
   musicId: string | null;
 }

@@ -559,6 +559,8 @@ export interface SongDetailsTable {
   timing: ColumnType<SongTiming | null, string | null, string | null>;
   /** 没有对成的原因。 */
   problem: Generated<string>;
+  /** 歌本身要告诉主人的，例如没有唱完。 */
+  notes: Generated<string>;
   vocals_id: string | null;
   accompaniment_id: string | null;
   updated_at: ColumnType<Date, Date | undefined, Date>;

@@ -26,6 +26,11 @@ test('歌词：段落中英文和编号都认，发出去的是英文；没有�
 
 test('歌词：认不出的段落、只有段落没有字的，说得出怎么改', () => {
   expect(lyricsProblem('[主哥]\n晚风')).toContain('认不出段落“主哥”，只能写 [前奏]');
+  // 段落和词写在一行的：方括号里的字会被唱出来，每句的时间也对不上。
+  for (const mixed of ['[副歌]等你靠岸', '等你靠岸 [尾奏]', '【主歌】晚风 来', '等你（啊）[x2]']) {
+    expect(lyricsProblem(`[主歌]\n晚风\n${mixed}`)).toContain(`“${mixed}”：段落要单独写一行`);
+  }
+  expect(lyricsProblem('[主歌]\n等你（啊）')).toBeNull();
   expect(lyricsProblem('[主歌]\n\n……')).toBe('还没有写歌词');
   expect(lyricsProblem('晚风')).toBeNull();
   // 特别长的也马上有结果。

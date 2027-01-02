@@ -19,7 +19,7 @@ import { TextArea } from '../ui/Field.tsx';
 import { Panel } from '../ui/Panel.tsx';
 import { useUnsaved } from '../unsaved.tsx';
 import { ignoreNotFound, useAction } from '../useAction.ts';
-import { Lyrics } from './Lyrics.tsx';
+import { findSung, Lyrics } from './Lyrics.tsx';
 import { Making } from './Pieces.tsx';
 import { SongPlayer, type SongPlayerHandle } from './SongPlayer.tsx';
 import { MUSIC_MAX_MB, UploadMusic } from './UploadMusic.tsx';
@@ -75,7 +75,9 @@ function Item({
   const { run, busy, problem } = useAction();
   const confirm = useConfirm();
   const player = useRef<SongPlayerHandle>(null);
-  const [atMs, setAtMs] = useState<number | null>(null);
+  const [sungIndex, setSungIndex] = useState(-1);
+  /** 没收到回答再点时用同一个，不会多做一次。词改过、或者做成了就换新的。 */
+  const attempt = useRef({ id: crypto.randomUUID(), lyrics: '' });
   const [isOpen, setOpen] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
   useUnsaved(draft !== null && draft.trim() !== '' && draft !== lyrics);
@@ -103,10 +105,15 @@ function Item({
   }
   const listen = () =>
     run('开始对歌词', async () => {
+      const words = draft ?? lyrics ?? '';
+      if (attempt.current.lyrics !== words) {
+        attempt.current = { id: crypto.randomUUID(), lyrics: words };
+      }
       try {
         await api('POST', `/api/musics/${id}/parts`, {
-          body: { requestId: crypto.randomUUID(), ...(draft === null ? {} : { lyrics: draft }) },
+          body: { requestId: attempt.current.id, ...(draft === null ? {} : { lyrics: draft }) },
         });
+        attempt.current = { id: crypto.randomUUID(), lyrics: words };
         setDraft(null);
       } finally {
         // 没收到回答的，再读一次多半就看得到正在对；同一段正在对时，服务器也不会再收。
@@ -136,7 +143,12 @@ function Item({
           />
         </div>
       </div>
-      <SongPlayer ref={player} label={name} onTime={setAtMs} {...{ mediaId, durationMs }} />
+      <SongPlayer
+        ref={player}
+        label={name}
+        onTime={(ms) => setSungIndex(findSung(timing, ms))}
+        {...{ mediaId, durationMs }}
+      />
       {partsJob && (
         <Making
           job={partsJob}
@@ -169,7 +181,11 @@ function Item({
       {isOpen && (
         <div className="song-details">
           {timing && (
-            <Lyrics timing={timing} atMs={atMs} onPlay={(ms) => player.current?.playFrom(ms)} />
+            <Lyrics
+              timing={timing}
+              sungIndex={sungIndex}
+              onPlay={(ms) => player.current?.playFrom(ms)}
+            />
           )}
           {parts && (
             <div className="song-parts">

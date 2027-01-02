@@ -1,4 +1,4 @@
-import { createReadStream } from 'node:fs';
+import { createReadStream, existsSync } from 'node:fs';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Database } from '@green-fruit/db';
@@ -11,6 +11,7 @@ import {
   UnsuitableMediaError,
 } from '@green-fruit/media';
 import {
+  describeResult,
   MachineOffError,
   type MusicInput,
   type MusicVendor,
@@ -34,24 +35,31 @@ const describeGivenUp = (ms: number) =>
  * 原样存进数据库，再拆开、转好、检查和入库，途中断了接着来。
  */
 export async function makeMusic(context: Context, job: JobRow, vendor: MusicVendor): Promise<void> {
-  const { db, signal } = context;
+  const { db, media, signal } = context;
   const { lyrics, style, seconds, seed, source } = job.input as MusicInput;
   let song: Uint8Array | null = null;
   try {
+    // 排着的时候可能删掉了。
+    if (source && !existsSync(media.localPath(source.mediaId))) {
+      await transitions.fail(db, job, '那首歌已经删掉了，没有对');
+      return;
+    }
     song = source && (await packSong(context, job, source.mediaId));
   } catch (error) {
     // 停止，或数据库暂时不可用：任务还在排队，之后再来。
     if (signal.aborted || isDatabaseError(error)) throw error;
-    await transitions.fail(db, job, `要对歌词的那首歌准备不了：${messageOf(error)}`);
+    console.warn(`任务 ${job.id} 要对的歌准备不了：${messageOf(error)}`);
+    await transitions.fail(db, job, '要对歌词的那首歌打不开，没有交给机器。请重新上传再试');
     return;
   }
   if (signal.aborted || !(await transitions.startSubmitting(db, job.id))) return;
   const sent = { ...job, status: 'submitting' as const };
+  const waiting = watchCancel(context, job.id);
   let made: Awaited<ReturnType<MusicVendor['make']>>;
   try {
     made = await vendor.make({
       ...{ jobId: job.id, kind: job.kind as MusicJobKind },
-      ...{ lyrics, style, seconds, seed, song },
+      ...{ lyrics, style, seconds, seed, song, signal: waiting.signal },
       // 做一首要等一会儿，这时不能还写着机器没开。写不进去也不影响。
       onReady: () =>
         transitions.clearStall(db, sent).catch((error) => {
@@ -59,8 +67,14 @@ export async function makeMusic(context: Context, job: JobRow, vendor: MusicVend
         }),
     });
   } catch (error) {
-    await persist(`任务 ${job.id} 的提交结果`, () => writeFailure(context, job, vendor, error));
+    await persist(`任务 ${job.id} 的提交结果`, () =>
+      waiting.signal.aborted
+        ? transitions.stopMaking(db, sent)
+        : writeFailure(context, job, vendor, error),
+    );
     return;
+  } finally {
+    waiting.stop();
   }
   // 供应商给的数字可能离谱，最多按报价的十倍记。
   const cents = Math.min(made.cents ?? job.estimated_cents, job.estimated_cents * 10);
@@ -69,6 +83,21 @@ export async function makeMusic(context: Context, job: JobRow, vendor: MusicVend
   );
   if (!received) return;
   await save(context, { ...job, status: 'downloading', attempts: 0 }, async () => made.pack);
+}
+
+/** 隔多久看一次人还等不等。 */
+const WATCH_MS = 1000;
+/** 做一首要几分钟，途中人可能不要了。只有不收费的才给他点。 */
+function watchCancel({ db }: Context, jobId: string) {
+  const stopped = new AbortController();
+  const timer = setInterval(() => {
+    transitions.isCancelRequested(db, jobId).then(
+      (isCancelled) => isCancelled && stopped.abort(),
+      // 数据库暂时连不上，下次再看。
+      () => {},
+    );
+  }, WATCH_MS);
+  return { signal: stopped.signal, stop: () => clearInterval(timer) };
 }
 
 /** 上次没有保存好的，用数据库里留着的内容接着保存。 */
@@ -135,7 +164,7 @@ async function save(context: Context, job: JobRow, read: () => Promise<Uint8Arra
   const kind = job.kind as MusicJobKind;
   const directory = await media.createTemporary();
   let extra: Converted | null = null;
-  const details: { timing: SongTiming | null; problem: string } = { timing: null, problem: '' };
+  const details: Details = { timing: null, problem: '', notes: '' };
 
   /** 转成和上传的音乐一样的 WAV，选用之后成片能直接用。 */
   const convert = async (content: Uint8Array, name: string) => {
@@ -181,6 +210,14 @@ async function save(context: Context, job: JobRow, read: () => Promise<Uint8Arra
   }
 }
 
+interface Details {
+  timing: SongTiming | null;
+  /** 没有对成的原因。 */
+  problem: string;
+  /** 歌本身要告诉主人的。 */
+  notes: string;
+}
+
 /** 伴奏先写好文件，入库时才加记录。没有用上的，以后由 media:clean 清理。 */
 async function keepExtra(
   { media }: Context,
@@ -194,13 +231,14 @@ async function keepExtra(
 function readDetails(
   files: Record<string, Buffer | undefined>,
   { durationMs, input }: { durationMs: number; input: MusicInput },
-): { timing: SongTiming | null; problem: string } {
+): Details {
+  const notes = describeResult(files['result.json']?.toString('utf8') ?? '');
   const listening = files['listening.json'];
-  if (!listening) return { timing: null, problem: whyNotListened(files['result.json']) };
+  if (!listening) return { timing: null, problem: whyNotListened(files['result.json']), notes };
   const read = readListening(listening.toString('utf8'), { durationMs, lyrics: input.lyrics });
   return 'problem' in read
-    ? { timing: null, problem: read.problem }
-    : { timing: read, problem: '' };
+    ? { timing: null, problem: read.problem, notes }
+    : { timing: read, problem: '', notes };
 }
 
 /** 机器没有对成的原因。原文是程序的报错，不给主人看，只认得出旧的服务和真的出错。 */
@@ -221,14 +259,13 @@ async function writeDetails(
     extra,
     timing,
     problem,
-  }: {
+    notes,
+  }: Details & {
     workId: string;
     kind: MusicJobKind;
     input: MusicInput;
     file: ResultFile;
     extra: Converted | null;
-    timing: SongTiming | null;
-    problem: string;
   },
 ) {
   if (kind === 'score') return;
@@ -238,7 +275,7 @@ async function writeDetails(
       .insertInto('song_details')
       .values({
         ...{ media_id: file.mediaId, work_id: workId, lyrics: input.lyrics },
-        ...{ timing: json, problem, vocals_id: null, accompaniment_id: null },
+        ...{ timing: json, problem, notes, vocals_id: null, accompaniment_id: null },
       })
       .execute();
     return;

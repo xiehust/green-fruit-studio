@@ -76,6 +76,8 @@ export function musicClient(client: Client, workId: string) {
       await call(client, 'POST', `/api/jobs/${jobId}/cancel`);
       return read();
     },
+    remove: async (musicId: string) =>
+      expect((await client.send('DELETE', `/api/musics/${musicId}`)).statusCode).toBe(204),
     tryParts: (music: Pick<LibraryMusic, 'id'> | undefined, changes: object = {}) =>
       client.send('POST', `/api/musics/${music?.id}/parts`, {
         body: { requestId: crypto.randomUUID(), ...changes },

@@ -214,7 +214,16 @@ const doubtsOf = (timing: SongTiming) => {
   });
 };
 
-function describePiece({ job, makes, number, name, timing, timingProblem, musicId }: MusicPiece) {
+function describePiece({
+  job,
+  makes,
+  number,
+  name,
+  timing,
+  timingProblem,
+  notes,
+  musicId,
+}: MusicPiece) {
   return {
     ...{ jobId: job.id, batchId: job.requestId, makes, number, name: cut(name, 40) },
     state: job.stall ? describeStall(job.stall) : jobStatusLabel(job),
@@ -228,6 +237,7 @@ function describePiece({ job, makes, number, name, timing, timingProblem, musicI
         }
       : {}),
     ...(timingProblem ? { noTimes: timingProblem } : {}),
+    ...(notes ? { notes } : {}),
     ...(musicId ? { musicId } : {}),
   };
 }

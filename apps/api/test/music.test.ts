@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { transitions } from '@green-fruit/jobs';
 import type { MusicStudio, Provider, Work } from '@green-fruit/shared';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { addMusicMachine, LYRICS, musicClient } from '../../../test/support/music-client.ts';
@@ -176,4 +177,17 @@ test('删除整部作品：歌、每句的时间和选用的都一起删掉', as
   // 用过的机器删得掉，因为记录都没有了。
   const removed = await owner.send('DELETE', `/api/providers/${provider.id}`);
   expect(removed.statusCode).toBe(204);
+});
+
+test('恢复备份：排着的歌标为没有成功，不收钱，单独数，不算进拆剧本里', async () => {
+  await addSinger();
+  await me.trySing({ count: 2 });
+  const settled = await transitions.settleRestored(studio.db, '今天 10:00');
+  expect(settled).toMatchObject({ music: 2, failed: 0, unknown: 0, onOwnMachine: 0 });
+  const { pieces } = await me.read();
+  expect(pieces.map(({ job }) => [job.status, job.costState, job.costCents])).toEqual([
+    ['failed', 'released', 0],
+    ['failed', 'released', 0],
+  ]);
+  expect(pieces[0]?.job.problem).toContain('请再出一次');
 });
