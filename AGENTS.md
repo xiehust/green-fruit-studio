@@ -1,26 +1,27 @@
 # 给开发者和 agent 的说明
 
-先读 [GLOSSARY.md](GLOSSARY.md)（用词以它为准）、[docs/design.md](docs/design.md) 和 [docs/adr/](docs/adr/)。启动方法见 [README.md](README.md)。
+先读 [GLOSSARY.md](GLOSSARY.md)（用词以它为准）、[docs/design.md](docs/design.md) 和 [docs/adr/](docs/adr/)。启动方法见 [docs/development.md](docs/development.md)。
 
 ## 结构
 
-| 目录              | 内容                                                |
-| ----------------- | --------------------------------------------------- |
-| `packages/shared` | 界面和服务共用的输入规则（Zod）、数据类型和中文名称 |
-| `packages/db`     | 数据库连接、表的类型、迁移                          |
-| `packages/media`  | 媒体文件的存取，图片检查                            |
-| `packages/models` | 模型的能力表、价格、提示词和检查，以及供应商接口    |
-| `packages/previz` | 白模：隔离的解释器、给 agent 用的那套词、动作和画法 |
-| `packages/jobs`   | 生成任务的提交、预算、状态变化和读取                |
-| `apps/api`        | Fastify 接口服务，也提供构建好的界面                |
-| `apps/worker`     | 后台任务进程：提交、查询、下载，准备素材            |
-| `apps/web`        | React 界面                                          |
-| `apps/cli`        | 安装包里的 `gfs` 命令：安装、启停、备份、更新、搬家 |
-| `packaging`       | 打安装包，`install.sh`，许可证原文，Mac 上的检查    |
-| `test/support`    | 测试用的临时 PostgreSQL 和接口服务                  |
-| `test/agents`     | 用真的 Claude Code 和 Codex 接假的模型来测插件      |
-| `plugins`         | 给 Claude Code 和 Codex 装的插件                    |
-| `e2e`             | 浏览器端到端测试，语言模型的供应商用假的            |
+| 目录                 | 内容                                                |
+| -------------------- | --------------------------------------------------- |
+| `packages/shared`    | 界面和服务共用的输入规则（Zod）、数据类型和中文名称 |
+| `packages/db`        | 数据库连接、表的类型、迁移                          |
+| `packages/media`     | 媒体文件的存取，图片检查                            |
+| `packages/models`    | 模型的能力表、价格、提示词和检查，以及供应商接口    |
+| `packages/previz`    | 白模：隔离的解释器、给 agent 用的那套词、动作和画法 |
+| `packages/jobs`      | 生成任务的提交、预算、状态变化和读取                |
+| `apps/api`           | Fastify 接口服务，也提供构建好的界面                |
+| `apps/worker`        | 后台任务进程：提交、查询、下载，准备素材            |
+| `apps/web`           | React 界面                                          |
+| `apps/cli`           | 安装包里的 `gfs` 命令：安装、启停、备份、更新、搬家 |
+| `packaging`          | 打安装包，`install.sh`，许可证原文，Mac 上的检查    |
+| `test/support`       | 测试用的临时 PostgreSQL 和接口服务                  |
+| `test/agents`        | 用真的 Claude Code 和 Codex 接假的模型来测插件      |
+| `docs/readme-images` | 重拍 README 截图的程序，`npm run readme:images`     |
+| `plugins`            | 给 Claude Code 和 Codex 装的插件                    |
+| `e2e`                | 浏览器端到端测试，语言模型的供应商用假的            |
 
 ## 提交前检查
 

@@ -23,6 +23,7 @@
     "admin:create": "node --env-file-if-exists=.env apps/api/src/cli/create-admin.ts",
     "demo:create": "node --env-file-if-exists=.env apps/worker/src/create-demo.ts",
     "demo:draw": "node apps/worker/art/draw.ts",
+    "readme:images": "npm run build && node docs/readme-images/take.ts",
     "media:clean": "node --env-file-if-exists=.env apps/api/src/cli/clean-media.ts",
     "typecheck": "tsc -p tsconfig.json && tsc -p apps/web/tsconfig.json",
     "lint": "biome ci .",

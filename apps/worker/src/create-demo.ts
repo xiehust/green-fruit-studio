@@ -57,7 +57,7 @@ async function main() {
       .executeTakeFirst();
     if (existing) {
       throw new Error(
-        '数据库里已经有作品，为了不混在一起，没有写入任何内容。\n如果是上次建到一半中断了，或者想重新开始，请照 README 的“想清空重来时”做，再执行一次',
+        '数据库里已经有作品，为了不混在一起，没有写入任何内容。\n如果是上次建到一半中断了，或者想重新开始，请照 docs/development.md 的“想清空重来时”做，再执行一次',
       );
     }
     const exists = users.some((user) => user.username === username.data);

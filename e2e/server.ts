@@ -26,7 +26,7 @@ import { allowedHosts, startTextProviders } from './text-providers.ts';
 /**
  * 端到端测试用的几套 studio（studios.ts），各有自己的数据库、媒体目录、接口服务和后台任务进程，共用一个
  * 临时的 PostgreSQL 容器。都在测试之前启动：中途启动容器会改变本机的网络，浏览器正在打开的页面会失败。
- * 迁移和创建管理员用的就是 README 里的命令，界面用 npm run build 的产物。文字模型和视频模型的供应商都是
+ * 迁移和创建管理员用的就是 docs/development.md 里的命令，界面用 npm run build 的产物。文字模型和视频模型的供应商都是
  * 假的，不联网也不花钱，见 text-providers.ts 和 sand-ai.ts。
  */
 const stopRequested = new Promise<void>((resolve) => {

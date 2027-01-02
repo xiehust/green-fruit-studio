@@ -103,12 +103,15 @@ export async function startMinimax({
   key,
   port = 0,
   onDraw,
+  onSpeak = toneWav,
 }: {
   site: MinimaxSite;
   key: string;
   port?: number;
   /** 换掉一次出图的回答，照提示词决定，times 是这份提示词第几次来。返回 null 就断开，undefined 照常画。 */
   onDraw?: (prompt: string, times: number) => Answer | null | undefined;
+  /** 换掉念出来的声音，要一样长。平常是一个平稳的音。 */
+  onSpeak?: (durationMs: number, rate: number, text: string) => Buffer;
 }) {
   const asked = new Map<string, number>();
   const requests: { endpoint: Endpoint; authorization: string | undefined; body: SpeechBody }[] =
@@ -185,7 +188,7 @@ export async function startMinimax({
       0,
     );
     const durationMs = characters * MS_PER_CHARACTER;
-    const audio = toneWav(durationMs, sample_rate);
+    const audio = onSpeak(durationMs, sample_rate, body.text);
     return {
       status: 200,
       body: {
@@ -296,7 +299,7 @@ const endpointOf = ({ method, url }: IncomingMessage): Endpoint | null => {
 };
 
 /** 单声道 16 位的 WAV，一个平稳的音。 */
-function toneWav(durationMs: number, rate: number): Buffer {
+export function toneWav(durationMs: number, rate: number): Buffer {
   const samples = Math.round((durationMs * rate) / 1000);
   const data = Buffer.alloc(samples * 2);
   for (let at = 0; at < samples; at += 1) {

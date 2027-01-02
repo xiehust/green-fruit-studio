@@ -114,6 +114,8 @@ export async function startOmni({
     replaceSound: null as Buffer | null,
     /** 画面不照要的比例，做成这么大，例如 420x240。 */
     replaceSize: null as string | null,
+    /** 换掉纯色的画面：照请求给一张图的位置，做成慢慢推近的视频，和请求的一样大。给 README 截图用。 */
+    still: null as ((request: OmniRequest) => string) | null,
   };
   let running: OmniJob | null = null;
   let last = 0;
@@ -340,17 +342,22 @@ export async function startOmni({
     const length = String(isH3 ? h3Frames(request.seconds) / 24 : request.seconds + 0.08);
     const isTall = ['720x1280', '768x1344'].includes(request.size);
     const small = isH3 ? (isTall ? '240x420' : '420x240') : isTall ? '180x320' : '320x180';
-    const size = state.replaceSize ?? small;
+    const still = state.still?.(request);
+    const rate = isH3 ? 24 : 25;
+    const size = state.replaceSize ?? (still ? request.size : small);
     const sound = join(directory, `${id}.wav`);
     const spoken = state.replaceSound ?? request.sourceAudio;
     if (spoken) await writeFile(sound, spoken);
     await runFfmpeg(
       [
         // 画面只有真的三分之一大，不用等它编码。
-        ...['-f', 'lavfi', '-i', `color=c=teal:s=${size}:r=${isH3 ? 24 : 25}:d=${length}`],
+        ...(still
+          ? ['-loop', '1', '-framerate', String(rate), '-i', still]
+          : ['-f', 'lavfi', '-i', `color=c=teal:s=${size}:r=${rate}:d=${length}`]),
         ...(spoken
           ? ['-i', sound, '-af', `adelay=${state.delayMs}:all=1${isH3 ? ',apad' : ''}`]
           : ['-f', 'lavfi', '-i', `sine=frequency=300:duration=${length}`]),
+        ...(still ? ['-vf', `zoompan=z='1+0.0004*on':d=1:s=${size}:fps=${rate}`] : []),
         ...['-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p'],
         ...['-c:a', 'aac', '-ar', isH3 ? '32000' : '44100', '-ac', '2', '-t', length],
       ],
