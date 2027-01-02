@@ -17,16 +17,16 @@ afterAll(() => studio.stop());
 
 const simulatedOf = async (shot: Shot) => (await me.shotJobs(shot.id)).budget.spending.simulated;
 
-test('没有预算上限的作品不能提交，配音和视频都一样', async () => {
+test('没有预算上限的作品，模拟的配音和视频照样能提交', async () => {
   const silent = await me.newReadyShot({ budgetCents: null });
   const speaking = await me.newReadyShot({ budgetCents: null, texts: ['好。'] });
   for (const response of [
     await me.trySubmitVideo(silent.shot),
     await me.trySpeak(speaking.shot.id),
   ]) {
-    expect([response.statusCode, response.json().error]).toEqual([409, 'no_budget']);
+    expect([response.statusCode, response.body]).toEqual([201, expect.anything()]);
   }
-  expect((await me.shotJobs(silent.shot.id)).jobs).toEqual([]);
+  expect((await me.shotJobs(silent.shot.id)).jobs).toHaveLength(1);
 });
 
 test('刚好用完预算可以，多一分就不行', async () => {

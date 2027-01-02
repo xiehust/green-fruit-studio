@@ -201,8 +201,8 @@ export function GenerateBar({
           </div>
         )}
       </div>
-      {budget.limitCents === null ? (
-        <BudgetMissing workId={reference.work.id} onSaved={onBudget} />
+      {isPaid && budget.limitCents === null ? (
+        <BudgetMissing workId={reference.work.id} paid={`${model.label} `} onSaved={onBudget} />
       ) : (
         plan.obstacle && (
           <p className="warning-text" role="status">

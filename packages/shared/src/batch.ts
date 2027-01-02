@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { type Budget, fingerprintSchema } from './jobs.ts';
 import type { ShotLink } from './shots.ts';
-import { type VideoMode, videoModelSchema, videoModeSchema } from './video-models.ts';
+import { isPaidModel, type VideoMode, videoModelSchema, videoModeSchema } from './video-models.ts';
 
 /** 一次最多选这么多段。一集一般不超过 60 个镜头。 */
 export const BATCH_SEGMENTS_MAX = 300;
@@ -216,6 +216,31 @@ export interface BatchQuote {
   /** 还有任务在排队的提交，可以取消。 */
   queued: BatchProgress[];
 }
+
+/** 没有勾掉的里面，有没有收费的。自己的机器和模拟的不算。有一个，整份就要有预算上限，agent 提的还要主人批准。 */
+export const isPaidBatch = ({ items }: Pick<BatchQuote, 'items'>): boolean =>
+  items.some((item) => item.included && paidPartsOf(item).length > 0);
+
+/** 收费的是哪几个，例如“镜头 2、5 的视频（MAGI-2）”。没有时为空。 */
+export function describePaidItems({ items }: Pick<BatchQuote, 'items'>): string {
+  const parts = items.flatMap((item) =>
+    item.included
+      ? paidPartsOf(item).map((what) => ({ what, numbers: item.shots.map(({ number }) => number) }))
+      : [],
+  );
+  return [...Map.groupBy(parts, ({ what }) => what)]
+    .map(([what, own]) => {
+      const numbers = own.flatMap((part) => part.numbers);
+      const more = numbers.length > PAID_SHOWN ? `等 ${numbers.length} 个镜头` : '';
+      return `镜头 ${numbers.slice(0, PAID_SHOWN).join('、')}${more} 的${what}`;
+    })
+    .join('，');
+}
+const PAID_SHOWN = 10;
+const paidPartsOf = ({ speech, video }: BatchItem): string[] => [
+  ...(speech && speech.real.lines > 0 ? ['配音'] : []),
+  ...(video && isPaidModel(video) ? [`视频（${video.modelLabel}）`] : []),
+];
 
 /** 一次提交做到哪里了。 */
 export interface BatchProgress {

@@ -63,6 +63,7 @@ test('同时执行和重复执行迁移都安全，已有数据保留', async ()
     '0039_openings',
     '0040_first_frame',
     '0041_animated_3d',
+    '0042_own_machine',
   ]);
 
   await db
@@ -224,5 +225,37 @@ test('升级要改作品的内容时，归档的也照样改；升级完照样�
   const { rows } = await other.query('select settings from final_cuts');
   expect(rows).toEqual([{ settings: { shots: [{ ownSound: null }] } }]);
   await expect(other.query('update final_cuts set version = 3')).rejects.toThrow('已归档');
+  await upgraded.destroy();
+});
+
+test('只放开了自己机器、没有给钱的额度，升级时结束；给了钱的照旧，归档的也一样', async () => {
+  const { pool: other } = await createTestDatabase({ migrated: false });
+  const upgraded = createDatabase(other);
+  await migrateToLatest(upgraded);
+  // 当作还没有执行过 0042。
+  await other.query(`
+    delete from kysely_migration where name = '0042_own_machine';
+    drop function require_approval_of_agent cascade;
+    alter table jobs add constraint jobs_agent_needs_approval check (
+      simulated or agent_activity_id is null or approval_id is not null);
+    alter table agent_allowances drop constraint agent_allowances_has_money,
+      add column includes_free boolean not null default true;
+    insert into users (username, password_hash, role) values ('owner', '', 'admin');
+    with work as (
+      insert into works (request_id, name, aspect_ratio, style_type, style_description, save_id)
+        select uuidv7(), name, '9:16', 'anime', '', uuidv7()
+          from unnest(array['只有机器', '给了钱', '归档的']) as name returning id, name
+    ) insert into agent_allowances (work_id, limit_cents, granted_by)
+        select id, case when name = '给了钱' then 500 else 0 end, (select id from users) from work;
+    update works set archived_at = now() where name = '归档的'`);
+  expect(await migrateToLatest(upgraded)).toEqual(['0042_own_machine']);
+  const { rows } = await other.query(`
+    select name, ended_at is null as active from agent_allowances
+      join works on works.id = work_id order by limit_cents desc, name`);
+  expect(rows).toEqual([
+    { name: '给了钱', active: true },
+    { name: '只有机器', active: false },
+    { name: '归档的', active: false },
+  ]);
   await upgraded.destroy();
 });

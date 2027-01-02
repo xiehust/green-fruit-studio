@@ -309,7 +309,6 @@ a.crumb:hover {
   font-size: 11px;
 }
 
-.budget-pill.unset,
 .budget-pill.waiting {
   color: var(--warn);
 }

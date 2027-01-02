@@ -14,7 +14,7 @@ import sharp from 'sharp';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { connectAgent } from '../../../test/support/agent.ts';
 import { type H3Image, startH3Image } from '../../../test/support/h3-image.ts';
-import { chooseOwnImages } from '../../../test/support/image-settings.ts';
+import { chooseImages, chooseOwnImages } from '../../../test/support/image-settings.ts';
 import { makeImage } from '../../../test/support/images.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
 import { startWorker, type Worker } from '../../../test/support/worker.ts';
@@ -470,7 +470,7 @@ test('定稿撤回了、没有定过稿的人不能出，说得出是谁', async
 const overview = async (workId: string): Promise<AgentOverview> =>
   (await me.send('GET', `/api/agent?workId=${workId}`)).json();
 
-test('agent：报价、提一份、主人批准才出；对照着看；主人说了才能选，能改回去', async () => {
+test('agent：不收费的直接出；和收费的一起提就整份等批准；对照着看；主人说了才能选，能改回去', async () => {
   const story = await tell();
   await connect();
   const agent = await connectAgent(studio);
@@ -481,14 +481,19 @@ test('agent：报价、提一份、主人批准才出；对照着看；主人说
   expect(quoted.data.pictures[0].openings[0]).toMatchObject({
     ...{ number: 1, people: ['阿栀', '陆沉'], existing: 0, plate: 'front' },
   });
-  const asked = await agent.use('generate', { images, owner_words: '开场图出一遍' });
+  // 和收费的图放在一份里，开场图也跟着等批准。
+  await chooseImages(me);
+  const asked = await agent.use('generate', {
+    images: [...images, { lookId: story.a.lookId }],
+    owner_words: '开场图出一遍，定稿图也出一张',
+  });
   expect(asked.text).toContain('提了一份等主人批准');
   expect((await read(story)).jobs).toEqual([]);
   const approval: Approval = (
     await me.send('GET', `/api/approvals/${asked.data.approvalId}`)
   ).json();
-  expect(approval).toMatchObject({ free: true, what: '做 3 张图', changes: [] });
-  expect(approval.items[0]).toMatchObject({
+  expect(approval).toMatchObject({ free: false, what: '做 4 张图', changes: [] });
+  expect(approval.items.find(({ free }) => free)).toMatchObject({
     ...{ name: '镜头 1 · 开场图', target: { page: 'stage', id: story.scene.id } },
     how: expect.stringContaining('画阿栀、陆沉'),
   });
@@ -500,10 +505,11 @@ test('agent：报价、提一份、主人批准才出；对照着看；主人说
   expect(changed.changes).toContain('镜头 1 的开场图：陆沉的站位改过');
   expect(version).toBe(1);
   await arrange(story, { people: [people[1]] });
-  const approved = await me.send('POST', `/api/approvals/${approval.id}/approve`, {
-    body: { fingerprint: approval.fingerprint },
-  });
-  expect([approved.statusCode, approved.body]).toEqual([200, expect.anything()]);
+  const restored = await me.send('GET', `/api/approvals/${approval.id}`);
+  expect(restored.json<Approval>().changes).toEqual([]);
+  await agent.use('withdraw_approval', { approvalId: approval.id });
+  const sent = await agent.use('generate', { images, owner_words: '先只出开场图' });
+  expect(sent.text).toContain('提交了3 张图，用主人自己的机器，都不收费，不用批准');
   await start();
   const made = await settled(story);
   expect(made.jobs).toHaveLength(3);
@@ -665,7 +671,7 @@ test('看得到的都选得了：空景出了 8 张，指名看最前面两张�
   await agent.leave();
 });
 
-test('画面里的人比舞台上多：写了一共几个就照它，要写明是谁；选好之后拍的也照它；agent 提的、批准的都一样', async () => {
+test('画面里的人比舞台上多：写了一共几个就照它，要写明是谁；选好之后拍的也照它；agent 提的也一样', async () => {
   const story = await tell();
   await connect();
   const { openings, plates } = await read(story);
@@ -703,14 +709,7 @@ test('画面里的人比舞台上多：写了一共几个就照它，要写明�
   expect([bad.isError, bad.text]).toEqual([true, expect.stringContaining('镜头 2：')]);
   await agent.use('quote', { images });
   const asked = await agent.use('generate', { images, owner_words: '要三个一样的' });
-  const approval: Approval = (
-    await me.send('GET', `/api/approvals/${asked.data.approvalId}`)
-  ).json();
-  expect(approval.items[0]?.how).toContain('一共 3 个人');
-  const approved = await me.send('POST', `/api/approvals/${approval.id}/approve`, {
-    body: { fingerprint: approval.fingerprint },
-  });
-  expect(approved.statusCode).toBe(200);
+  expect(asked.data.jobIds).toHaveLength(1);
   await agent.leave();
   await start();
   const [made] = (await settled(story)).openings[1]?.candidates ?? [];

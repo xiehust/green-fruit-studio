@@ -226,7 +226,7 @@ export async function planSounds(
     quote: {
       workId,
       items: planned.map(({ item }) => item),
-      ...{ modelLabel: MODEL.label, waitNote, priceNote, problem },
+      ...{ modelLabel: MODEL.label, free: MODEL.free, waitNote, priceNote, problem },
       fingerprint:
         jobs.length === 0
           ? null

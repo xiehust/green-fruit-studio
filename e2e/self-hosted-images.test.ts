@@ -2,15 +2,7 @@ import { expect, type Page, test } from '@playwright/test';
 import { type H3Image, startH3Image } from '../test/support/h3-image.ts';
 import { checkAccessibility, THEMES } from './accessibility.ts';
 import { inStudio, SELF_HOSTED, SELF_HOSTED_IMAGE_PORT, SPEECH_KEY } from './studios.ts';
-import {
-  answer,
-  choose,
-  fillBudget,
-  openReadyShot,
-  openSecondLook,
-  save,
-  signIn,
-} from './support.ts';
+import { answer, choose, openReadyShot, openSecondLook, save, signIn } from './support.ts';
 
 /** 用自己部署的 H3-Image 给角色出图，机器是本机的假服务。第一条接好，后面的都要用它。 */
 test.describe.configure({ mode: 'serial' });
@@ -89,8 +81,8 @@ test('换造型：带上定稿的脸和正面，没有付费的按钮和确认�
   page,
 }) => {
   test.slow();
+  // 从来没有填过预算上限，不收费的照样能出。
   await openSecondLook(page, '自己的机器出图');
-  await fillBudget(bar(page), '100');
   await bar(page).getByRole('radio', { name: '1 套' }).check();
   const references = bar(page).getByRole('group', { name: /^带上这几张/ });
   await expect(references.getByRole('checkbox', { name: '“校服”定稿的脸部特写' })).toBeChecked();
@@ -130,7 +122,6 @@ test('换造型：带上定稿的脸和正面，没有付费的按钮和确认�
 test('机器没开：提交之前就说；提交了先排着，不转；开好自动画', async ({ page }) => {
   test.slow();
   await openSecondLook(page, '图片机器没开');
-  await fillBudget(bar(page), '100');
   await bar(page).getByRole('radio', { name: '1 套' }).check();
   await machine.turnOff();
   await page.reload();
@@ -165,7 +156,6 @@ test('机器没开：提交之前就说；提交了先排着，不转；开好�
 test('给的不是图：没有保存下来，结束时不说会花钱', async ({ page }) => {
   test.slow();
   await openSecondLook(page, '给的不是图');
-  await fillBudget(bar(page), '100');
   await bar(page).getByRole('radio', { name: '1 套' }).check();
   const b64_json = Buffer.from('不是图片').toString('base64');
   machine.next('edits', () => ({ status: 200, body: { data: [{ b64_json }] } }));

@@ -142,6 +142,7 @@ function Loaded({
   /** 真的画。isPaid 是会花钱的：自己部署的也是真的画，但不收钱。 */
   const isReal = !model.simulated;
   const isPaid = isPaidModel(model);
+  const needsBudget = isPaid && budget.limitCents === null;
   const unit = unitOf(target);
   const references = quote?.references ?? [];
   const removed = references.filter(({ mediaId }) => without.includes(mediaId));
@@ -166,7 +167,7 @@ function Loaded({
       null;
     return {
       ...{ each, cents, obstacle },
-      disabled: obstacle !== null || blocked || busy || !isQuoted || budget.limitCents === null,
+      disabled: obstacle !== null || blocked || busy || !isQuoted || needsBudget,
     };
   }
   /** 不是人在这里改出来的价格，付费按钮先停住。source 是照着哪一张改，没有时为 null。 */

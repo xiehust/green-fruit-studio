@@ -345,7 +345,7 @@ export async function planPictures(
     view: {
       ...{ sceneId, workId: stage.workId, stageVersion: stage.version },
       model: machine && {
-        ...{ id: machine.model.id, label: machine.model.label },
+        ...{ id: machine.model.id, label: machine.model.label, free: machine.model.free },
         where: machine.provider.name,
       },
       problem: noMachine,

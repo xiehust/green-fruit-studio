@@ -1,5 +1,5 @@
 import type { AgentApprovalsTable, Database } from '@green-fruit/db';
-import { readBudget, readJobs, recordEvents } from '@green-fruit/jobs';
+import { readBudget, readJobs, readPaid, recordEvents } from '@green-fruit/jobs';
 import { describeSheet, type ImageInput } from '@green-fruit/models';
 import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
@@ -188,11 +188,12 @@ export function createApprovals({
         send(requests),
       );
       if (skipped[0]) throw NOT_READY(skipped[0]);
+      // 收不收费也照建出来的任务认，不听提的人说。
+      if (proposal.kind === 'submit' && (await readPaid(db, { approvalId: id })).length === 0) {
+        throw INVALID('都不收费，不用主人批准，直接用 generate 提交');
+      }
       return readRehearsed(db, id);
     });
-    if (proposal.kind === 'submit' && jobs.every(({ simulated }) => simulated)) {
-      throw INVALID('都是模拟的，不用主人批准，直接用 generate 提交');
-    }
     const entries = toEntries(jobs);
     const items = entries.map(([item]) => item);
     const targets = requests.flatMap(targetsOf);
@@ -493,7 +494,9 @@ export function createApprovals({
     if (jobs.some(({ workId }) => workId !== first.workId)) {
       throw INVALID('一份里只能是同一部作品的');
     }
-    if (jobs.every(({ simulated }) => simulated)) throw INVALID('都是模拟的，不用主人批准');
+    if ((await readPaid(db, { ids: jobs.map(({ id }) => id) })).length === 0) {
+      throw INVALID('都不收费，不用主人批准，直接用 change_jobs 取消');
+    }
     for (const job of jobs) {
       if (!job.canCancel) {
         throw NOT_READY('已经交给供应商的不能取消，做完会照常扣费');

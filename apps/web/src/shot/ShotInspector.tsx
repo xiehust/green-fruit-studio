@@ -1,4 +1,4 @@
-import { needsPerson, type SegmentReference } from '@green-fruit/shared';
+import { isPaidModel, needsPerson, type SegmentReference } from '@green-fruit/shared';
 import { History, Lock, RotateCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
@@ -240,6 +240,7 @@ function GenerateTab() {
         jobs={jobs}
         speaking={preview.speaking}
         isOpened={preview.opening?.isUsed === true}
+        isPaid={models.some((model) => model.id === preview.videoModel && isPaidModel(model))}
         generating={running.length > 0}
         paused={paused[0]}
         unsettled={unsettled}

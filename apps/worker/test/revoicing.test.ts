@@ -364,7 +364,7 @@ test('语气用英文写在镜头里，不会让拍好的视频过期；写了�
   expect((await readTimeline()).shots[0]?.voice).not.toBe('revoiced');
 });
 
-test('一个人的没有做成，另一个的留着，再点只补他的；agent 只能提，主人批准才做', async () => {
+test('一个人的没有做成，另一个的留着，再点只补他的；agent 来补不收费，不用批准', async () => {
   await film();
   await giveVoice(speakers.first);
   await giveVoice(speakers.second);
@@ -379,11 +379,7 @@ test('一个人的没有做成，另一个的留着，再点只补他的；agent
   expect(seen.text).toContain('能把 1 段的台词照角色的标准音重说');
   expect(seen.text).not.toContain('七分钟');
   const sent = await agent.use('generate', { ...input, owner_words: '重说一遍' });
-  expect(sent.text).toContain('等主人批准');
-  const url = `/api/approvals/${sent.data.approvalId}`;
-  const approval = (await context.me.send('GET', url)).json();
-  expect(approval).toMatchObject({ free: true, cents: 0, changes: [] });
-  await context.me.post(`${url}/approve`, { fingerprint: approval.fingerprint });
+  expect(sent.text).toContain('不收费，不用批准');
   await becomes('unchecked');
   expect(voiceRequests()).toHaveLength(2);
 

@@ -1,4 +1,5 @@
 import {
+  describePaidItems,
   type EpisodeCanvas,
   type EpisodeProgress,
   type ShotProgress,
@@ -86,11 +87,14 @@ export function Overview({
   const counts = countStates(shots);
   // 作品归档了，没有下一步可做。
   const isLocked = useLocked(false);
+  /** 补齐整集时收费的是哪几个。早点提醒，不要等到最后才发现。 */
+  const paid =
+    quote && quote !== 'unread' && quote.budget.limitCents === null ? describePaidItems(quote) : '';
   return (
     <>
-      {progress.budgetLimitCents === null && (
+      {paid && (
         <div className="inspector-section">
-          <BudgetMissing workId={episode.work.id} />
+          <BudgetMissing workId={episode.work.id} paid={paid} />
         </div>
       )}
       <section className="inspector-section" aria-label="进度">

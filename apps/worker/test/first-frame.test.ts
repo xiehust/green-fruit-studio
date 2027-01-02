@@ -12,6 +12,7 @@ import {
 import sharp from 'sharp';
 import { beforeEach, expect, test } from 'vitest';
 import { connectAgent } from '../../../test/support/agent.ts';
+import { chooseImages } from '../../../test/support/image-settings.ts';
 import { giveOpening } from '../../../test/support/openings.ts';
 import { makeRecording } from '../../../test/support/recordings.ts';
 import { FASTH3, FULL_H3 } from '../../../test/support/vllm-omni.ts';
@@ -476,14 +477,7 @@ test('选过开场图的，agent 没有写明就照老办法拍：不说还差�
   expect(quoted.data.canDo[0].start).toBeUndefined();
   const asked = await agent.use('generate', { ...wish, owner_words: '都拍了' });
   expect(asked.text).toContain('镜头 1 选过开场图，这一次不用它');
-  const approval: Approval = (
-    await me.send('GET', `/api/approvals/${asked.data.approvalId}`)
-  ).json();
-  expect(approval.items[0]?.how).not.toContain('开场图');
-  const approved = await me.send('POST', `/api/approvals/${approval.id}/approve`, {
-    body: { fingerprint: approval.fingerprint },
-  });
-  expect([approved.statusCode, approved.body]).toEqual([200, expect.anything()]);
+  expect(asked.data).toMatchObject({ batchId: expect.any(String), jobs: 1 });
   await start();
   await expect.poll(async () => (await candidates()).length, { timeout: 40_000 }).toBe(1);
   // 没有锁第一帧，带的是人物和地点的定稿图。
@@ -531,11 +525,16 @@ test('agent：报价写着从哪张开始，批准页列出那张图；提了之
     start: '从开场图第 1 张开始',
     warnings: [expect.stringContaining('竖屏的还没有在真的机器上试过')],
   });
-  const asked = await agent.use('generate', { ...wish, owner_words: '选好的都拍了' });
+  // 视频用自己的机器，不收费；一起出的图收费，所以整份等批准。
+  await chooseImages(me);
+  const asked = await agent.use('generate', {
+    ...{ ...wish, images: [{ lookId: context.shot.cast[0]?.lookId }] },
+    owner_words: '选好的都拍了，定稿图也出一张',
+  });
   const read = async (): Promise<Approval> =>
     (await me.send('GET', `/api/approvals/${asked.data.approvalId}`)).json();
   const approval = await read();
-  expect(approval).toMatchObject({ free: true, what: '做 1 个视频', changes: [] });
+  expect(approval).toMatchObject({ free: false, what: '做 1 个视频、1 张图', changes: [] });
   expect(approval.items[0]?.how).toContain('从开场图第 1 张开始');
   expect(approval.items[0]?.warnings.join()).toContain('竖屏的还没有在真的机器上试过');
   const [details] = (await me.send('GET', `/api/approvals/${approval.id}/details`)).json();

@@ -141,7 +141,7 @@ test('连点两下只交一份；别处交过之后旧的报价不能再用', as
   await expect(dialog(other).getByRole('alert')).toBeInViewport();
 });
 
-test('还没有预算时，在框里当场填好就能提交；别人正好设好的不动；不能改预算的照旧说明', async ({
+test('还没有预算时，不收费的直接能提交；有收费的在框里当场填好；别人正好设好的不动；不能改预算的照旧说明', async ({
   page,
   browser,
 }) => {
@@ -154,10 +154,21 @@ test('还没有预算时，在框里当场填好就能提交；别人正好设�
     const change = { version, saveId: crypto.randomUUID(), budgetLimitCents };
     await story.send('patch', `/api/works/${story.workId}`, change);
   };
+  /** 打开报价框，统一换成收费的模型，只出视频。 */
+  const openPaid = async (on: Page) => {
+    await on.getByRole('button', { name: '补齐整集' }).click();
+    // 全是模拟的，没有预算也能提交，不催着去填。
+    await expect(pay(on)).toBeEnabled();
+    await expect(dialog(on)).not.toContainText('预算');
+    await dialog(on).getByRole('checkbox', { name: '还没有的配音' }).uncheck();
+    await choose(dialog(on).getByLabel('视频模型'), 'MAGI-2');
+    await expect(pay(on)).toHaveText('花 3.00 元 做 2 个视频');
+    await expect(pay(on)).toBeDisabled();
+    await expect(dialog(on)).toContainText('镜头 1、2 的视频（MAGI-2）是收费的');
+  };
   await setLimit(null);
   await page.reload();
-  await page.getByRole('button', { name: '补齐整集' }).click();
-  await expect(pay(page)).toBeDisabled();
+  await openPaid(page);
   await checkAccessibility('dark')(page, '当场填预算', { popup: true });
   await fillBudget(dialog(page), '20.5');
   // 做好了的通知不压住付费按钮。
@@ -165,14 +176,13 @@ test('还没有预算时，在框里当场填好就能提交；别人正好设�
   await expect(toast).toBeVisible();
   const [notice, button] = [await toast.boundingBox(), await pay(page).boundingBox()];
   expect((notice?.x ?? 0) + (notice?.width ?? 0)).toBeLessThan(button?.x ?? 0);
-  await expect(total(page)).toContainText('提交之后预算还剩 15.49 元');
+  await expect(total(page)).toContainText('提交之后预算还剩 17.50 元');
   await expect(pay(page)).toBeEnabled();
   expect((await readWork()).budgetLimitCents).toBe(2050);
 
   await setLimit(null);
   await page.reload();
-  await page.getByRole('button', { name: '补齐整集' }).click();
-  await expect(dialog(page).getByLabel('预算上限（元）')).toBeVisible();
+  await openPaid(page);
   await setLimit(5000);
   await fillBudget(dialog(page), '1');
   await expect(page.getByText('别人刚设好了预算上限：50 元，没有改动它')).toBeVisible();
@@ -191,8 +201,8 @@ test('还没有预算时，在框里当场填好就能提交；别人正好设�
   const member = await context.newPage();
   await signIn(member, username, password);
   await member.goto(page.url());
-  await member.getByRole('button', { name: '补齐整集' }).click();
-  await expect(dialog(member)).toContainText('还没有设置预算上限，不能生成。去作品设置里填写');
+  await openPaid(member);
+  await expect(dialog(member).getByRole('link', { name: '去作品设置里填写' })).toBeVisible();
   await expect(dialog(member).getByLabel('预算上限（元）')).toHaveCount(0);
   await context.close();
 });

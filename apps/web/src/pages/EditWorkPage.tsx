@@ -120,9 +120,9 @@ function WorkEditor({ loaded, models }: { loaded: Work; models: VideoModelOption
       <WorkTabs workId={loaded.id} />
       <RefreshProblem problem={problem} refresh={refresh} />
       {editor.saved.budgetLimitCents === null && editor.saved.archivedAt === null && (
-        <Notice tone="warning">
+        <Notice tone="info">
           <p>
-            还没有设置预算上限。现在可以先写内容，但要设置之后才能生成配音和视频。请在下面的“预算上限”里填写。
+            没有设置预算上限。用自己的机器和模拟的不收费，不用设，直接就能生成；要用收费的模型，先在下面的“预算上限”里填写。
           </p>
         </Notice>
       )}

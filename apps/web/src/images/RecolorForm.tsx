@@ -127,7 +127,7 @@ export function RecolorForm({
               thing.trim() === '' ||
               color.trim() === '' ||
               recolor.problem !== null ||
-              budget.limitCents === null
+              (isPaid && budget.limitCents === null)
             }
             onClick={() => void generate()}
           >

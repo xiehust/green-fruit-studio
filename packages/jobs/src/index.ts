@@ -7,6 +7,7 @@ export {
 } from './budget.ts';
 export { recordEvents } from './events.ts';
 export { isKeptVoice } from './kept-voice.ts';
+export { findPaid, readPaid } from './paid.ts';
 export {
   isPartialSplit,
   type PendingScope,

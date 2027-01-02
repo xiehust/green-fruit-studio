@@ -319,15 +319,16 @@ function Decision({
       }
     });
   };
-  const needsBudget = approval.kind !== 'cancel' && limitCents === null;
-  const isShort = approval.kind !== 'cancel' && leftCents !== null && leftCents < 0;
+  // 更新之前提的，可能全部不收费。
+  const needsBudget = !free && limitCents === null;
+  const isShort = !free && leftCents !== null && leftCents < 0;
   const disabled = busy || changes.length > 0 || needsBudget || isShort || wrong !== '';
   const label = `${approveLabel(approval)}${describeGrant(terms && 'terms' in terms ? terms.terms : null)}`;
   return (
     <>
       <Repeats approval={approval} />
       {needsBudget ? (
-        <BudgetMissing workId={work.id} onSaved={refresh} />
+        <BudgetMissing workId={work.id} paid="这一份里有的" onSaved={refresh} />
       ) : isShort ? (
         <Notice tone="warning">
           <p>
@@ -343,7 +344,7 @@ function Decision({
           </p>
         )
       )}
-      {isAdmin && !needsBudget && approval.kind !== 'cancel' && (
+      {isAdmin && !needsBudget && !free && (
         <Grant
           workName={work.name}
           current={current}
@@ -447,16 +448,14 @@ function Grant({
   );
 }
 
-/** 加上之后一共多少、到哪天。期限和勾选和原来不一样时，写明从什么改成什么。 */
+/** 加上之后一共多少、到哪天。期限和原来不一样时，写明从什么改成什么。 */
 function Added({ now, draft }: { now: Allowance; draft: AllowanceDraft }) {
   const parsed = termsOf(draft, now);
   if ('problem' in parsed) return null;
-  const { cents, expiresAt, includesFree } = parsed.terms;
+  const { cents, expiresAt } = parsed.terms;
   const changes = [
     expiresAt !== now.expiresAt &&
       `期限从“${describeUntil(now)}”改成“${describeUntil({ expiresAt })}”`,
-    includesFree !== now.includesFree &&
-      `用你自己的机器，从${now.includesFree ? '不用问' : '要问'}改成${includesFree ? '不用问' : '要问'}`,
   ].filter((change) => change !== false);
   return (
     <div className="approval-added" role="status">
@@ -473,10 +472,8 @@ function Added({ now, draft }: { now: Allowance; draft: AllowanceDraft }) {
   );
 }
 
-const describeGrant = (terms: AllowanceTerms | null): string => {
-  if (!terms) return '';
-  return terms.cents > 0 ? `，再给 ${formatYuan(terms.cents)}额度` : '，以后用自己的机器不用问';
-};
+const describeGrant = (terms: AllowanceTerms | null): string =>
+  terms ? `，再给 ${formatYuan(terms.cents)}额度` : '';
 
 function Declining({
   url,

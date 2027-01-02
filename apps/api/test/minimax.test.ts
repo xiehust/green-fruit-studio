@@ -299,7 +299,7 @@ test('主人给过额度的，配音直接从额度里花；用模拟音色的�
   const withAllowance = async () => {
     const story = await me.newReadyShot({ texts: ['我来了。'] });
     const given = await me.send('POST', `/api/works/${story.work.id}/allowance`, {
-      body: { terms: { cents: 10, expiresAt: null, includesFree: false }, seen: null },
+      body: { terms: { cents: 10, expiresAt: null }, seen: null },
     });
     expect(given.statusCode, given.body).toBe(200);
     return story.shot;

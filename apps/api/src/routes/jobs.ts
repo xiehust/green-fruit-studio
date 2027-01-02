@@ -4,6 +4,7 @@ import {
   type ReceivedInfo,
   readBudget,
   readJobs,
+  readPaid,
   readSpendingByShot,
   transitions,
 } from '@green-fruit/jobs';
@@ -26,7 +27,7 @@ import {
   videoSubmissionSchema,
   type WorkJobs,
 } from '@green-fruit/shared';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
 import { z } from 'zod';
 import { currentUser } from '../access.ts';
@@ -43,8 +44,15 @@ import { quoteChanged, speechPending, submit, submitOnce } from '../submission.t
 import { sendMedia } from './media.ts';
 import { findWork, idParamsSchema } from './settings.ts';
 
-/** 真实的任务，agent 没有主人的批准，连取消也不行。 */
-export const ownerOnly = () => new ApiError(403, 'forbidden', '真实的任务要主人批准才能动');
+/** 收费的任务，agent 没有主人的批准，连取消也不行。模拟的、交给主人自己机器的可以。 */
+export async function requireApproved(
+  db: Kysely<Database>,
+  agent: FastifyRequest['agent'],
+  which: Parameters<typeof readPaid>[1],
+): Promise<void> {
+  if (!agent || agent.approvalId || (await readPaid(db, which)).length === 0) return;
+  throw new ApiError(403, 'forbidden', '收费的任务要主人批准才能动');
+}
 
 /** 配音和视频的提交、查看和人工处理。实际执行在后台任务进程里。 */
 export function jobRoutes(
@@ -159,7 +167,7 @@ export function jobRoutes(
 
   app.post('/api/jobs/:id/cancel', async (request): Promise<Job> => {
     const job = await findJob(db, idParamsSchema.parse(request.params).id);
-    if (request.agent && !request.agent.approvalId && !job.simulated) throw ownerOnly();
+    await requireApproved(db, request.agent, { ids: [job.id] });
     const userId = currentUser(request).id;
     if (job.status === 'submitted' && !job.canCancel && !job.cancelRequested) {
       const message = `${job.modelLabel} 没有取消接口，提交之后不能取消，生成好会按实际用量收费`;

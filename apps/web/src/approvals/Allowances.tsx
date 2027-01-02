@@ -17,7 +17,7 @@ import { useBackground } from '../shell/background.ts';
 import { NotLoaded } from '../shell/NotLoaded.tsx';
 import { Button } from '../ui/Button.tsx';
 import { useConfirm } from '../ui/Dialog.tsx';
-import { Checkbox, TextField } from '../ui/Field.tsx';
+import { TextField } from '../ui/Field.tsx';
 import { Modal } from '../ui/Modal.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { Panel } from '../ui/Panel.tsx';
@@ -56,7 +56,10 @@ export function Allowances({ work }: { work?: { id: string; name: string } }) {
     <Panel title="额度" aria-label="额度" className="allowances">
       {failed && <NotLoaded what="额度" onRetry={retry} />}
       {data && shown.length === 0 && (
-        <p className="muted">{work ? '没有给过。' : '都没有给过。'}每次花真钱都要你批准。</p>
+        <p className="muted">
+          {work ? '没有给过。' : '都没有给过。'}
+          每次花真钱都要你批准；用你自己的机器不收费，不用批准。
+        </p>
       )}
       {shown.map((allowance) => (
         <Item
@@ -118,8 +121,7 @@ function Item({
   onEdit: () => void;
   onEnded: () => void;
 }) {
-  const { work, limitCents, usedCents, leftCents, isCappedByBudget, includesFree, busyJobs } =
-    allowance;
+  const { work, limitCents, usedCents, leftCents, isCappedByBudget, busyJobs } = allowance;
   const { run, busy, problem } = useAction();
   const confirm = useConfirm();
   const takeBack = async () => {
@@ -143,20 +145,15 @@ function Item({
   return (
     <div className="allowance">
       {showWork && <strong>《{work.name}》</strong>}
-      {limitCents > 0 && (
-        <p>
-          还能花 <b>{formatYuan(leftCents)}</b>
-          <span className="muted">
-            {isCappedByBudget
-              ? `，因为作品的预算只剩这么多（额度一共 ${formatYuan(limitCents)}）`
-              : `，一共 ${formatYuan(limitCents)}，用掉 ${formatYuan(usedCents)}`}
-          </span>
-        </p>
-      )}
-      <p className="muted">
-        {describeUntil(allowance)}
-        {includesFree ? '；用你自己的机器不用问' : ''}
+      <p>
+        还能花 <b>{formatYuan(leftCents)}</b>
+        <span className="muted">
+          {isCappedByBudget
+            ? `，因为作品的预算只剩这么多（额度一共 ${formatYuan(limitCents)}）`
+            : `，一共 ${formatYuan(limitCents)}，用掉 ${formatYuan(usedCents)}`}
+        </span>
       </p>
+      <p className="muted">{describeUntil(allowance)}</p>
       {busyJobs > 0 && (
         <Notice tone="warning">
           <p>
@@ -251,7 +248,7 @@ function WorkSelect({ value, onChange }: { value: string; onChange: (id: string)
   );
 }
 
-/** 多少钱，到哪天，自己部署的要不要问。批准页上顺手给的也用它。 */
+/** 多少钱，到哪天。批准页上顺手给的也用它。 */
 export function AllowanceFields({
   draft,
   label,
@@ -276,12 +273,6 @@ export function AllowanceFields({
         value={draft.until}
         onChange={(until) => onChange({ ...draft, until })}
       />
-      <Checkbox
-        checked={draft.includesFree}
-        onChange={(includesFree) => onChange({ ...draft, includesFree })}
-      >
-        用我自己部署的模型也不用问（不另外收费）
-      </Checkbox>
     </div>
   );
 }

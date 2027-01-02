@@ -1,3 +1,4 @@
+import { findVideoModel } from '@green-fruit/models';
 import {
   type BatchProgress,
   type EpisodeTimeline,
@@ -12,6 +13,7 @@ import {
 import { beforeEach, expect, test } from 'vitest';
 import { readSamples } from '../../../packages/media/src/audio-video.ts';
 import { connectAgent } from '../../../test/support/agent.ts';
+import { chooseImages } from '../../../test/support/image-settings.ts';
 import { FASTH3, FULL_H3 } from '../../../test/support/vllm-omni.ts';
 import { join, speak, toWav } from '../../../test/support/voice.ts';
 import { change } from '../../api/test/support.ts';
@@ -330,10 +332,12 @@ test('打开“拍好自动补”之后，新拍好的自动补上；几个候�
     body: change(version, { fillsSound: true }),
   });
   expect(response.json()).toMatchObject({ fillsSound: true });
-  // agent 提视频时，主人看得到之后还会再用一次机器。
+  // 和收费的图一起提、要主人批准时，看得到之后还会再用一次机器。
+  await chooseImages(context.me);
   const agent = await connectAgent(context.studio);
   const scope = scopeOf(context.shot);
-  const asked = await agent.use('generate', { scope, owner_words: '拍吧' });
+  const images = [{ lookId: context.shot.cast[0]?.lookId }];
+  const asked = await agent.use('generate', { scope, images, owner_words: '拍吧' });
   const url = `/api/approvals/${asked.data.approvalId}`;
   const { items } = (await context.me.send('GET', url)).json();
   expect(items[0].warnings.join()).toContain('自动补现场声');
@@ -408,7 +412,7 @@ test('自动补：前面很多补不了的挡不住后面的；机器上是草�
   expect(await sounds()).toHaveLength(1);
 });
 
-test('agent 只能提，主人批准之后才做；读得到结果，也能关掉', async () => {
+test('agent 补声音不收费，主人说过就直接做；读得到结果，也能关掉', async () => {
   await film();
   await writeLocation('strong cold wind');
   const agent = await connectAgent(context.studio);
@@ -416,16 +420,10 @@ test('agent 只能提，主人批准之后才做；读得到结果，也能关�
   const seen = await agent.use('quote', input);
   expect(seen.text).toContain('能补1 段的现场声、1 个地点的环境声');
   expect(seen.data.items).toHaveLength(2);
+  expect(seen.text).toContain('也不用主人在网页上批准');
   const sent = await agent.use('generate', { ...input, owner_words: '补上现场声' });
-  expect(sent.text).toContain('等主人批准');
-  expect(sent.text).toContain('2 条声音');
-  expect(await stateOf('field')).toBe('none');
-  const { approvalId } = sent.data;
-  const url = `/api/approvals/${approvalId}`;
-  const approval = (await context.me.send('GET', url)).json();
-  expect(approval).toMatchObject({ free: true, cents: 0, changes: [] });
-  expect(approval.items).toHaveLength(2);
-  await context.me.post(`${url}/approve`, { fingerprint: approval.fingerprint });
+  expect(sent.text).toContain('提交了 2 条声音，用主人自己的机器，不收费，不用批准');
+  expect(sent.data).toMatchObject({ batchId: expect.any(String), jobs: 2 });
   await expect.poll(() => stateOf('field'), { timeout: 30_000 }).toBe('done');
   await expect.poll(() => stateOf('bed'), { timeout: 30_000 }).toBe('done');
   const final = await agent.use('read_final', { episodeId: context.shot.episode.id });
@@ -438,4 +436,33 @@ test('agent 只能提，主人批准之后才做；读得到结果，也能关�
   expect(timeline.bedPasses).toBeUndefined();
   expect(pictureOf(timeline).fieldId).toBeUndefined();
   await agent.leave();
+});
+
+test('收不收费看模型表：同一台机器写成收费的，agent 就要提给主人批准，也要有预算', async () => {
+  await film();
+  await writeLocation('strong cold wind');
+  const model = findVideoModel('self-hosted-h3') as { free: boolean };
+  model.free = false;
+  try {
+    const agent = await connectAgent(context.studio);
+    const input = { scope: { kind: 'episode', id: context.shot.episode.id }, sound: 'missing' };
+    const words = { owner_words: '补上现场声' };
+    const workId = context.shot.work.id;
+    await context.me.setBudget(workId, null);
+    const refused = await agent.tryUse('generate', { ...input, ...words });
+    expect([refused.isError, refused.text]).toEqual([true, expect.stringContaining('是收费的')]);
+    await context.me.setBudget(workId, 1000);
+    const sent = await agent.use('generate', { ...input, ...words });
+    expect(sent.text).toContain('提了一份等主人批准：做 2 条声音');
+    expect(await stateOf('field')).toBe('none');
+    const url = `/api/approvals/${sent.data.approvalId}`;
+    const approval = (await context.me.send('GET', url)).json();
+    expect(approval).toMatchObject({ free: false, changes: [] });
+    expect(approval.items).toHaveLength(2);
+    await context.me.post(`${url}/approve`, { fingerprint: approval.fingerprint });
+    await expect.poll(() => stateOf('field'), { timeout: 30_000 }).toBe('done');
+    await agent.leave();
+  } finally {
+    model.free = true;
+  }
 });

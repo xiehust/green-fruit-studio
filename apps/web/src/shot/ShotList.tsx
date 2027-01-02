@@ -26,7 +26,6 @@ import {
 import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { api } from '../api.ts';
-import { BudgetMissing } from '../BudgetSummary.tsx';
 import { BatchDialog, type BatchDialogProps } from '../batch/BatchDialog.tsx';
 import { shotsLabel } from '../batch/words.ts';
 import { planMove } from '../canvas/moving.ts';
@@ -161,11 +160,6 @@ export function ShotList() {
           <Problem text={problem}>
             <RecordsLink place={place} />
           </Problem>
-        </div>
-      )}
-      {episode && progress?.budgetLimitCents === null && (
-        <div className="shot-list-problem">
-          <BudgetMissing workId={episode.work.id} />
         </div>
       )}
       <OnlyCandidates />

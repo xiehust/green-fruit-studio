@@ -192,7 +192,9 @@ function Sample({
       {lastProblem && <p className="warning-text">上一次没有做成：{lastProblem}</p>}
       <Problem text={problem} />
       <UnconfirmedNotice unconfirmed={unconfirmed} busy={busy} />
-      {fingerprint && summary && limitCents === null && <BudgetMissing workId={workId} />}
+      {fingerprint && summary && limitCents === null && (
+        <BudgetMissing workId={workId} paid="真的音色的试听" />
+      )}
       {fingerprint && (
         <PriceHold
           offer={{

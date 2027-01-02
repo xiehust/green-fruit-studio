@@ -1,13 +1,12 @@
 import { expect, type Page, test } from '@playwright/test';
 import {
+  answer,
   choose,
-  fillBudget,
   listedShot,
   openReadyShot,
   openStep,
   openTab,
   save,
-  shotList,
   stayBehind,
 } from './support.ts';
 
@@ -238,13 +237,29 @@ test('过期后的引导：没有预算时直接去填；有新候选、还有�
   await openTab(page, '生成');
   await expect(step).toContainText('按现在的内容再生成一个候选');
 
+  // 模拟的不收费，没有预算也照样能做；换成收费的才要。
   await setBudget('');
+  await expect(step).toContainText('按现在的内容再生成一个候选');
+  const making = page.getByRole('region', { name: '生成视频' });
+  await expect(making.getByRole('region', { name: '设置预算上限' })).toHaveCount(0);
+  await expect(making.getByRole('button', { name: /^生成视频，/ })).toBeEnabled();
+  const usual = (await making.getByLabel('视频模型').textContent()) ?? '';
+  await choose(making.getByLabel('视频模型'), 'MAGI-2');
+  await answer(page, '还没有设置预算上限，设好之后才能生成', '用 MAGI-2');
   await expect(step).toContainText('还没有设置预算上限，在“生成视频”那里填好就能生成');
   await step.getByRole('button', { name: '去生成视频' }).click();
-  const making = page.getByRole('region', { name: '生成视频' });
-  await expect(making.getByLabel('预算上限（元）')).toBeInViewport();
-  await fillBudget(making, '300');
+  const field = making.getByRole('region', { name: '设置预算上限' });
+  await expect(field).toContainText('MAGI-2 是收费的');
+  await expect(field.getByLabel('预算上限（元）')).toBeInViewport();
+  // 不是金额的不收，写明怎么填；回车也能保存。
+  await field.getByLabel('预算上限（元）').fill('三百');
+  await field.getByRole('button', { name: '保存预算上限' }).click();
+  await expect(field.getByRole('alert')).toContainText('请填写金额，最多两位小数');
+  await field.getByLabel('预算上限（元）').fill('300');
+  await field.getByLabel('预算上限（元）').press('Enter');
+  await expect(field).toHaveCount(0);
   await expect(step).toContainText('按现在的内容再生成一个候选');
+  await choose(making.getByLabel('视频模型'), usual);
 
   const scenario = page.getByRole('region', { name: '生成视频' }).getByLabel('模拟哪种情况');
   await choose(scenario, '提交超时，但其实已经收到');
@@ -260,7 +275,7 @@ test('过期后的引导：没有预算时直接去填；有新候选、还有�
   await expect(page.locator('article.job:focus')).toContainText('状态不明');
 });
 
-test('等你处理的任务，直接到那一个；没有预算时早早提醒；改了没定稿时说明', async ({ page }) => {
+test('等你处理的任务，直接到那一个；没有预算时不催着去填；改了没定稿时说明', async ({ page }) => {
   test.slow();
   const { workId } = await openReadyShot(page, { name: '早点提醒', budgetYuan: '10' });
   const video = page.getByRole('region', { name: '生成视频' });
@@ -281,21 +296,13 @@ test('等你处理的任务，直接到那一个；没有预算时早早提醒�
   await page.goto(`/works/${workId}`);
   await page.getByLabel(/预算上限/).fill('');
   await save(page);
-  await expect(page.getByText('还没有设置预算上限。现在可以先写内容')).toBeVisible();
+  await expect(page.getByText('没有设置预算上限。用自己的机器和模拟的不收费')).toBeVisible();
   await page.getByRole('link', { name: '集和镜头' }).click();
   await page.getByRole('link', { name: '第 1 集 · 重逢' }).click();
   await openStep(page, '分镜');
   // 先等它打开镜头：填到一半时换页，会先问要不要保存。
   await expect(page).toHaveURL(/\/shots\/[^/]+$/);
-  await expect(shotList(page).getByText('还没有设置预算上限，不能生成')).toBeVisible();
-  // 不是金额的不收，写明怎么填；回车也能保存。
-  const field = shotList(page).getByRole('region', { name: '设置预算上限' });
-  await field.getByLabel('预算上限（元）').fill('三百');
-  await field.getByRole('button', { name: '保存预算上限' }).click();
-  await expect(field.getByRole('alert')).toContainText('请填写金额，最多两位小数');
-  await field.getByLabel('预算上限（元）').fill('300');
-  await field.getByLabel('预算上限（元）').press('Enter');
-  await expect(field).toHaveCount(0);
+  await expect(page.getByRole('region', { name: '设置预算上限' })).toHaveCount(0);
 
   await openStep(page, '设定');
   await page.getByRole('link', { name: '旧站台' }).click();

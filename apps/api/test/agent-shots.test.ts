@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import {
   ACTIVE_STATUSES,
   type AgentOverview,
-  type Approval,
   type ApprovalList,
   type Episode,
   type Reference,
@@ -620,7 +619,7 @@ test('有一个候选的文件坏了，别的照样看得到，并写明是哪�
   expect(seen.image).not.toBeNull();
 });
 
-test('自己部署的视频模型不收钱，也不是模拟的：照样要主人批准，写明不另外收费', async () => {
+test('自己部署的视频模型不收费，也不是模拟的：主人说过要做就直接提交，不用批准', async () => {
   await me.post('/api/providers', {
     ...{ requestId: crypto.randomUUID(), name: '我的机器', protocol: 'self_hosted_magi' },
     ...{ auth: 'none', baseUrl: 'http://127.0.0.1:9' },
@@ -643,20 +642,19 @@ test('自己部署的视频模型不收钱，也不是模拟的：照样要主�
   const scope = { kind: 'segments', ids: [shot.segment.id] };
   const quote = await agent.use('quote', { scope });
   expect(quote.data.real.jobs).toBe(1);
-  // 录音推迟之后装不下的，看镜头、报价和给主人批准的那一份里都写着。
+  // 录音推迟之后装不下的，看镜头和报价里都写着。
   const late = expect.stringMatching(/晚 1 秒左右才开口.*建议把时长改成 6/);
   expect(quote.data.canDo[0].warnings).toEqual([late]);
   expect((await agent.use('read_shot', { shotId: shot.id })).data.notes).toContainEqual(late);
   expect(quote.text).not.toContain('花钱，共');
   const asked = await agent.use('generate', { scope, ...WORDS });
-  expect(asked.text).toContain('用自己的机器，不另外收费');
-  expect(asked.text).toContain('现在什么都没有提交');
+  expect(asked.text).toContain('用主人自己的机器，都不收费，不用批准');
   const { jobs } = await jobsOf(shot.id);
-  expect(jobs.filter(({ kind }) => kind === 'video')).toEqual([]);
+  expect(jobs.filter(({ kind }) => kind === 'video')).toMatchObject([
+    { free: true, costCents: 0, origin: { quote: WORDS.owner_words, approvalId: null } },
+  ]);
   const { pending } = (await me.send('GET', '/api/approvals')).json<ApprovalList>();
-  const asking = pending.find(({ work }) => work.id === shot.work.id);
-  const own = (await me.send('GET', `/api/approvals/${asking?.id}`)).json<Approval>();
-  expect(own.items.map(({ warnings }) => warnings)).toEqual([[late]]);
+  expect(pending.filter(({ work }) => work.id === shot.work.id)).toEqual([]);
 });
 
 // ---- 真实的。这里换了整个 studio 的图片模型，所以放在最后 ----

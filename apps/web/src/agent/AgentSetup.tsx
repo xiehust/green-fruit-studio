@@ -56,7 +56,7 @@ export function AgentCanWriteSounds() {
   return (
     <AgentCan say={say}>
       <strong>不用自己写英文：</strong>在 Claude Code 或 Codex 里说“{say}
-      ”，它写好、提出来，你批准了就做。
+      ”，它写好就交给你自己的机器做，不收费。
     </AgentCan>
   );
 }

@@ -1,6 +1,8 @@
 import {
   type ContactSheet,
+  type Job,
   type Picture,
+  type PictureSubmission,
   PLATE_SIDE_LABELS,
   type PlateSide,
   type Proposal,
@@ -34,6 +36,8 @@ export type PictureWish = {
   note: string;
   peopleCount?: number | undefined;
 };
+/** 直接提交时发的，没有请求编号。 */
+type PictureOrder = Omit<PictureSubmission, 'requestId'>;
 type PictureProposal = NonNullable<Extract<Proposal, { kind: 'submit' }>['pictures']>[number];
 
 /** 报价时看到的：能出哪几样，不能的为什么。 */
@@ -41,7 +45,11 @@ export interface PictureQuote {
   name: string;
   problem: string | null;
   data: object;
+  /** 收费的，要主人批准。 */
+  isPaid: boolean;
   proposal: PictureProposal;
+  /** 不收费时直接提交的，带着看到的指纹。 */
+  order: PictureOrder;
 }
 const readBoth = async (call: Call, sceneId: string) => {
   const stage = await call<Stage>('GET', `/api/scenes/${sceneId}/stage`);
@@ -68,13 +76,18 @@ export async function quotePictures(
     throw new ApiError(400, 'invalid_input', '空景里没有人，不能写人数');
   }
   const { stage, pictures } = await readBoth(call, sceneId);
+  const isPaid = !pictures.model?.free;
+  const common = { count, note, peopleCount };
   if (plate) {
     const slot = pictures.plates.find(({ side }) => side === plate);
+    const item = { kind: 'plate' as const, side: plate };
     return {
       name: `${PLATE_SIDE_LABELS[plate]}的空景`,
       problem: slot?.problem ?? null,
       data: { plate, existing: slot?.candidates.length ?? 0 },
-      proposal: { sceneId, items: [{ kind: 'plate', side: plate }], count, note, peopleCount },
+      isPaid,
+      proposal: { ...common, sceneId, items: [item] },
+      order: { ...common, items: [{ ...item, fingerprint: slot?.fingerprint ?? '' }] },
     };
   }
   requireNumbers(stage, shots);
@@ -114,11 +127,26 @@ export async function quotePictures(
         ? { skipped: `镜头 ${stuck.number}：${stuck.problem}` }
         : {}),
     },
+    isPaid,
     proposal: {
-      ...{ sceneId, count, note, peopleCount },
+      ...{ ...common, sceneId },
       items: used.map(({ shotId }) => ({ kind: 'opening', shotId })),
     },
+    order: {
+      ...common,
+      items: used.map(({ shotId, fingerprint }) => ({ kind: 'opening', shotId, fingerprint })),
+    },
   };
+}
+
+/** 不收费的直接提交，返回建好的任务，先建的在前。 */
+export async function submitPictures(
+  call: Call,
+  { proposal: { sceneId }, order }: PictureQuote,
+): Promise<Job[]> {
+  const requestId = crypto.randomUUID();
+  const { jobs } = await call<ScenePictures>('POST', urlOf(sceneId), { ...order, requestId });
+  return jobs.filter((job) => job.requestId === requestId).toReversed();
 }
 
 const LISTED_MAX = 6;
