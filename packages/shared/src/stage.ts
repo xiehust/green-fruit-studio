@@ -231,15 +231,20 @@ export interface Stage extends StageContent {
  * - opening：从选好的开场图开始拍，照那张图。
  * - previz：照着白模拍。
  * - text：写成一句“开场站位”，放进提示词。
- * - english：写了“开场站位”，可是这一次的提示词只能有英文，那一句不发。
- * - empty：“开场站位”是空的，什么都没有告诉它。
+ * - textAndEnglish：那一句和英文的拍摄说明都发。
+ * - english：写了“开场站位”，可是这一次的提示词只能有英文，那一句不发，照英文的拍摄说明。
+ * - englishOnly：“开场站位”是空的，照英文的拍摄说明。不能劝人去填：填了英文就对不上，不拿去拍了。
+ * - empty：“开场站位”是空的，也没有用上英文，什么都没有告诉它。
  */
-export type StandingSource = 'opening' | 'previz' | 'text' | 'english' | 'empty';
+export type StandingSource =
+  'opening' | 'previz' | 'text' | 'textAndEnglish' | 'english' | 'englishOnly' | 'empty';
 /** 一段的站位怎样告诉模型。 */
 export interface SegmentStanding {
   /** 这一段的镜头，先后和舞台上的一样。“开场站位”只说第一个镜头。 */
   shotIds: string[];
   source: StandingSource;
+  /** 提示词里用了英文的拍摄说明的镜头。照白模、照开场图的不看它。 */
+  inEnglish: string[];
   /** 存着的“开场站位”。 */
   blocking: string;
   /** 从第几张开场图开始拍，不从它开始的是 null。 */

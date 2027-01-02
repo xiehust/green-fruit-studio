@@ -1,5 +1,5 @@
 import type { Database } from '@green-fruit/db';
-import { standingSourceOf } from '@green-fruit/models';
+import { readStanding } from '@green-fruit/models';
 import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   type CastMember,
@@ -243,7 +243,7 @@ export function shotRoutes(
     const { preview } = await quoteVideo(db, runtime, content);
     return {
       ...preview,
-      standing: standingSourceOf(content.videoModel, snapshotToFilm(content)),
+      standing: readStanding(content.videoModel, snapshotToFilm(content)).source,
     };
   });
 }

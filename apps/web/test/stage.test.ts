@@ -33,11 +33,16 @@ const isInside = ({ x, z }: Spot, corners: readonly Spot[]) => {
 /** 每个镜头的出场都写着两个人。 */
 const listed = (shots: readonly StageShot[]) =>
   shots.map(({ shotId }) => ({ shotId, cast: ['甲', '乙'] }));
-const isRed = ({ people, shots }: StageContent, own: StageShot) => {
+const isRed = (
+  { people, shots }: StageContent,
+  own: StageShot,
+  infos: { shotId: string; cast: string[] }[] = listed(shots),
+) => {
   const axis = axisOf(
     people,
     own,
-    reviewStage({ people, shots, infos: listed(shots) }, '16:9'),
+    infos.find(({ shotId }) => shotId === own.shotId)?.cast ?? [],
+    reviewStage({ people, shots, infos }, '16:9'),
     boundsOf(people, own, 1.2),
   );
   return axis && isInside(cameraSpot(own.camera, standingIn(people, own)), axis.wrong);
@@ -56,6 +61,17 @@ test('提醒左右反了的镜头，机位一定在红的那一边；没有反�
     { shotId: '2', flipped: '4' },
   ]);
   expect(shots.slice(1).map((own) => isRed(stage, own))).toEqual([false, false, true]);
+});
+
+test('只写了一个人出场的镜头：没有左右可反，不提醒，也不画红的', () => {
+  const shots = [shot('1', {}), shot('2', { angle: 170 })];
+  const stage = { note: '', people: PEOPLE, shots };
+  const infos = [
+    { shotId: '1', cast: ['甲', '乙'] },
+    { shotId: '2', cast: ['乙'] },
+  ];
+  expect(reviewStage({ ...stage, infos }, '16:9').flips).toEqual([]);
+  expect(shots.map((own) => isRed(stage, own, infos))).toEqual([false, null]);
 });
 
 test('随便怎么摆，提醒和红的那一边都对得上', () => {

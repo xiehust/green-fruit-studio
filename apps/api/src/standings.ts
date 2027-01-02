@@ -1,5 +1,5 @@
 import type { Database } from '@green-fruit/db';
-import { standingSourceOf } from '@green-fruit/models';
+import { readStanding } from '@green-fruit/models';
 import type { SegmentStanding } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
 import { readConsistently } from './consistent-read.ts';
@@ -29,7 +29,7 @@ export const readStandings = (db: Kysely<Database>, sceneId: string): Promise<Se
       return [
         {
           shotIds: content.shots.map((shot) => shot.id),
-          source: standingSourceOf(content.videoModel, snapshotToFilm(content)),
+          ...readStanding(content.videoModel, snapshotToFilm(content)),
           blocking: content.snapshot.blocking,
           opening: content.opening?.isUsed ? content.opening.number : null,
         },

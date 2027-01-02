@@ -417,6 +417,7 @@ function Opened({ loaded }: { loaded: Stage }) {
                 <strong>{describePicture(canDraw)}</strong>
                 {standing
                   ? describeStanding(standing, {
+                      shotId: info.shotId,
                       first: first === info.shotId ? null : numberOf(first ?? ''),
                       hasCast: info.cast.length > 0,
                     })

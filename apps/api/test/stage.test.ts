@@ -517,7 +517,7 @@ const standingOf = async (sceneId: string): Promise<SegmentStanding[]> =>
 test('站位靠什么告诉模型，照真的会发的说：空的、写了的、合成一段的、只发英文的、照白模的', async () => {
   const { scene, shots } = await tell();
   const [one, two, three] = shots;
-  const plain = { blocking: '', opening: null };
+  const plain = { blocking: '', opening: null, inEnglish: [] };
   expect(await standingOf(scene.id)).toEqual(
     shots.map(({ id }) => ({ ...plain, shotIds: [id], source: 'empty' })),
   );
@@ -526,7 +526,7 @@ test('站位靠什么告诉模型，照真的会发的说：空的、写了的�
   const blocking = await blockingOf(one);
   expect(blocking).not.toBe('');
   expect((await standingOf(scene.id))[0]).toEqual({
-    ...{ shotIds: [one.id], source: 'text', blocking, opening: null },
+    ...{ shotIds: [one.id], source: 'text', inEnglish: [], blocking, opening: null },
   });
 
   // 合成一段的只说第一个镜头。
@@ -556,14 +556,29 @@ test('站位靠什么告诉模型，照真的会发的说：空的、写了的�
   };
   await pick('self-hosted-h3', null);
   expect(await sourceOf()).toBe('text');
-  const now = await me.readShot(one.id);
-  await me.saveShot(now, {
-    english: {
-      ...{ text: 'They look at each other.', sound: 'rain' },
-      source: englishSourceOf(now, { time: now.scene.time, blocking: now.segment.blocking }),
-    },
-  });
+  const writeEnglish = async () => {
+    const now = await me.readShot(one.id);
+    await me.saveShot(now, {
+      english: {
+        ...{ text: 'They look at each other.', sound: 'rain' },
+        source: englishSourceOf(now, { time: now.scene.time, blocking: now.segment.blocking }),
+      },
+    });
+  };
+  await writeEnglish();
   expect(await sourceOf()).toBe('english');
+
+  // 先写英文、站位空着：照英文，不是没有告诉。舞台再存也不补，补了英文就对不上，变回只发那一句中文。
+  await write(one, '');
+  expect(await sourceOf()).toBe('empty');
+  await writeEnglish();
+  expect(await sourceOf()).toBe('englishOnly');
+  const before = await read(scene.id);
+  const { kept } = await save(scene.id, before.version, nudge(before, 0.8));
+  expect(kept).toContainEqual({ shots: [1], why: 'english' });
+  expect(await sourceOf()).toBe('englishOnly');
+  await write(one, '阿栀在左侧，朝右。');
+  expect(await sourceOf()).toBe('text');
 
   // 有白模的：能照着拍的照白模，不能的仍然发那一句。
   await me.post(`/api/segments/${one.segment.id}/previz`, {

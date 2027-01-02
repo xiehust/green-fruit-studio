@@ -125,7 +125,7 @@ export const insideOf = ({ x, z }: Spot, { left, top, width, height }: Bounds): 
 
 /**
  * 两个人的连线叫轴线。机位都在它的同一边，谁在左谁在右才不会变。照最早看得清他们的那个镜头，左右会反过来的那一边画成红的，
- * 和提醒用的是同一个镜头（reviewStage 的 sides）。没有两个人，或者没有一个镜头看得清谁左谁右时没有。
+ * 和提醒用的是同一个镜头（reviewStage 的 sides），也只看写了出场的人。没有两个人，或者没有一个镜头看得清谁左谁右时没有。
  */
 export interface Axis {
   /** 两头，画到图的外面去。 */
@@ -136,10 +136,11 @@ export interface Axis {
 export function axisOf(
   people: StageContent['people'],
   shot: StageShot,
+  cast: readonly string[],
   { flips, sides }: StageNotes,
   bounds: Bounds,
 ): Axis | null {
-  const standing = standingIn(people, shot);
+  const standing = standingIn(people, shot).filter(({ characterId }) => cast.includes(characterId));
   const find = (id: string) => standing.find(({ characterId }) => characterId === id);
   const flip = flips.find(({ flipped }) => flipped === shot.shotId);
   const aimed = standing.filter(({ characterId }) => shot.camera.aims.includes(characterId));

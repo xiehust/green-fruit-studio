@@ -140,7 +140,7 @@ export {
   type SpeechVendor,
   speechModelOf,
 } from './speech.ts';
-export { standingSourceOf } from './standing.ts';
+export { readStanding } from './standing.ts';
 export {
   type TextErrorCode,
   type TextModel,

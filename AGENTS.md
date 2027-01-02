@@ -97,7 +97,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 摆成画面、谁在画面里、有没有越轴、没有摆过时怎样先排，都在 `packages/previz/src/stage.ts`，网页、接口和 agent 用同一份，别处不另外算。它把舞台换成白模里的一帧，所以画法和小人不另写。网页也用它，不能导入 Node 的东西。
   - 读舞台只用 `apps/api/src/scene-stages.ts` 的 `readStage`：出场的人和镜头随时会变，它每次照现在的补齐。`save_id` 等于场的编号就是没有存过，用 `arranged` 看有没有摆过，`placed` 看哪几个镜头自己摆过；存的只有摆过的。
   - 站位图只画这个镜头写了出场的人：网页和给 agent 的拼图都用 `stageTrack` 的 `shows` 传出场，图例和 `sees` 读 `reviewStage` 的 `seen`，左右反没反也只比他们。照得到、没有写出场的在 `inFrame` 里，用来提醒；人永远给全场的，少给一个机位就变。俯视图和右边照样列出全场的人，都能摆。开场图仍然照 `inFrame` 全部画进去，对照开场图的拼图里也是。
-  - 站位图不发给视频模型，旁边写着站位靠什么告诉它。是哪一种只由 `packages/models/src/standing.ts` 的 `standingSourceOf` 认，它真的拼一次提示词来看，别处不照规则猜；舞台页经 `standings.ts` 读，镜头页在 `preview.standing` 里，说法都在 `stage/standing.ts`。加了新的一种告诉模型的办法，加进 `StandingSource`，`standing.test.ts` 会把每个模型都对一遍。
+  - 站位图不发给视频模型，旁边写着站位靠什么告诉它。是哪一种只由 `packages/models/src/standing.ts` 的 `readStanding` 认，它真的拼一次提示词来看，别处不照规则猜；舞台页经 `standings.ts` 读，镜头页在 `preview.standing` 里，说法都在 `stage/standing.ts`。加了新的一种告诉模型的办法，加进 `StandingSource`。“开场站位”空着不等于没有告诉模型，英文的拍摄说明里通常写着，这时不能劝人去填；`standing.test.ts` 会把每个模型都对一遍。
   - 存的时候顺带写各段的开场站位，写法在 `writeSpots`；加了改了站位会受影响的东西，要在 `planSpots` 里想好该不该换，不换的写进 `kept`。只写出场里有的人；哪些是舞台写的记在 `blockings`，一字不差才换，不能看格式去猜。
   - 加一种姿势或选项：写进 `packages/shared/src/stage.ts`，在 `stage.ts` 里做，写进插件的 `references/stage.md`，`apps/api/test/stage.test.ts` 会核对。
   - 顶栏的“舞台”可以跳过：没有摆过的只写个数，不写成还要处理，也不进首页的“要你处理”。每一场做到哪里读 `EpisodeProgress.scenes`，说法用 `stage/scenes.ts` 的 `lookOfStage`，点了去哪里用 `stageTarget`，上次看的那一场记在 `last-stage.ts`；成片页选着哪个镜头由它用 `useShowChosenShot` 说，只有“舞台”跟着去；别处要放入口，用 `StageEntry`。

@@ -79,7 +79,7 @@ export function TopView({
   const bounds = held ?? boundsOf(content.people, shot, RATIO);
   const standing = standingIn(content.people, shot);
   const flipped = new Set(review.flips.flatMap((one) => (one.byCamera ? one.flipped : [])));
-  const axis = axisOf(content.people, shot, review, bounds);
+  const axis = axisOf(content.people, shot, cast, review, bounds);
   const place = ({ x, z }: Spot): CSSProperties => ({
     left: `${((x - bounds.left) / bounds.width) * 100}%`,
     top: `${((z - bounds.top) / bounds.height) * 100}%`,

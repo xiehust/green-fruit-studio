@@ -112,6 +112,18 @@ test('写齐了英文：提交之前写明会有声音；中文改了就标成�
 
   await openTab(page, '画面和台词');
   await expect(cameraNote).toBeVisible();
+  // “开场站位”空着：站位照英文，镜头页和舞台页都不说没有告诉模型，也不劝人去填。
+  const blocking = page.locator('details').filter({ hasText: '开场站位（' });
+  await expect(blocking).toContainText('空着就行，站位照英文的拍摄说明', SLOW);
+  await blocking.locator('summary').click();
+  await expect(blocking.getByText('写了它，英文就对不上了')).toBeVisible();
+  await expect(blocking).not.toContainText('才会告诉它');
+  await blocking.getByRole('link', { name: '这一场的舞台' }).click();
+  await expect(page.locator('.stand-sent')).toContainText(
+    '站位照英文的拍摄说明，那里没写的由模型自己定',
+  );
+  await page.goBack();
+  await expect(cameraNote).toBeVisible();
   await page.getByLabel('动作', { exact: true }).fill('阿栀慢慢坐下');
   // 对不上的不会拿去拍，这时选的景别和运镜算数。
   await expect(cameraNote).toHaveCount(0);

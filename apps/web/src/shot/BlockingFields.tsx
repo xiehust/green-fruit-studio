@@ -14,7 +14,7 @@ import { Link } from 'react-router';
 import { stagePath } from '../links.ts';
 import { ImageThumb } from '../MediaPlayer.tsx';
 import { SaveSection } from '../SaveSection.tsx';
-import { BLOCKING_SENT } from '../stage/standing.ts';
+import { BLOCKING_SENT, isInEnglish } from '../stage/standing.ts';
 import { Button } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { TextArea } from '../ui/Field.tsx';
@@ -24,7 +24,7 @@ import { useShot } from './ShotProvider.tsx';
 
 /** 开场站位：在图上拖，或者自己写。存下来的只有文字，图是照文字画的。 */
 export function BlockingFields() {
-  const { shot, blocking: editor, editor: shotEditor, replacedBlocking } = useShot();
+  const { shot, blocking: editor, editor: shotEditor, replacedBlocking, preview } = useShot();
   // 两人以上同场。不写站位的话，谁在哪边由模型决定，所以自动展开。
   const crowded = shotEditor.form.cast.length >= 2;
   /** 换成原来的那份之前，自己写的是什么。 */
@@ -34,7 +34,11 @@ export function BlockingFields() {
       className="inspector-section"
       open={crowded || editor.changed || editor.saved.blocking !== ''}
     >
-      <summary>开场站位（可以留空，两人以上同场时建议填写）</summary>
+      <summary>
+        {preview?.standing === 'englishOnly'
+          ? '开场站位（空着就行，站位照英文的拍摄说明）'
+          : '开场站位（可以留空，两人以上同场时建议填写）'}
+      </summary>
       <form
         className="form"
         onSubmit={(event) => {
@@ -44,8 +48,10 @@ export function BlockingFields() {
       >
         {shotEditor.form.cast.length > 0 && <Stage />}
         <p className="hint">
-          要全场统一，就去<Link to={stagePath(shot.scene.id, shot.id)}>这一场的舞台</Link>
-          摆，这里会跟着写好；你自己写的不会换掉。
+          要全场统一，就去<Link to={stagePath(shot.scene.id, shot.id)}>这一场的舞台</Link>摆
+          {isInEnglish(preview?.standing)
+            ? '。写好了英文的拍摄说明，这里不会跟着写，站位要在英文里改。'
+            : '，这里会跟着写好；你自己写的不会换掉。'}
         </p>
         {replacedBlocking && editor.changed && (
           <Notice tone="warning">
@@ -171,7 +177,9 @@ function Stage() {
           ? '拖动人物换位置，点一下换朝向。键盘：← → 换位置，↑ ↓ 前后，回车换朝向。'
           : text
             ? '现在的站位是自己写的，图上画不出来。拖动图上的人，会换成拖出来的写法。'
-            : '还没有写站位，由模型决定。拖动图上的人就会写上。'}
+            : preview?.standing === 'englishOnly'
+              ? '图上的人是随便放的，不是英文里写的站位。拖动他们就会写上“开场站位”。'
+              : '还没有写站位，由模型决定。拖动图上的人就会写上。'}
       </p>
       {replaced !== null && replaced !== text && (
         <div>
