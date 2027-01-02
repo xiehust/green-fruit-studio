@@ -26,7 +26,7 @@ import { Meter } from '../ui/Progress.tsx';
 import { Tooltip } from '../ui/Tooltip.tsx';
 import { NotLoaded } from './NotLoaded.tsx';
 import { usePlace } from './place.tsx';
-import { STEPS, type StepContext, type StepMark } from './steps.ts';
+import { type StepContext, type StepMark, stepsOf } from './steps.ts';
 
 /** 顶栏：作品和集的位置、一集的步骤、预算。只在一部作品里面显示。 */
 export function TopBar() {
@@ -51,13 +51,29 @@ export function TopBar() {
 /** 画布上选中的，或者分镜页打开的那个镜头。别的页面没有。 */
 const shotInUrl = (pathname: string, search: string): string | null =>
   matchPath('/shots/:id', pathname)?.params.id ??
-  (matchPath('/episodes/:id', pathname) ? new URLSearchParams(search).get('shot') : null);
+  (matchPath('/episodes/:id', pathname) || matchPath('/episodes/:id/cut', pathname)
+    ? new URLSearchParams(search).get('shot')
+    : null);
 
 function Crumbs({ workId }: { workId: string }) {
   const { summary, episodeId, script } = usePlace();
   const { pathname } = useLocation();
   if (!summary) return null;
   const { work, episodes, scripts } = summary;
+  // MV 只有一集，没有别的集可以换。
+  if (work.kind === 'mv') {
+    return (
+      <>
+        <Link to={`/works/${workId}`} className="crumb" title={work.name}>
+          {work.name}
+        </Link>
+        <span className="crumb-separator" aria-hidden="true">
+          /
+        </span>
+        <span className="crumb current">MV</span>
+      </>
+    );
+  }
   const drafts = scripts.filter(({ state }) => state !== 'confirmed');
   const draft = drafts.find(({ id }) => id === script?.id);
   const index = episodes.findIndex(({ id }) => id === episodeId);
@@ -115,9 +131,10 @@ function Crumbs({ workId }: { workId: string }) {
 function Steps({ context }: { context: Omit<StepContext, 'shotId'> }) {
   const { pathname, search } = useLocation();
   const shotId = shotInUrl(pathname, search);
+  const steps = stepsOf(context.summary);
   return (
     <nav className="steps" aria-label="这一集的步骤">
-      {STEPS.map(({ label, icon: Icon, to, owns, mark, locked }, index) => {
+      {steps.map(({ label, icon: Icon, to, owns, mark, locked }, index) => {
         const active = owns.test(pathname);
         const own = { ...context, shotId: active ? null : shotId };
         const found = mark(own);
@@ -125,7 +142,7 @@ function Steps({ context }: { context: Omit<StepContext, 'shotId'> }) {
         return (
           <Fragment key={label}>
             {index > 0 &&
-              (STEPS[index - 1]?.isOverview ? (
+              (steps[index - 1]?.isOverview ? (
                 <span className="steps-line" aria-hidden="true" />
               ) : (
                 <ChevronRight size={13} className="steps-separator" aria-hidden="true" />
@@ -175,12 +192,12 @@ function Mark({ mark }: { mark: StepMark }) {
 
 /** 从头看整集，不管选中了哪个镜头。要从选中的看，用页面下面的预演。这一集还没有镜头时不显示。 */
 function PreviewButton() {
-  const { episodeId, progress } = usePlace();
+  const { episodeId, progress, summary } = usePlace();
   const open = useFullPreview();
   if (!episodeId || !progress || progress.shots.length === 0) return null;
   return (
     <Button icon={Play} onClick={() => open({ episodeId, startMs: 0 })}>
-      整集预演
+      {summary?.work.kind === 'mv' ? '整支预演' : '整集预演'}
     </Button>
   );
 }

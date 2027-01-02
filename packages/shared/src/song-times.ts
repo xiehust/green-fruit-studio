@@ -90,6 +90,16 @@ export function lyricsFrom(
   return found;
 }
 
+/** 换了一首歌：找得到的照新的，找不到的先留着原来的时间，标出来让主人重新对。 */
+export const carryLyrics = (lyrics: readonly Lyric[], found: readonly Lyric[]): Lyric[] => [
+  ...lyrics.flatMap(({ lineId, startMs, endMs }) =>
+    found.some((one) => one.lineId === lineId)
+      ? []
+      : { lineId, startMs, endMs, outdated: true as const },
+  ),
+  ...found,
+];
+
 /** 把找到的写进去。keeps 是已经有时间的那几句不动，平常照新找到的换。 */
 export function fillLyrics(
   lyrics: readonly Lyric[],

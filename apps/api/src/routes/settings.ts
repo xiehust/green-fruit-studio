@@ -273,7 +273,7 @@ const findByRequestId = (
 export async function findWork(db: Kysely<Database>, id: string) {
   const work = await db
     .selectFrom('works')
-    .select(['id', 'name'])
+    .select(['id', 'name', 'work_kind as kind'])
     .where('id', '=', id)
     .where('deleted_at', 'is', null)
     .executeTakeFirst();

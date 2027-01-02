@@ -91,7 +91,7 @@ export interface ImportedFile {
  * 导进来时记下的内容。只留镜头和台词：它不是照定稿和提示词做的，记着那些，定稿就撤不回来了，也会以为它会过期。
  */
 export function importedInput(
-  { aspectRatio, style, shots }: SegmentSnapshot,
+  { aspectRatio, style, shots, span }: SegmentSnapshot,
   imported: ImportedFile,
   durationMs: number,
 ): VideoInput {
@@ -100,6 +100,7 @@ export function importedInput(
     snapshot: {
       ...{ aspectRatio, style, shots, time: '', blocking: '', location: nothing },
       ...{ characters: [], names: [] },
+      ...(span ? { span } : {}),
     },
     request: {
       ...{ prompt: '', durationSeconds: durationMs / 1000, aspectRatio, imageIds: [] },

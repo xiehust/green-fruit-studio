@@ -30,11 +30,17 @@ export const shotName = ({ number, size }: Pick<TimelineShot, 'number' | 'size'>
 /** isReplaced：视频自己的声音没有读到，放的是配音。hasSong：这一集的主声是歌。 */
 export function describeSource(
   { picture, lines, voice, hasExtraSound }: TimelineShot,
-  { isReplaced = false, hasSong = false }: { isReplaced?: boolean; hasSong?: boolean } = {},
+  {
+    isReplaced = false,
+    hasSong = false,
+    isMv = false,
+  }: { isReplaced?: boolean; hasSong?: boolean; isMv?: boolean } = {},
 ): {
   text: string;
   tone: Tone | undefined;
 }[] {
+  // MV 整支都是那首歌，不用每个镜头都说声音从哪里来。
+  if (isMv) return [describePicture(picture), ...expiredNote(picture)];
   const isNative = picture.kind === 'video' && picture.isNative === true;
   // 拍的时候就照标准音说的，放着它时和配音没有关系。
   // 唱的声音在歌里，不用配音。
@@ -44,9 +50,7 @@ export function describeSource(
   const isSilent = !playsVideo(voice) || isReplaced;
   return [
     describePicture(picture),
-    ...(picture.kind === 'video' && picture.expired
-      ? [{ text: '视频可能过期', tone: 'warn' as const }]
-      : []),
+    ...expiredNote(picture),
     ...(lines.length === 0 && picture.kind === 'video'
       ? hasSong && !picture.soundId
         ? [{ text: '放的是歌', tone: undefined }]
@@ -81,6 +85,11 @@ export function describeSource(
       : []),
   ];
 }
+
+const expiredNote = (picture: TimelinePicture) =>
+  picture.kind === 'video' && picture.expired
+    ? [{ text: '视频可能过期', tone: 'warn' as const }]
+    : [];
 
 /** 没有台词的镜头，视频自己的声音放没放。 */
 function describeAmbience({

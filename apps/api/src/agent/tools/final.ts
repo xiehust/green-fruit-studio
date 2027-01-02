@@ -3,6 +3,7 @@ import {
   applyVoices,
   CAPTION_PLACES,
   CAPTION_SIZES,
+  carryLyrics,
   chooseField,
   DEFAULT_FRAME_RATE,
   DEFAULT_MUSIC,
@@ -141,8 +142,9 @@ export const finalTools: Tool[] = [
           length: (at.endMs - at.startMs) / 1000,
           ...(sung.length > 0
             ? {
-                sung: sung.map(({ lineId, startMs, endMs }) => ({
+                sung: sung.map(({ lineId, startMs, endMs, outdated }) => ({
                   ...{ lineId, start: startMs / 1000, end: endMs / 1000 },
+                  ...(outdated ? { outdated } : {}),
                 })),
               }
             : {}),
@@ -767,11 +769,20 @@ function timesOf(
   if (!phrases) {
     const said =
       '这首歌还没有对过歌词，字幕没有时间。先用 make_music 的 times 对好，再把 role 写成 song 一次；或者自己写 lyrics。';
-    return { said: lines.length > 0 ? said : '', notFound: [] };
+    const isOther = isSong(saved.music) && saved.music?.musicId !== music?.musicId;
+    return {
+      said: lines.length > 0 ? said : '',
+      notFound: [],
+      ...(isOther && saved.lyrics.length > 0 ? { lyrics: carryLyrics(saved.lyrics, []) } : {}),
+    };
   }
   const found = lyricsFrom(phrases, lines, music?.fromMs);
   const isSame = isSong(saved.music) && saved.music?.musicId === music?.musicId;
-  const lyrics = fillLyrics(saved.lyrics, found, { keeps: isSame });
+  const lyrics = isSame
+    ? fillLyrics(saved.lyrics, found, { keeps: true })
+    : carryLyrics(saved.lyrics, found);
+  const own = new Set(lines.map(({ lineId }) => lineId));
+  const old = lyrics.filter(({ lineId, outdated }) => outdated && own.has(lineId)).length;
   const has = new Set(lyrics.map(({ lineId }) => lineId));
   const notFound = lines.flatMap(({ lineId }) => (has.has(lineId) ? [] : [lineId]));
   return {
@@ -779,6 +790,8 @@ function timesOf(
     notFound,
     said: [
       `对好的歌词时间填上了 ${found.length} 句，字幕照它出。`,
+      old > 0 &&
+        `换过歌，还有 ${old} 句时间是照原来那首的，字幕对不上：read_final 里标着 outdated，改成和歌词一样再来一次，或者重新写 lyrics。`,
       notFound.length > 0 &&
         `还有 ${notFound.length} 句台词在歌词里没有一字不差的，见 notFound：是唱的，改成和歌词一样再来一次，或者自己写 lyrics；是说的，不用管。`,
     ]

@@ -29,6 +29,8 @@ export interface EpisodeCanvas {
   references: CanvasReference[];
   /** 这一集的剧本，写开头几句。手工建的集没有剧本，为 null。 */
   script: { id: string; excerpt: string } | null;
+  /** MV 用的是哪首歌，没有选时为 null。漫剧没有这一项。 */
+  song?: { name: string; isTimed: boolean } | null;
   progress: EpisodeProgress;
   /** 有正在用的白模的段。只说有没有、能不能用，内容去那一段的“白模”看。 */
   previzes: CanvasPreviz[];

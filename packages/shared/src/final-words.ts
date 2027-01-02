@@ -41,7 +41,7 @@ const MISMATCHED: readonly TimelineVoice[] = [
   'recut',
 ];
 
-type Chosen = Pick<FinalSettings, 'shots' | 'voices' | keyof SoundVolumes>;
+type Chosen = Pick<FinalSettings, 'shots' | 'voices' | 'lyrics' | keyof SoundVolumes>;
 
 /** 照标准音直接拍的，拍好的声音还没有放。他自己选了放别的不算。 */
 const isHeldNative = (shot: TimelineShot, { voices }: Chosen) =>
@@ -96,6 +96,13 @@ const KINDS: readonly {
     // 照标准音直接拍的不用配音，为什么没有声音在下面说。
     test: (shot) => !playsVideo(shot.voice) && isUndubbed(shot) && videoOf(shot)?.isNative !== true,
     text: (count) => `${count} 个镜头有台词还没有配音，没有声音`,
+  },
+  {
+    test: ({ lines }, { lyrics, music }) =>
+      isSong(music) &&
+      lines.some(({ lineId }) => lyrics.some((one) => one.lineId === lineId && one.outdated)),
+    text: (count) =>
+      `${count} 个镜头里唱的台词，时间还是照原来那首歌的，字幕对不上，要在“音乐”里重新对`,
   },
   {
     test: (shot, settings) => isHeldNative(shot, settings) && !videoOf(shot)?.revoiced,

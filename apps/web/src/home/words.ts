@@ -11,6 +11,7 @@ import {
   type ShotProgress,
   type Spending,
   spentCents,
+  type WorkKind,
   type WorkPosition,
 } from '@green-fruit/shared';
 import { formatPrice, formatYuan } from '../money.ts';
@@ -176,9 +177,13 @@ const SCRIPT_STATES: Record<Extract<WorkPosition, { kind: 'script' }>['state'], 
 };
 
 /** 作品卡片上的一句话：做到哪一步。 */
-export function describePosition(position: WorkPosition): string {
+export function describePosition(position: WorkPosition, kind: WorkKind): string {
   if (position.kind === 'script') return SCRIPT_STATES[position.state];
   const { episode, episodes, shots, selected } = position;
+  if (kind === 'mv') {
+    if (shots === 0) return 'MV · 还没有切镜头';
+    return selected === shots ? 'MV · 镜头都选好了' : `MV · 镜头 ${selected} / ${shots}`;
+  }
   const which = episodes > 1 ? `${episodes} 集 · 第 ${episode.order} 集` : `第 ${episode.order} 集`;
   if (shots === 0) return `${which}还没有镜头`;
   return selected === shots ? `${which}分镜都选好了` : `${which}分镜 ${selected} / ${shots}`;
@@ -193,7 +198,7 @@ export function describeAmount(spending: Spending): string {
 }
 
 /** 接着做的那一集停在哪里：第一个还没选好的镜头。正在生成的不用人管，先跳过。 */
-export function findStop({ shots, progress }: LatestEpisode): {
+export function findStop({ shots, progress, summary }: LatestEpisode): {
   shotId: string | null;
   /** 上次没有生成成功的那个任务。 */
   jobId: string | null;
@@ -215,7 +220,12 @@ export function findStop({ shots, progress }: LatestEpisode): {
     };
   }
   const nothing = { shotId: null, jobId: null, waiting: null };
-  if (shots.length === 0) return { ...nothing, text: '还没有镜头，先建一场' };
+  if (shots.length === 0) {
+    const { song, work } = summary;
+    if (work.kind !== 'mv') return { ...nothing, text: '还没有镜头，先建一场' };
+    if (!song) return { ...nothing, text: '还没有选歌' };
+    return { ...nothing, text: song.isTimed ? '歌选好了，还没有切镜头' : '歌还没有对过歌词' };
+  }
   const active = progress.shots.map((one) => one.active).filter((one) => one !== null);
   if (active.length === 0) return { ...nothing, text: '全部镜头都选好了' };
   // 只剩批量时，供应商可能还没开始做，不说正在生成。

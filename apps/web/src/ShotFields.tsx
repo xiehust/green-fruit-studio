@@ -146,7 +146,16 @@ interface Props {
 const UNSET = { value: '', label: '不指定' };
 
 /** 常用的几项。cameraNote 写明选的景别和运镜现在算不算数。 */
-export function MainFields({ form, onChange, cameraNote = '' }: Props & { cameraNote?: string }) {
+export function MainFields({
+  form,
+  onChange,
+  cameraNote = '',
+  hasDuration = true,
+}: Props & {
+  cameraNote?: string;
+  /** MV 的长短由歌里的切点定，不在这里填。 */
+  hasDuration?: boolean;
+}) {
   return (
     <>
       <TextArea
@@ -168,13 +177,15 @@ export function MainFields({ form, onChange, cameraNote = '' }: Props & { camera
           ]}
           onChange={(cameraMove) => onChange({ ...form, cameraMove })}
         />
-        <TextField
-          label="时长（秒）"
-          value={form.durationSeconds}
-          onChange={(durationSeconds) => onChange({ ...form, durationSeconds })}
-          inputMode="decimal"
-          required
-        />
+        {hasDuration && (
+          <TextField
+            label="时长（秒）"
+            value={form.durationSeconds}
+            onChange={(durationSeconds) => onChange({ ...form, durationSeconds })}
+            inputMode="decimal"
+            required
+          />
+        )}
       </div>
       {cameraNote && <p className="hint">{cameraNote}</p>}
     </>

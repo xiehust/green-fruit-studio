@@ -55,6 +55,7 @@ import { scriptRoutes } from './routes/scripts.ts';
 import { sessionRoutes } from './routes/session.ts';
 import { settingRoutes } from './routes/settings.ts';
 import { shotRoutes } from './routes/shots.ts';
+import { songCutRoutes } from './routes/song-cut.ts';
 import { soundRoutes } from './routes/sounds.ts';
 import { timelineRoutes } from './routes/timeline.ts';
 import { videoImportRoutes } from './routes/video-imports.ts';
@@ -277,6 +278,7 @@ function addRoutes(app: FastifyInstance, { db, pool, media, config }: RouteOptio
   timelineRoutes(app, { db, runtime });
   finalCutRoutes(app, { db, media, runtime });
   musicRoutes(app, { db, runtime });
+  songCutRoutes(app, { db, runtime });
   exportRoutes(app, { db, media, runtime });
   providerRoutes(app, { db, runtime });
   mediaRoutes(app, { db, media });

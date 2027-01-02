@@ -6,7 +6,7 @@ import {
   type ScriptStep,
   type WorkSummary,
 } from '@green-fruit/shared';
-import type { Kysely } from 'kysely';
+import { type Kysely, sql } from 'kysely';
 import { isNotShelved, readArchivedStates } from './archive.ts';
 import { readMissingVoices } from './character-voices.ts';
 import { readReferences } from './references.ts';
@@ -36,6 +36,7 @@ export async function readWorkSummary(
   const voices = (await readMissingVoices(db, id, options)).get(id);
   return {
     work,
+    ...(work.kind === 'mv' ? { song: await readSongState(db, id) } : {}),
     archived: (await readArchivedStates(db, [id])).get(id) ?? null,
     episodes,
     references: await countReferences(db, id),
@@ -44,6 +45,21 @@ export async function readWorkSummary(
     budget: await readBudget(db, id),
     active: activityOf(active),
   };
+}
+
+/** MV 选了哪首歌，对过歌词没有。 */
+export async function readSongState(
+  db: Kysely<Database>,
+  workId: string,
+): Promise<NonNullable<WorkSummary['song']> | null> {
+  const row = await db
+    .selectFrom('final_cuts as cut')
+    .innerJoin('musics', 'musics.id', 'cut.music_id')
+    .leftJoin('song_details as own', 'own.media_id', 'musics.media_id')
+    .select(['musics.name', sql<boolean>`own.timing is not null`.as('is_timed')])
+    .where('cut.work_id', '=', workId)
+    .executeTakeFirst();
+  return row ? { name: row.name, isTimed: row.is_timed } : null;
 }
 
 /** 剧本里的每一集做到哪里了。确认过的优先，其次是正在拆的、已经拆好的，最后才是失败的。 */

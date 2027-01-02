@@ -54,6 +54,8 @@ export const WorkJobsPage = page(
   async () => (await import('./pages/WorkJobsPage.tsx')).WorkJobsPage,
 );
 export const CanvasPage = page(async () => (await import('./canvas/CanvasPage.tsx')).CanvasPage);
+/** MV 照歌切。 */
+export const CutPage = page(async () => (await import('./mv/CutPage.tsx')).CutPage);
 export const EpisodeShotsPage = page(
   async () => (await import('./pages/EpisodeShotsPage.tsx')).EpisodeShotsPage,
 );

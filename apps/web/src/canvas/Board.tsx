@@ -95,7 +95,8 @@ function Flow({
   onAttend,
   pane,
 }: Props & { pane: { width: number; height: number } }) {
-  const isLocked = useLocked(false);
+  // MV 的先后由歌里的切点定，在“照歌切”里改。
+  const isLocked = useLocked(false) || canvas.episode.work.kind === 'mv';
   const flow = useReactFlow();
   const landscape = canvas.aspectRatio === '16:9';
   const selectedShot = target?.kind === 'shot' ? target.id : null;
@@ -299,7 +300,8 @@ function Flow({
   );
   const whole = priceOf(quotes.whole);
   /** 选中着镜头、或者右边收起时，“下一步”看不见，所以按钮上也写。 */
-  const second = secondStepOf(progress.shots, quotes.whole);
+  const usual = canvas.episode.work.kind === 'mv' ? '补齐整支' : '补齐整集';
+  const second = secondStepOf(progress.shots, quotes.whole, usual);
   const selectedBox = selectedShot ? boxOf(selectedShot) : undefined;
   const attending = progress.shots.flatMap(({ shotId, attentionJobId }) =>
     attentionJobId ? (boxOf(shotId) ?? []) : [],
@@ -354,7 +356,7 @@ function Flow({
               className="canvas-fill"
               onClick={() => onFill('episode')}
             >
-              {second ? second.text : '补齐整集'}
+              {second ? second.text : usual}
               {whole.text && ` · ${whole.text}`}
             </Button>
           )}

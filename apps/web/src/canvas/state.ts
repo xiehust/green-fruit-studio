@@ -45,7 +45,7 @@ export function findSelection(canvas: EpisodeCanvas, target: Target): Selection 
 /** 一个镜头用到的定稿，见 referenceKey。 */
 export const usedBy = (shot: ShotSummary, scene: Scene): string[] => [
   ...shot.lookIds.map((id) => referenceKey({ kind: 'look', id })),
-  referenceKey({ kind: 'location', id: scene.locationId }),
+  referenceKey({ kind: 'location', id: shot.locationId ?? scene.locationId }),
 ];
 
 /** 用到一份定稿的镜头，按先后。 */

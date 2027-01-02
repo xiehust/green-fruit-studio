@@ -18,6 +18,7 @@ import {
 import { z } from 'zod';
 import { ApiError } from '../../errors.ts';
 import type { Call } from '../call.ts';
+import { setMvSong } from './mv.ts';
 import {
   type Activity,
   cut,
@@ -78,7 +79,7 @@ export const musicTools: Tool[] = [
     name: 'make_music',
     title: '出歌和配乐',
     description:
-      'do：song 照歌词出歌，词先整首给主人看，他说用这版才行；score 出无人声的配乐；choose（jobId、number）选用主人点名的，之后用 edit_final 放进成片；times（musicId）给歌对每句的时间、分出人声。你听不到，别说哪首好听。不收费，用 read_music 等。',
+      'do：song 照歌词出歌，词先整首给主人看，他说用这版才行；score 出无人声的配乐；choose（jobId、number，已有的填 musicId）选用主人点名的，MV 就用它，剧集再用 edit_final 放进成片；times（musicId）给歌对每句的时间、分出人声。你听不到，别说哪首好听。不收费，用 read_music 等。',
     input: z.strictObject({
       workId: z.uuid(),
       do: z.enum(['song', 'score', 'choose', 'times']),
@@ -160,7 +161,20 @@ async function listen({ call, activityId }: ToolContext, { workId, musicId, lyri
   };
 }
 
-async function choose({ call }: ToolContext, { workId, jobId, number }: Given): Done {
+async function choose({ call }: ToolContext, { workId, jobId, number, musicId }: Given): Done {
+  if (musicId && !jobId) {
+    const { name } = requireMusic(await readStudio(call, workId), musicId);
+    const used = await setMvSong(call, workId, musicId);
+    if (!used) throw new ApiError(409, 'not_ready', '已经在音乐里了，用 edit_final 放进成片');
+    return {
+      text: used.text,
+      activity: {
+        ...{ workId, episodeId: used.episodeId, undo: used.undo },
+        summary: `这支 MV 用“${cut(name, 40)}”`,
+        target: { page: 'music', workId },
+      },
+    };
+  }
   if (!jobId || number === undefined) throw missing('jobId 和 number');
   const { pieces } = await readStudio(call, workId);
   const piece = pieces.find(({ job }) => job.id === jobId);
@@ -170,11 +184,15 @@ async function choose({ call }: ToolContext, { workId, jobId, number }: Given): 
     throw new ApiError(400, 'invalid_input', message);
   }
   const music = await call<Music>('POST', `/api/works/${workId}/music/choices`, { jobId });
+  const used = piece.makes === 'song' ? await setMvSong(call, workId, music.id) : null;
   return {
-    text: '放进这部作品的音乐了，别的几首都还在。要放进成片，用 edit_final 的 music.musicId。',
+    text:
+      used?.text ??
+      '放进这部作品的音乐了，别的几首都还在。要放进成片，用 edit_final 的 music.musicId。',
     data: { musicId: music.id, seconds: music.durationMs / 1000 },
     activity: {
       workId,
+      ...(used ? { episodeId: used.episodeId, undo: used.undo } : {}),
       summary: `选用了${MUSIC_MAKES_LABELS[piece.makes]}“${cut(piece.name, 40)}”的 ${number} 号`,
       target: { page: 'music', workId },
     },

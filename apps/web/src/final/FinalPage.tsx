@@ -1,5 +1,6 @@
 import {
   applyVoices,
+  carryLyrics,
   describeFinal,
   type FinalCut,
   type FinalSettings,
@@ -13,6 +14,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router';
 import { api } from '../api.ts';
 import { LoadedView } from '../LoadedView.tsx';
+import { cutPath } from '../links.ts';
 import { EpisodePreview } from '../preview/EpisodePreview.tsx';
 import type { PreviewPlayer } from '../preview/player.ts';
 import { clock } from '../preview/words.ts';
@@ -108,7 +110,10 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
   if (!shot) {
     return (
       <Page title="成片">
-        <p>这一集还没有镜头。先在“剧本”或“分镜”里建好，再来这里。</p>
+        <p>
+          还没有镜头。先在{timeline.label === 'MV' ? '“照歌切”里切' : '“剧本”或“分镜”里建'}
+          好，再来这里。
+        </p>
       </Page>
     );
   }
@@ -122,12 +127,18 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
   const changeMusic = (next: FinalSettings['music']) => {
     const phrases = musics.find(({ id }) => id === next?.musicId)?.phrases;
     const isOther = next?.musicId !== music?.musicId;
-    if (!next || !phrases || !isSong(next) || (isSong(music) && !isOther)) {
-      return change({ music: next });
+    if (!next || !isSong(next) || (isSong(music) && !isOther)) return change({ music: next });
+    const { saved } = editor;
+    // 换回保存过的那一首，时间也是那时候的。
+    if (isOther && isSong(saved.music) && saved.music?.musicId === next.musicId) {
+      return change({ music: next, lyrics: saved.lyrics });
     }
     const lines = timeline.shots.flatMap((one) => one.lines);
-    const found = lyricsFrom(phrases, lines, next.fromMs);
-    change({ music: next, lyrics: fillLyrics(lyrics, found, { keeps: !isOther }) });
+    const found = phrases ? lyricsFrom(phrases, lines, next.fromMs) : [];
+    change({
+      music: next,
+      lyrics: isOther ? carryLyrics(lyrics, found) : fillLyrics(lyrics, found, { keeps: true }),
+    });
   };
   return (
     <div className="workspace final-workspace">
@@ -158,6 +169,7 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
                         cuts={form.shots}
                         music={music}
                         frameRate={timeline.frameRate}
+                        cutPage={timeline.followsSong ? cutPath(episodeId, shot.shotId) : null}
                         onChange={(shots) => change({ shots })}
                         player={player}
                       />
@@ -195,20 +207,21 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
                     <>
                       <MusicPanel
                         workId={workId}
+                        isMv={timeline.followsSong === true}
                         musics={musics}
                         music={form.music}
                         durationMs={plan.timeline.durationMs}
                         onChange={changeMusic}
                         refresh={refresh}
                       />
-                      {song && music && (
+                      {/* MV 的字幕照歌里对好的时间出，不一句一句标。 */}
+                      {song && music && !timeline.followsSong && (
                         <LyricsPanel
                           shots={plan.timeline.shots}
                           workId={workId}
                           song={song}
                           music={music}
                           lyrics={lyrics}
-                          savedSongId={editor.saved.music?.musicId ?? null}
                           onChange={(next) => change({ lyrics: next })}
                           player={player}
                         />

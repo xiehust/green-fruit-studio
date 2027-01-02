@@ -593,6 +593,11 @@ export function applyCuts(
     const { headMs, tailMs } = cut
       ? limitTrim(cut, trimLimits(timeline.shots, index))
       : { headMs: 0, tailMs: 0 };
+    if (timeline.followsSong) {
+      // 多长由歌里的切点定，所以只挑用视频的哪一截，不变短，也不让后面的往前移。
+      const moreMs = cut ? Math.min(cut.headMs, trimLimits(timeline.shots, index).moreMs) : 0;
+      return { ...shot, picture: cutPicture(shot, moreMs, shot.endMs - shot.startMs) };
+    }
     const startMs = Math.round(passed);
     passed += exactLength(shot.endMs - shot.startMs - headMs - tailMs, frameRate);
     const endMs = Math.round(passed);

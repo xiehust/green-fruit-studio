@@ -12,6 +12,7 @@ import { usePolling } from '../usePolling.ts';
 import { WorkTabs } from '../WorkTabs.tsx';
 import { Library } from './Library.tsx';
 import { MakeMusic } from './MakeMusic.tsx';
+import { MvSong, useMvSong } from './MvSong.tsx';
 import { Pieces } from './Pieces.tsx';
 import './music.css';
 
@@ -36,17 +37,21 @@ function Studio({ loaded, url }: { loaded: MusicStudio; url: string }) {
   );
   usePolling(useActivity(jobs), refresh);
   useKeepFresh(read, changesInWork(workId, 'works', 'jobs', 'final', 'models'), { loaded });
+  const useSong = useMvSong(latest, refresh);
+  const isMv = latest.mv !== null;
   const singer = models.find(({ makes }) => makes === 'song');
   return (
-    <Page title={workName}>
+    <Page title={isMv ? '歌' : workName}>
       <WorkTabs workId={workId} />
       <RefreshProblem problem={problem} refresh={refresh} />
+      <MvSong studio={latest} />
       <div className="music-page">
-        <MakeMusic {...{ url, models, pieces, read }} />
+        <MakeMusic {...{ url, models, pieces, read }} onlySong={isMv} />
         <div className="music-results">
-          <Pieces {...{ url, pieces }} onChanged={refresh} />
+          <Pieces {...{ url, pieces }} onUse={isMv ? useSong : null} onChanged={refresh} />
           <Library
             {...{ workId, musics }}
+            onUse={isMv ? useSong : null}
             cannotListen={singer?.problem ?? null}
             onChanged={refresh}
           />

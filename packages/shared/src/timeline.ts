@@ -554,6 +554,8 @@ export interface EpisodeTimeline {
   workId: string;
   /** 做好了、能用的环境声。没有时不写。 */
   beds?: TimelineBed[];
+  /** 照歌切的 MV：镜头从几时到几时照歌里的切点，不跟着台词和裁切变，见 song-cut.ts。 */
+  followsSong?: true;
   /** 音乐是这一集的歌，它是主声，所以镜头自己没有声音也不算安静。照成片的设置算过之后才有。 */
   hasSong?: true;
   /** 那首歌怎么放，平常的预演也要放它。成片页的在计划里。 */

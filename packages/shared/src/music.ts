@@ -135,6 +135,53 @@ export interface SongTiming {
   differences: HeardDifference[];
 }
 
+/** 一句至少唱这么久。 */
+export const SUNG_MIN_MS = 100;
+/** 主人听着改一句几时唱：从第几秒到第几秒。was 是看到的原来的，别处改过就不盖掉。 */
+const spanSchema = z.strictObject({ startMs: z.int().min(0), endMs: z.int().min(0) });
+export const lineTimeSchema = z.strictObject({
+  /** 第几句，从 0 数起。 */
+  index: z.int().min(0).max(LYRICS_MAX_LENGTH),
+  ...spanSchema.shape,
+  was: spanSchema,
+});
+export type LineTime = z.input<typeof lineTimeSchema>;
+
+/** 这一句能改到哪里：不能压到前后两句。 */
+export function roomOf(
+  { lines, durationMs }: Pick<SongTiming, 'lines' | 'durationMs'>,
+  index: number,
+): { startMs: number; endMs: number } {
+  return {
+    startMs: Math.ceil(lines[index - 1]?.endMs ?? 0),
+    endMs: Math.floor(lines[index + 1]?.startMs ?? durationMs),
+  };
+}
+
+/** 换一句的起止，里面每个字跟着按比例挪。压到前后、太短的返回原因。 */
+export function retimeLine(
+  timing: SongTiming,
+  index: number,
+  { startMs, endMs }: { startMs: number; endMs: number },
+): SongTiming | string {
+  const line = timing.lines[index];
+  if (!line) return '没有这一句，歌词可能刚重新对过';
+  const room = roomOf(timing, index);
+  if (endMs - startMs < SUNG_MIN_MS) return '唱完要在开口之后';
+  if (startMs < room.startMs || endMs > room.endMs) return '不能压到前一句或者后一句';
+  const scale = (endMs - startMs) / Math.max(1, line.endMs - line.startMs);
+  const move = (ms: number) => Math.round(startMs + (ms - line.startMs) * scale);
+  const characters = line.characters.map((one) => ({
+    ...one,
+    startMs: move(one.startMs),
+    endMs: move(one.endMs),
+  }));
+  return {
+    ...timing,
+    lines: timing.lines.with(index, { ...line, startMs, endMs, characters }),
+  };
+}
+
 /** 低于这个数，多半没有唱，或者唱得很含糊，见 deploy/yue2/README.md。 */
 const CLEAR_ENOUGH = 0.4;
 /** 唱出来一样的字，听写时分不出写的是哪一个，不算没有唱准。 */
@@ -302,6 +349,8 @@ export interface LibraryMusic extends Music {
 export interface MusicStudio {
   workId: string;
   workName: string;
+  /** 这是 MV 时，是它的哪一集、切过镜头没有，见 ADR 0039。漫剧为 null。 */
+  mv: { episodeId: string; shots: number } | null;
   models: MusicModelOption[];
   /** 新的一批在前，一批里照编号。 */
   pieces: MusicPiece[];

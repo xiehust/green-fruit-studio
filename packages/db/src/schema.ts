@@ -47,6 +47,7 @@ import type {
   StyleType,
   VideoMode,
   VoiceDelivery,
+  WorkKind,
 } from '@green-fruit/shared';
 import type { ColumnType, Generated, JSONColumnType } from 'kysely';
 
@@ -84,6 +85,8 @@ export interface WorksTable {
   id: Generated<string>;
   request_id: Fixed<string>;
   name: string;
+  /** 漫剧还是 MV，建好之后不能改，见 ADR 0039。 */
+  work_kind: ColumnType<WorkKind, WorkKind | undefined, never>;
   aspect_ratio: Fixed<AspectRatio>;
   style_type: StyleType;
   style_description: string;
@@ -578,6 +581,25 @@ export interface FinalCutsTable {
   updated_at: Generated<Date>;
 }
 
+/** 一支 MV 照歌切的版本，见 ADR 0039。还没有切过的没有这一行，版本算 1。 */
+export interface SongCutsTable {
+  episode_id: Fixed<string>;
+  work_id: Fixed<string>;
+  version: number;
+  save_id: string;
+  updated_at: Generated<Date>;
+}
+
+/** 一个镜头从歌里的第几毫秒到第几毫秒，谁在唱。总是整支一起写，所以首尾相接。 */
+export interface SongSpansTable {
+  shot_id: Fixed<string>;
+  work_id: Fixed<string>;
+  episode_id: Fixed<string>;
+  start_ms: number;
+  end_ms: number;
+  singer_id: string | null;
+}
+
 /** 导出过的成片，和正在做的。 */
 export interface ExportsTable {
   id: Generated<string>;
@@ -969,6 +991,8 @@ export interface Database {
   musics: MusicsTable;
   song_details: SongDetailsTable;
   final_cuts: FinalCutsTable;
+  song_cuts: SongCutsTable;
+  song_spans: SongSpansTable;
   exports: ExportsTable;
   export_files: ExportFilesTable;
   selections: SelectionsTable;

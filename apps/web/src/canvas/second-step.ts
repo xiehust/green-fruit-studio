@@ -19,6 +19,8 @@ export interface SecondStep {
 export function secondStepOf(
   progress: readonly ShotProgress[],
   quote: FillQuote,
+  /** 平常那个按钮上写的。 */
+  usual = '补齐整集',
 ): SecondStep | null {
   if (!quote || quote === 'unread') return null;
   const items = quote.items.filter(({ included }) => included);
@@ -39,7 +41,7 @@ export function secondStepOf(
   // 这样，所以也不说“接着”。
   const isSpoken = silent.length === 0 && items.every(({ speech }) => !speech);
   return {
-    text: isSpoken ? '配音好了，接着生成视频' : '补齐整集',
+    text: isSpoken ? '配音好了，接着生成视频' : usual,
     count: describeCount(quote),
     price: price.text,
     covered: new Set(items.flatMap(({ shots }) => shots.map(({ id }) => id))),

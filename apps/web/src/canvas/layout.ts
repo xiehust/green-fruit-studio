@@ -16,7 +16,7 @@ interface LayoutShot {
   lookIds: string[];
 }
 export interface LayoutInput {
-  scenes: { id: string; locationId: string; shots: LayoutShot[] }[];
+  scenes: { id: string; locationId: string; locationIds?: string[]; shots: LayoutShot[] }[];
   references: { kind: 'look' | 'location'; id: string }[];
   hasScript: boolean;
   landscape: boolean;
@@ -178,12 +178,12 @@ const PORT_GAP = 24;
 /** 和左边一列的先后相同，连线才少交叉。 */
 function placePorts(
   { references, hasScript }: LayoutInput,
-  { locationId, shots }: LayoutInput['scenes'][number],
+  { locationId, locationIds = [locationId], shots }: LayoutInput['scenes'][number],
   box: Box,
 ): PlacedScene['ports'] {
   const looks = new Set(shots.flatMap(({ lookIds }) => lookIds));
   const used = references.filter(({ kind, id }) =>
-    kind === 'look' ? looks.has(id) : id === locationId,
+    kind === 'look' ? looks.has(id) : locationIds.includes(id),
   );
   const keys = [...(hasScript ? [SCRIPT_KEY] : []), ...used.map(referenceKey)];
   const room = box.height - PORT_START - 24;

@@ -23,6 +23,7 @@ import {
   ENGLISH_SOURCE_LABELS,
   englishSourceOf,
   estimateSpeechMs,
+  filmedSecondsOf,
   isShortLine,
   type OpeningPreview,
   type OpeningSnapshot,
@@ -32,6 +33,7 @@ import {
   type Segment,
   type ShotContent,
   type ShotEnglish,
+  type SongSpan,
   SPEECH_PAUSE_MS,
   type Speaking,
   staleSources,
@@ -43,6 +45,7 @@ import { readConsistently } from './consistent-read.ts';
 import { ApiError } from './errors.ts';
 import { readApprovedVoices } from './reference-voices.ts';
 import { readReferences } from './references.ts';
+import { readSpans } from './song-cut.ts';
 import { readSung } from './sung.ts';
 import { type LineTakes, readLineTakes, toSpokenLine, voiceName } from './takes.ts';
 
@@ -388,6 +391,7 @@ async function loadSegments(
     names: await readNames(db, workIds, characters),
     voices: await readApprovedVoices(db, unique(lines.map((line) => line.characterId))),
     sung: await readSung(db, shotIds),
+    spans: await readSpans(db, { shotIds }),
   };
   /** isOwn 决定哪些镜头属于这一段。joining 是假如再多一个人出场。 */
   const assemble = (
@@ -421,6 +425,8 @@ interface SegmentRows {
   voices: ReadonlyMap<string, { id: string; mediaId: string }>;
   /** 唱的台词。 */
   sung: ReadonlySet<string>;
+  /** 照歌切的镜头，从歌里的几时到几时。漫剧的没有。 */
+  spans: ReadonlyMap<string, SongSpan>;
   /** 按作品。 */
   names: ReadonlyMap<string, NameEntry[]>;
 }
@@ -577,6 +583,20 @@ function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentConte
       );
     }
   }
+  // MV 的一段只有一个镜头。
+  const span = rows.spans.get(shots[0]?.id ?? '');
+  if (span?.singerId) {
+    problems.push(
+      `镜头 ${shots[0]?.number} 里${nameOf(span.singerId)}在唱，studio 里还不能照着歌声拍。请在别处拍好再导入，或者在“照歌切”里改成不唱`,
+    );
+  }
+  const { minSeconds, maxSeconds } = videoModel.capabilities;
+  const wantedSeconds = span && filmedSecondsOf(span, { min: minSeconds });
+  if (wantedSeconds && wantedSeconds > maxSeconds && !span.singerId) {
+    problems.push(
+      `镜头 ${shots[0]?.number} 要拍 ${wantedSeconds} 秒，${videoModel.label} 一次最多拍 ${maxSeconds} 秒。请在“照歌切”里切短`,
+    );
+  }
   const speechProblems = filmed.flatMap(({ id, number, lines: own }) => {
     const waiting = own.filter((line) => !usable(line.id) && !rows.sung.has(line.id));
     const made = waiting.filter((line) => takes.get(line.id)?.current);
@@ -607,7 +627,8 @@ function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentConte
     shots: filmed.map((shot, index) => ({
       id: shot.id,
       number: shot.number,
-      durationMs: shot.durationMs,
+      // 照歌切的，长短不一定是整数秒，往上凑，多出来的剪掉。
+      durationMs: wantedSeconds ? Math.min(wantedSeconds, maxSeconds) * 1000 : shot.durationMs,
       size: shot.size,
       cameraMove: shot.cameraMove,
       action: shot.action,
@@ -631,6 +652,7 @@ function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentConte
     })),
     names: rows.names.get(source.work_id) ?? [],
     ...(previz ? { previz } : {}),
+    ...(span ? { span: { startMs: span.startMs, endMs: span.endMs, leadMs: 0 } } : {}),
   };
   const spoken = lines.length > 0 ? toSpoken(snapshot, filmed, rows.voices) : null;
   const missing = spoken ? findMissing(spoken, rows.voices, source.work_id) : [];

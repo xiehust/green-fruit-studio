@@ -41,5 +41,12 @@ export function useLatest<T>(loaded: T, url: string, failure = '') {
   const refresh = useCallback(async () => {
     await read();
   }, [read]);
-  return { latest, refresh, read, problem };
+  /** 写完时服务器已经给了最新的一份，直接用它，正在读的不再等。 */
+  const accept = useCallback((data: T) => {
+    current.current?.controller.abort();
+    current.current = null;
+    setLatest(data);
+    setProblem('');
+  }, []);
+  return { latest, refresh, read, problem, accept };
 }

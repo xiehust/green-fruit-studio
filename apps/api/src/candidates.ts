@@ -166,6 +166,7 @@ export async function compareCandidates(
       imageIds: then.opening ? approvedImages(then) : new Set(request.imageIds),
       readsEnglish: videoModelOf(row)?.readsEnglish === true,
       followsPreviz: request.previzId !== undefined,
+      videoMs: row.duration_ms ?? 0,
       speech: new Map(
         then.shots.flatMap((shot) =>
           shot.lines.flatMap(({ id, speech, durationMs }) => {

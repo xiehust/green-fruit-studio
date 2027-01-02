@@ -1,4 +1,5 @@
 import {
+  bySection,
   type EpisodeCanvas,
   type EpisodeProgress,
   episodeLabel,
@@ -20,7 +21,7 @@ import { api } from '../api.ts';
 import { BatchDialog } from '../batch/BatchDialog.tsx';
 import { shotsLabel } from '../batch/words.ts';
 import { LoadedView } from '../LoadedView.tsx';
-import { canvasPath, episodeShotsPath } from '../links.ts';
+import { canvasPath, cutPath, episodeShotsPath } from '../links.ts';
 import { Problem } from '../Problems.tsx';
 import { usePlayingShot } from '../preview/usePreviewPlayer.ts';
 import { RefreshProblem } from '../RefreshProblem.tsx';
@@ -66,10 +67,14 @@ export function CanvasPage() {
 }
 
 function Canvas({ loaded, url }: { loaded: EpisodeCanvas; url: string }) {
-  const { latest, read, refresh, problem } = useLatest(loaded, url);
+  const { latest: found, read, refresh, problem } = useLatest(loaded, url);
+  // MV 按歌的段落分组，不按场。
+  const latest = useMemo(() => ({ ...found, episode: bySection(found.episode) }), [found]);
   const { episode } = latest;
+  const isMv = episode.work.kind === 'mv';
+  const name = episodeLabel(episode.order, episode.title, episode.work.kind);
   useEnterWork(episode.work.id, episode.id);
-  useTitle(`画布 · ${episodeLabel(episode.order, episode.title)}`);
+  useTitle(`画布 · ${name}`);
   // 内容只在改过之后、和回到这个页面时重新读，在别处改过的也算；正在生成时，只跟着顶栏刷新进度。
   useKeepFresh(
     read,
@@ -129,18 +134,22 @@ function Canvas({ loaded, url }: { loaded: EpisodeCanvas; url: string }) {
   const isEmpty = episode.scenes.length === 0;
   return (
     <div className={classes('canvas-page', !isPanelOpen && 'wide')}>
-      <h1 className="visually-hidden">画布：{episodeLabel(episode.order, episode.title)}</h1>
+      <h1 className="visually-hidden">画布：{name}</h1>
       <section className="canvas-stage" aria-label="画布">
         {isEmpty ? (
           <EmptyState
             icon={MapPin}
             action={
-              <ButtonLink to={episodeShotsPath(episode.id)} variant="primary" icon={Clapperboard}>
-                去新建场和镜头
+              <ButtonLink
+                to={isMv ? cutPath(episode.id) : episodeShotsPath(episode.id)}
+                variant="primary"
+                icon={Clapperboard}
+              >
+                {isMv ? '去照歌切镜头' : '去新建场和镜头'}
               </ButtonLink>
             }
           >
-            这一集还没有场和镜头。
+            {isMv ? '还没有镜头。' : '这一集还没有场和镜头。'}
           </EmptyState>
         ) : (
           <Board
@@ -307,7 +316,7 @@ function FillDialogs({
       <BatchDialog
         open={filling === WHOLE}
         onClose={onClose}
-        title="补齐整集"
+        title={episode.work.kind === 'mv' ? '补齐整支' : '补齐整集'}
         scope={{ kind: 'episode', id: episode.id }}
         onChanged={changed}
       />
@@ -450,7 +459,9 @@ function ShotSide({
 }
 
 function describe({ episode }: EpisodeCanvas, selection: Selection | null) {
-  if (!selection) return { title: episodeLabel(episode.order, episode.title), note: '' };
+  if (!selection) {
+    return { title: episodeLabel(episode.order, episode.title, episode.work.kind), note: '' };
+  }
   if (selection.kind === 'reference') return { title: selection.reference.name, note: '' };
   const { size, durationMs, number } = selection.shot;
   const note = [size && SHOT_SIZE_LABELS[size], `${seconds(durationMs)} 秒`];

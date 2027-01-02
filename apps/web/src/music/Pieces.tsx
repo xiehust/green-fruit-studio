@@ -33,13 +33,19 @@ const BATCHES_SHOWN = 3;
 const isUnfinished = ({ job }: MusicPiece) => !job.result && job.status !== 'failed';
 
 /** 出好的和正在出的，一批一批地列，新的在前。听过，选一首放进这部作品的音乐。 */
+/** 就用这一首拍。返回有没有换成：已经切过镜头的会先问。 */
+export type UseSong = ((musicId: string, name: string) => Promise<boolean>) | null;
+
 export function Pieces({
   url,
   pieces,
+  onUse,
   onChanged,
 }: {
   url: string;
   pieces: readonly MusicPiece[];
+  /** MV 才有。 */
+  onUse: UseSong;
   onChanged: () => Promise<void>;
 }) {
   const now = useNow();
@@ -53,7 +59,7 @@ export function Pieces({
     return (
       <Panel title="候选">
         <EmptyState icon={Headphones}>
-          还没有出过。在左边写好再出几首，做好就能在这里听，挑一首放进成片。
+          还没有出过。在左边写好再出几首，做好就能在这里听，挑一首{onUse ? '来拍' : '放进成片'}。
         </EmptyState>
       </Panel>
     );
@@ -79,7 +85,7 @@ export function Pieces({
             <p className="muted song-style">{first.style}</p>
             <ul className="pieces">
               {own.map((piece) => (
-                <Piece key={piece.job.id} {...{ url, piece, unit, onChanged }} />
+                <Piece key={piece.job.id} {...{ url, piece, unit, onUse, onChanged }} />
               ))}
             </ul>
           </Panel>
@@ -100,11 +106,13 @@ function Piece({
   url,
   piece,
   unit,
+  onUse,
   onChanged,
 }: {
   url: string;
   piece: MusicPiece;
   unit: string;
+  onUse: UseSong;
   onChanged: () => Promise<void>;
 }) {
   const { job, number, name, timing, timingProblem, notes, musicId } = piece;
@@ -117,6 +125,10 @@ function Piece({
   const choose = () =>
     run('放进音乐', async () => {
       const music = await api<Music>('POST', `${url}/choices`, { body: { jobId: job.id } });
+      if (onUse && piece.makes === 'song') {
+        await onUse(music.id, music.name);
+        return;
+      }
       await onChanged();
       notify(`“${music.name}”放进了这部作品的音乐，在成片页能选它`);
     });
@@ -149,7 +161,7 @@ function Piece({
               </Badge>
             ) : (
               <Button size="small" icon={Check} disabled={busy} onClick={() => void choose()}>
-                用这一{unit}
+                {onUse ? `用 ${number} 号拍` : `用这一${unit}`}
               </Button>
             )}
           </div>

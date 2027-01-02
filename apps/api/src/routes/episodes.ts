@@ -17,7 +17,10 @@ import { violatesForeignKey } from '../database-errors.ts';
 import { findEpisode, findScene, readWorkEpisodes } from '../episodes.ts';
 import { ApiError } from '../errors.ts';
 import { moveAfter, nextPosition } from '../ordering.ts';
+import { CUT_BY_SONG, requireSeries } from '../song-cut.ts';
 import { findReference, findWork, idParamsSchema } from './settings.ts';
+
+const ONE_EPISODE = '一支 MV 就是一首歌，不分集。要给同一首歌再拍一版，请另建一部';
 
 /** 集和场的查看、新建、修改、调序和删除。 */
 export function episodeRoutes(app: FastifyInstance, { db }: { db: Kysely<Database> }) {
@@ -28,6 +31,7 @@ export function episodeRoutes(app: FastifyInstance, { db }: { db: Kysely<Databas
   app.post('/api/works/:id/episodes', async (request, reply): Promise<Episode> => {
     const work = await findWork(db, idParamsSchema.parse(request.params).id);
     const { requestId, title } = newEpisodeInputSchema.parse(request.body);
+    await requireSeries(db, { works: work.id }, ONE_EPISODE);
     const { row, created } = await createOnce(
       '集',
       () =>
@@ -59,6 +63,7 @@ export function episodeRoutes(app: FastifyInstance, { db }: { db: Kysely<Databas
   app.post('/api/episodes/:id/scenes', async (request, reply): Promise<Scene> => {
     const episode = await findEpisode(db, idParamsSchema.parse(request.params).id);
     const { requestId, locationId, time } = newSceneInputSchema.parse(request.body);
+    await requireSeries(db, { works: episode.work.id }, CUT_BY_SONG);
     const findExisting = (from: Kysely<Database>) =>
       from.selectFrom('scenes').select('id').where('request_id', '=', requestId).executeTakeFirst();
     const { row, created } = await createOnce(
@@ -157,12 +162,14 @@ export function episodeRoutes(app: FastifyInstance, { db }: { db: Kysely<Databas
   ] as const) {
     app.post(`/api/${table}/:id/move`, async (request, reply) => {
       const { id } = idParamsSchema.parse(request.params);
+      await requireSeries(db, { [table]: id }, table === 'episodes' ? ONE_EPISODE : CUT_BY_SONG);
       await moveAfter(db, table, id, moveInputSchema.parse(request.body).after);
       return reply.code(204).send();
     });
 
     app.delete(`/api/${table}/:id`, async (request, reply) => {
       const { id } = idParamsSchema.parse(request.params);
+      await requireSeries(db, { [table]: id }, table === 'episodes' ? ONE_EPISODE : CUT_BY_SONG);
       const { numDeletedRows } = await db
         .deleteFrom(table)
         .where('id', '=', id)

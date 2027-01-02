@@ -64,9 +64,13 @@ interface Props {
   onShotChange: (shotId: string) => void;
   /**
    * strip 是窄条，drawer 是画布下面的抽屉，多了场和台词。full 占满窗口，只由 useFullPreview 打开。final 是成片页中间
-   * 那一块，画面尽量大。
+   * 那一块，画面尽量大。cut 是“照歌切”那一页上面的画面，下面的时间条由那一页自己画。
    */
-  variant: 'strip' | 'drawer' | 'full' | 'final';
+  variant: 'strip' | 'drawer' | 'full' | 'final' | 'cut';
+  /** 已经读到的内容，由页面自己更新。不写就由这里读。 */
+  timeline?: EpisodeTimeline | undefined;
+  /** 播放按钮那一行右边的。只有 cut 用。 */
+  beside?: ReactNode | undefined;
   /** 换掉左上角的“整集预演”，例如放标签页。 */
   heading?: ReactNode | undefined;
   /** 有的话，右上角有“收起”，占满窗口时是“关闭”。 */
@@ -90,12 +94,13 @@ interface Props {
  * 整集预演：按先后连着放一集。不花钱。放在换镜头时不会重建的地方，否则一换镜头就停了。
  */
 export function EpisodePreview(props: Props) {
-  const { plan, ...rest } = props;
+  const { plan, timeline, ...rest } = props;
+  const given = plan?.timeline ?? timeline;
   // 预演只看不改，作品归档之后照样能用。
   return (
     <LockedContext value={false}>
-      {plan ? (
-        <Loaded key={props.episodeId} latest={plan.timeline} {...props} />
+      {given ? (
+        <Loaded key={props.episodeId} latest={given} {...props} />
       ) : (
         <LivePreview {...rest} />
       )}
@@ -103,7 +108,7 @@ export function EpisodePreview(props: Props) {
   );
 }
 
-function LivePreview(props: Omit<Props, 'plan'>) {
+function LivePreview(props: Omit<Props, 'plan' | 'timeline'>) {
   const { episodeId, variant, heading, onCollapse } = props;
   const isFull = variant === 'full';
   const { workId } = usePlace();
@@ -118,7 +123,7 @@ function LivePreview(props: Omit<Props, 'plan'>) {
       <Header heading={heading} onCollapse={onCollapse} isFull={isFull} />
       {failed && <NotLoaded what="这一集" onRetry={retry} />}
       {!data && !failed && <p className="loading">正在读取…</p>}
-      {data && <EmptyState icon={Clapperboard}>这一集还没有镜头。</EmptyState>}
+      {data && <EmptyState icon={Clapperboard}>还没有镜头。</EmptyState>}
     </section>
   );
 }
@@ -129,9 +134,10 @@ function Header({
   isFull,
   children,
 }: Pick<Props, 'heading' | 'onCollapse'> & { isFull: boolean; children?: ReactNode }) {
+  const isMv = usePlace().summary?.work.kind === 'mv';
   return (
     <header className="preview-header">
-      {heading ?? <h2>整集预演</h2>}
+      {heading ?? <h2>{isMv ? '整支预演' : '整集预演'}</h2>}
       {children}
       {onCollapse && (
         <Button
@@ -160,6 +166,7 @@ function Loaded({
   plan,
   revision,
   onPlayer,
+  beside,
 }: Props & { latest: EpisodeTimeline }) {
   const isFull = variant === 'full';
   const { host, player, state, shown, update, isMoved } = usePreviewPlayer(latest, {
@@ -262,6 +269,7 @@ function Loaded({
       {describeSource(shot, {
         isReplaced: state.replacedShots.includes(shot.shotId),
         hasSong: shown.hasSong === true,
+        isMv: shown.followsSong === true,
       }).map(({ text, tone }) => (
         <Badge key={text} tone={tone}>
           {text}
@@ -290,16 +298,19 @@ function Loaded({
       plan={shownPlan}
     />
   );
+  const messages = (
+    <Messages
+      player={player}
+      state={state}
+      shots={shots}
+      update={update}
+      isStopped={isStopped}
+      onDone={focusPlay}
+    />
+  );
   const track = (
     <>
-      <Messages
-        player={player}
-        state={state}
-        shots={shots}
-        update={update}
-        isStopped={isStopped}
-        onDone={focusPlay}
-      />
+      {messages}
       <TimelineTrack
         timeline={shown}
         states={new Map(latest.shots.map((one) => [one.shotId, one.state]))}
@@ -307,15 +318,14 @@ function Loaded({
         shotIndex={state.shotIndex}
         currentShotId={isFull ? null : currentShotId}
         isPlaying={state.isPlaying}
-        detail={
-          ({ strip: 'shots', drawer: 'lines', full: 'plain', final: 'lines' } as const)[variant]
-        }
+        detail={DETAILS[variant]}
         onSeek={seek}
         // 平常的预演里只放歌，不画，没有多的地方。
         music={shownPlan ? music : null}
       />
     </>
   );
+  const isTall = shown.aspectRatio === '9:16';
   const isStrip = variant === 'strip';
   if (isFull) {
     return (
@@ -348,6 +358,30 @@ function Loaded({
             <span className="preview-note">{PREVIEW_NOTE}</span>
             <Legend />
           </div>
+        </footer>
+      </section>
+    );
+  }
+  if (variant === 'cut') {
+    return (
+      <section
+        ref={section}
+        className="preview preview-final preview-cut"
+        aria-label="整支预演"
+        onKeyDown={onKeyDown}
+      >
+        <div className="preview-area">
+          <div className={classes('preview-cut-frame', isTall ? 'tall' : 'wide')}>
+            {stage}
+            {source}
+          </div>
+        </div>
+        <footer className="preview-footer">
+          <div className="preview-cut-bar">
+            {controls}
+            {beside}
+          </div>
+          {messages}
         </footer>
       </section>
     );
@@ -397,6 +431,15 @@ function Loaded({
     </section>
   );
 }
+
+/** 时间条上写多少。cut 的时间条由那一页自己画。 */
+const DETAILS = {
+  strip: 'shots',
+  drawer: 'lines',
+  full: 'plain',
+  final: 'lines',
+  cut: 'plain',
+} as const;
 
 /** 成片页里，正在放的时候别处改了时长就停下，停着时会自动换上新的。返回是不是这样停下的。 */
 function useStopWhenMoved(player: PreviewPlayer | null, isPlaying: boolean, isMoved: boolean) {
@@ -637,7 +680,7 @@ function Messages({
         <p>
           {update.numbers.length > 0
             ? `镜头 ${update.numbers.join('、')} 有更新，现在放的还是原来的。`
-            : '这一集有改动，现在放的还是原来的。'}
+            : '内容有改动，现在放的还是原来的。'}
           <Button
             size="small"
             onClick={() => {

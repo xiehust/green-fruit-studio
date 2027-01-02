@@ -71,6 +71,7 @@ test('同时执行和重复执行迁移都安全，已有数据保留', async ()
     '0042_own_machine',
     '0043_imported_videos',
     '0044_music',
+    '0045_song_cuts',
   ]);
 
   await db

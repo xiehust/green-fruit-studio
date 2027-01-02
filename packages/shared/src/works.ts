@@ -5,6 +5,11 @@ import { SPEAKINGS, type Speaking } from './shots.ts';
 import { INTEGER_MAX, saveIdSchema, textSchema, versionSchema } from './text.ts';
 import { type VideoMode, videoModelSchema, videoModeSchema } from './video-models.ts';
 
+/** 做什么，建好后不能改：漫剧跟着剧本走，MV 跟着一首歌走，见 ADR 0039。 */
+export const WORK_KINDS = ['series', 'mv'] as const;
+export type WorkKind = (typeof WORK_KINDS)[number];
+export const WORK_KIND_LABELS: Record<WorkKind, string> = { series: '漫剧', mv: 'MV' };
+
 /** 画幅，建好后不能改。 */
 export const ASPECT_RATIOS = ['16:9', '9:16'] as const;
 export type AspectRatio = (typeof ASPECT_RATIOS)[number];
@@ -61,6 +66,8 @@ const editableFields = {
 export const newWorkInputSchema = z.strictObject({
   /** 由界面生成，重试时不变。同一个编号只会建一部作品。 */
   requestId: z.uuid(),
+  /** 不写是漫剧。MV 只有一集，建作品时一起建好。 */
+  kind: z.enum(WORK_KINDS).optional(),
   ...editableFields,
   aspectRatio: z.enum(ASPECT_RATIOS, '请选择画幅'),
   budgetLimitCents: editableFields.budgetLimitCents.optional(),
@@ -84,6 +91,7 @@ export type WorkChanges = z.input<typeof workChangesSchema>;
 export interface Work {
   id: string;
   name: string;
+  kind: WorkKind;
   aspectRatio: AspectRatio;
   styleType: StyleType;
   styleDescription: string;
@@ -125,7 +133,9 @@ export interface ScriptStep {
 
 /** 顶栏要显示的内容：在哪部作品的哪一集，每一步做到哪里，预算还剩多少。 */
 export interface WorkSummary {
-  work: { id: string; name: string };
+  work: { id: string; name: string; kind: WorkKind };
+  /** MV 的歌，没有选时为 null；漫剧没有这一项。 */
+  song?: { name: string; isTimed: boolean } | null;
   /** 归档了的才有：只能看，不能改。 */
   archived: Archived | null;
   /** 按先后排列。 */

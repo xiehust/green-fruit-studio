@@ -19,6 +19,7 @@ import {
   MapPin,
   PencilLine,
   Plus,
+  Scissors,
   Sparkles,
   Trash2,
   Volume2,
@@ -29,7 +30,14 @@ import { api } from '../api.ts';
 import { BatchDialog, type BatchDialogProps } from '../batch/BatchDialog.tsx';
 import { shotsLabel } from '../batch/words.ts';
 import { planMove } from '../canvas/moving.ts';
-import { attentionPath, canvasPath, comparePath, episodeShotsPath, IMPORTING } from '../links.ts';
+import {
+  attentionPath,
+  canvasPath,
+  comparePath,
+  cutPath,
+  episodeShotsPath,
+  IMPORTING,
+} from '../links.ts';
 import { VideoThumb } from '../MediaPlayer.tsx';
 import { describeBoth, describeBriefly, describeShots } from '../money.ts';
 import { Problem } from '../Problems.tsx';
@@ -40,7 +48,7 @@ import { mergeInput } from '../segment/regroup.ts';
 import { NotLoaded } from '../shell/NotLoaded.tsx';
 import { usePlace } from '../shell/place.tsx';
 import { lookOfShot } from '../stages.ts';
-import { Button, IconButton } from '../ui/Button.tsx';
+import { Button, ButtonLink, IconButton } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { useConfirm } from '../ui/Dialog.tsx';
 import { Menu, MenuItem, MenuLink } from '../ui/Menu.tsx';
@@ -79,6 +87,8 @@ export function ShotList() {
   const confirmLeave = useConfirmLeave();
   const { run, busy, problem, place } = useAction();
   const { workId, script } = usePlace();
+  /** MV 的镜头有几个、先后和长短都在“照歌切”里改。 */
+  const isMv = episode?.work.kind === 'mv';
   /** 合成之后，正在看的镜头要重新读取，所以写到一半的先问。 */
   const askMerge = async (next: ListedShot[]) => {
     if (await confirmLeave()) setMerge(next);
@@ -134,19 +144,21 @@ export function ShotList() {
           disabled={shots.length === 0}
           onClick={() => setChosen(chosen ? null : new Set())}
         />
-        <Menu
-          align="end"
-          trigger={<IconButton icon={Ellipsis} size="small" label="这一集的更多操作" />}
-        >
-          <MenuItem icon={PencilLine} onSelect={() => setDialog({ kind: 'episode' })}>
-            改这一集的标题…
-          </MenuItem>
-          {workId && episodeId && script?.episodeId === episodeId && (
-            <MenuLink icon={FileUp} to={comparePath(workId, episodeId)} state={IMPORTING}>
-              换剧本
-            </MenuLink>
-          )}
-        </Menu>
+        {!isMv && (
+          <Menu
+            align="end"
+            trigger={<IconButton icon={Ellipsis} size="small" label="这一集的更多操作" />}
+          >
+            <MenuItem icon={PencilLine} onSelect={() => setDialog({ kind: 'episode' })}>
+              改这一集的标题…
+            </MenuItem>
+            {workId && episodeId && script?.episodeId === episodeId && (
+              <MenuLink icon={FileUp} to={comparePath(workId, episodeId)} state={IMPORTING}>
+                换剧本
+              </MenuLink>
+            )}
+          </Menu>
+        )}
       </header>
       {failed && <NotLoaded what={episode ? '最新的列表' : '列表'} onRetry={retry} />}
       {problem && (
@@ -190,18 +202,27 @@ export function ShotList() {
       {/* 镜头很多时也不用拉到最下面。 */}
       {episode && !chosen && (
         <div className="shot-list-actions">
-          <Button size="small" icon={Plus} onClick={() => setDialog({ kind: 'new_scene' })}>
-            新建一场
-          </Button>
+          {isMv ? (
+            <ButtonLink size="small" icon={Scissors} to={cutPath(episode.id)}>
+              去照歌切
+            </ButtonLink>
+          ) : (
+            <Button size="small" icon={Plus} onClick={() => setDialog({ kind: 'new_scene' })}>
+              新建一场
+            </Button>
+          )}
           {shots.length > 0 && (
             <Button
               size="small"
               icon={Sparkles}
               onClick={() =>
-                openBatch({ title: '补齐整集', scope: { kind: 'episode', id: episode.id } })
+                openBatch({
+                  title: isMv ? '补齐整支' : '补齐整集',
+                  scope: { kind: 'episode', id: episode.id },
+                })
               }
             >
-              补齐整集
+              {isMv ? '补齐整支' : '补齐整集'}
             </Button>
           )}
         </div>
@@ -244,7 +265,7 @@ export function ShotList() {
           <EpisodeDialog
             open={dialog?.kind === 'episode'}
             episode={episode}
-            label={episodeLabel(episode.order, episode.title)}
+            label={episodeLabel(episode.order, episode.title, episode.work.kind)}
             onClose={() => setDialog(null)}
           />
           <NewSceneDialog
@@ -270,7 +291,8 @@ const segmentsOf = (shots: readonly ListedShot[]) =>
 /** 选中的能不能合成一段：同一场里挨着的，而且还不是一段。 */
 function canMerge(chosen: readonly ListedShot[], all: readonly ListedShot[]): boolean {
   const [first] = chosen;
-  if (!first || segmentsOf(chosen).length < 2) return false;
+  // MV 的镜头一个一个拍。
+  if (!first || first.scene.section || segmentsOf(chosen).length < 2) return false;
   const start = all.indexOf(first);
   return chosen.every(
     (shot, index) => shot.scene.id === first.scene.id && all[start + index] === shot,
@@ -354,7 +376,7 @@ function SceneGroup({
   onEdit: () => void;
   onBatch: (batch: Batch) => void;
 }) {
-  const label = sceneLabel(index + 1, scene.location.name, scene.time);
+  const label = scene.section ?? sceneLabel(index + 1, scene.location.name, scene.time);
   const name = `第 ${index + 1} 场`;
   const actions = useMoves(`/api/scenes/${scene.id}`, index, sceneIds, run);
   const confirm = useConfirm();
@@ -376,38 +398,42 @@ function SceneGroup({
           {label}
         </h2>
         <span className="muted">{seconds(total)} 秒</span>
-        <NewShot scene={scene} name={name} />
-        <Menu
-          align="end"
-          trigger={<IconButton icon={Ellipsis} size="small" label={`${name}的更多操作`} />}
-        >
-          {scene.shots.length > 0 && (
-            <MenuItem
-              icon={Sparkles}
-              onSelect={() =>
-                onBatch({ title: `补齐${name}`, scope: { kind: 'scene', id: scene.id } })
-              }
+        {!scene.section && (
+          <>
+            <NewShot scene={scene} name={name} />
+            <Menu
+              align="end"
+              trigger={<IconButton icon={Ellipsis} size="small" label={`${name}的更多操作`} />}
             >
-              补齐这一场…
-            </MenuItem>
-          )}
-          <MenuItem icon={MapPin} onSelect={onEdit}>
-            改地点和时间…
-          </MenuItem>
-          {actions.up && (
-            <MenuItem icon={ArrowUp} onSelect={actions.up}>
-              上移{name}
-            </MenuItem>
-          )}
-          {actions.down && (
-            <MenuItem icon={ArrowDown} onSelect={actions.down}>
-              下移{name}
-            </MenuItem>
-          )}
-          <MenuItem icon={Trash2} danger onSelect={() => void remove()}>
-            删除{name}
-          </MenuItem>
-        </Menu>
+              {scene.shots.length > 0 && (
+                <MenuItem
+                  icon={Sparkles}
+                  onSelect={() =>
+                    onBatch({ title: `补齐${name}`, scope: { kind: 'scene', id: scene.id } })
+                  }
+                >
+                  补齐这一场…
+                </MenuItem>
+              )}
+              <MenuItem icon={MapPin} onSelect={onEdit}>
+                改地点和时间…
+              </MenuItem>
+              {actions.up && (
+                <MenuItem icon={ArrowUp} onSelect={actions.up}>
+                  上移{name}
+                </MenuItem>
+              )}
+              {actions.down && (
+                <MenuItem icon={ArrowDown} onSelect={actions.down}>
+                  下移{name}
+                </MenuItem>
+              )}
+              <MenuItem icon={Trash2} danger onSelect={() => void remove()}>
+                删除{name}
+              </MenuItem>
+            </Menu>
+          </>
+        )}
       </div>
       {scene.shots.length === 0 && <p className="side-empty">还没有镜头，点上面的 + 新建。</p>}
       {shots.map((shot, at) => (
@@ -608,7 +634,9 @@ function Item({
           {content}
         </button>
       )}
-      {chosen === null && <ShotMenu shot={shot} busy={busy} run={run} tabIndex={tabIndex} />}
+      {chosen === null && !shot.scene.section && (
+        <ShotMenu shot={shot} busy={busy} run={run} tabIndex={tabIndex} />
+      )}
       {chosen === null && attend && (
         <Link to={attend} className="attend-link shot-attend" tabIndex={tabIndex}>
           去处理<span className="visually-hidden">镜头 {shot.number} 的任务</span>

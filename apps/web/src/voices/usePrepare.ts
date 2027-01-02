@@ -196,7 +196,8 @@ export function usePrepare(
     if (now.current.sent[voiceId ?? '']) return UNSURE;
     return audition?.problem
       ? `试听没有做成：${audition.problem}`
-      : '试听没有交出去，没有花钱，请再点一次';
+      : // 走到这里，多半是试听已经做好了，这一页还没有读到。不能说成没有交出去、没有花钱。
+        '还没有看到试听，可能已经做好了。请再点一次，做好的不会再花钱';
   }
 
   const { plan, sending, problems, total, failed, said } = progress;

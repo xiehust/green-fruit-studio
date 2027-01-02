@@ -91,6 +91,8 @@ export const agentTargetSchema = z.discriminatedUnion('page', [
   z.strictObject({ page: z.literal('shot'), shotId: z.uuid() }),
   z.strictObject({ page: z.literal('previz'), shotId: z.uuid() }),
   z.strictObject({ page: z.literal('final'), episodeId: z.uuid() }),
+  /** MV 的“照歌切”。 */
+  z.strictObject({ page: z.literal('cut'), episodeId: z.uuid() }),
   /** 一部作品的“音乐”页。 */
   z.strictObject({ page: z.literal('music'), workId: z.uuid() }),
   z.strictObject({ page: z.literal('jobs'), workId: z.uuid() }),

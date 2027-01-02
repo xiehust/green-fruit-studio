@@ -16,6 +16,7 @@ import {
   spentCents,
   styleReminder,
   type Viewing,
+  WORK_KINDS,
   type Work,
   type WorkSummary,
 } from '@green-fruit/shared';
@@ -64,7 +65,7 @@ const WORK_LABELS = {
 const fields = newWorkInputSchema.shape;
 
 const TARGETS =
-  '打开哪里。填 workId：work 作品设置、settings 角色和地点、voices 定标准音、music 歌和配乐、jobs 生成记录、script 剧本（加 scriptEpisodeId）；填 id：character、look、location、approval（等他批准的）；填 episodeId：episode 画布（可加 shotId）、final 成片；填 shotId：shot 分镜、previz 白模';
+  '打开哪里。填 workId：work 作品设置、settings 角色和地点、voices 定标准音、music 歌和配乐、jobs 生成记录、script 剧本（加 scriptEpisodeId）；填 id：character、look、location、approval（等他批准的）；填 episodeId：episode 画布（可加 shotId）、final 成片、cut 照歌切；填 shotId：shot 分镜、previz 白模';
 
 /** 剧本页看的是哪一集剧本，只写在地址里。 */
 function describeViewing(viewing: Viewing | null) {
@@ -179,6 +180,8 @@ export const workTools: Tool[] = [
           workId,
           ...(summary.archived ? { archivedAt: summary.archived.at } : {}),
           name: work.name,
+          kind: work.kind,
+          ...(summary.song === undefined ? {} : { song: summary.song }),
           aspectRatio: work.aspectRatio,
           styleType: work.styleType,
           styleDescription: work.styleDescription,
@@ -220,6 +223,7 @@ export const workTools: Tool[] = [
       workId: z.uuid().optional(),
       version: z.int().positive().optional(),
       name: fields.name.optional(),
+      kind: z.enum(WORK_KINDS).optional().describe('mv 是跟着一首歌的 MV，默认剧集'),
       aspectRatio: z.enum(ASPECT_RATIOS).optional().describe('新建时必填，9:16 是竖屏'),
       styleType: z.enum(STYLE_TYPES).optional().describe('新建时必填，anime 二维，anime_3d 三维'),
       styleDescription: fields.styleDescription
@@ -231,7 +235,7 @@ export const workTools: Tool[] = [
         .describe('true 归档，false 取回来；主人说过才行，必填 owner_words'),
     }),
     destructive: true,
-    run: async ({ call, quote }, { workId, version, aspectRatio, archived, ...changes }) => {
+    run: async ({ call, quote }, { workId, version, aspectRatio, archived, kind, ...changes }) => {
       if (archived !== undefined) {
         if (!workId || aspectRatio || Object.values(changes).some((one) => one !== undefined)) {
           const message = '归档和取回来要单独做：只填 workId、archived 和 owner_words';
@@ -245,10 +249,14 @@ export const workTools: Tool[] = [
           throw new ApiError(400, 'invalid_input', '新建作品要有 name、aspectRatio 和 styleType');
         }
         const requestId = crypto.randomUUID();
-        const body = { requestId, name, aspectRatio, styleType, styleDescription };
+        const body = { requestId, name, kind, aspectRatio, styleType, styleDescription };
         const work = await call<Work>('POST', '/api/works', body);
         return {
-          text: `建好了。${remind(work)}下一步用 add_script 存剧本，或者请主人在网页上导入文件。`,
+          text: `建好了。${remind(work)}${
+            kind === 'mv'
+              ? '这是 MV：先读 references/mv.md，写好词给主人看，再用 make_music 出歌。'
+              : '下一步用 add_script 存剧本，或者请主人在网页上导入文件。'
+          }`,
           data: { workId: work.id, version: work.version },
           activity: {
             workId: work.id,
@@ -259,7 +267,9 @@ export const workTools: Tool[] = [
           },
         };
       }
-      if (aspectRatio) throw new ApiError(400, 'invalid_input', '画幅建好之后不能改');
+      if (aspectRatio || kind) {
+        throw new ApiError(400, 'invalid_input', '画幅和做漫剧还是 MV，建好之后不能改');
+      }
       const { before, after, undo } = await edit<Work>(call, 'works', workId, version, changes);
       return {
         text: `改好了。${remind(after)}`,
@@ -360,7 +370,7 @@ async function workOf(
 ): Promise<string> {
   if ('workId' in target) return (await call<Work>('GET', `/api/works/${target.workId}`)).id;
   const url =
-    target.page === 'episode' || target.page === 'final'
+    'episodeId' in target
       ? `/api/episodes/${target.episodeId}`
       : target.page === 'shot' || target.page === 'previz'
         ? `/api/shots/${target.shotId}`
@@ -373,7 +383,14 @@ async function workOf(
 const describeArchived = ({ at, unsettled }: Archived): string =>
   describeUnsettled(unsettled, { isOld: isLongArchived(at, Date.now()) }).join('。');
 
-function nextStepOf({ scripts, episodes }: WorkSummary): string {
+function nextStepOf({ scripts, episodes, song }: WorkSummary): string {
+  // 有这一项的是 MV，没有剧本。
+  if (song !== undefined) {
+    if (!song) return '这是 MV，还没有选歌：先读 references/mv.md，再用 read_music 看有哪几首。';
+    return song.isTimed
+      ? '这是 MV，歌选好了：用 cut_song 看切到哪里。'
+      : '这是 MV，歌还没有对过歌词：用 make_music 的 times 去对，对好才能切镜头。';
+  }
   const draft = scripts.find(({ state }) => state === 'draft');
   if (draft)
     return '有一集拆好了还没有确认：用 read_script 找到它的拆分稿，再用 read_breakdown 看。';

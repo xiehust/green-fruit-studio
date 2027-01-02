@@ -9,10 +9,10 @@ import {
 import { ArrowRight, CircleAlert, CircleCheck } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { Link } from 'react-router';
-import { attentionPath, canvasPath, voicesPath } from '../links.ts';
+import { attentionPath, canvasPath, cutPath, musicPath, voicesPath } from '../links.ts';
 import { VideoThumb } from '../MediaPlayer.tsx';
 import { formatYuan, SIMULATED_NOTE } from '../money.ts';
-import { STEPS } from '../shell/steps.ts';
+import { stepsOf } from '../shell/steps.ts';
 import { lookOfShot } from '../stages.ts';
 import { ButtonLink } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
@@ -23,11 +23,18 @@ export function ContinueCard({ latest }: { latest: LatestEpisode }) {
   const { episode, summary, progress, shots, coverId } = latest;
   const { shotId, jobId, waiting, text } = findStop(latest);
   const { voices } = summary;
-  const here = canvasPath(episode.id);
+  // MV 还没有切镜头时，画布是空的，先去选歌或者照歌切。
+  const here =
+    summary.work.kind === 'mv' && shots.length === 0
+      ? summary.song?.isTimed
+        ? cutPath(episode.id)
+        : musicPath(summary.work.id)
+      : canvasPath(episode.id);
   const target =
     (waiting && attentionPath(summary.work.id, waiting)) ??
     (shotId ? `/shots/${shotId}${jobId ? `#job-${jobId}` : ''}` : here);
   const { simulated, real } = progress.spending;
+  const spendingOf = summary.work.kind === 'mv' ? '这支 MV 的视频' : '这一集的视频和配音';
   // 镜头多时要横着滚动，先露出停下的那一个。只动这一条，不带着整页滚。
   const strip = useRef<HTMLOListElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: 停下的镜头变了才重新露出来
@@ -54,7 +61,7 @@ export function ContinueCard({ latest }: { latest: LatestEpisode }) {
             <p className="muted">接着上次做</p>
             <h2>
               <Link to={here} className="strong-link">
-                {episodeLabel(episode.order, episode.title)}
+                {episodeLabel(episode.order, episode.title, summary.work.kind)}
               </Link>
             </h2>
             <p>{text}</p>
@@ -100,34 +107,36 @@ export function ContinueCard({ latest }: { latest: LatestEpisode }) {
         )}
         <footer>
           <ul className="continue-steps">
-            {STEPS.filter(({ isOverview }) => !isOverview).map(({ label, icon: Icon, mark }) => {
-              const found = mark({
-                workId: summary.work.id,
-                episodeId: episode.id,
-                shotId: null,
-                summary,
-                script: summary.scripts.find((one) => one.episodeId === episode.id) ?? null,
-                progress,
-              });
-              const [Mark, tone] =
-                found?.kind === 'done'
-                  ? [CircleCheck, 'tone-ok']
-                  : found?.kind === 'todo'
-                    ? [CircleAlert, 'tone-warn']
-                    : [Icon, 'tone-none'];
-              return (
-                <li key={label}>
-                  <Mark size={15} strokeWidth={2.1} className={tone} aria-hidden />
-                  {label} {found && <span className="muted">{found.text}</span>}
-                </li>
-              );
-            })}
+            {stepsOf(summary)
+              .filter(({ isOverview }) => !isOverview)
+              .map(({ label, icon: Icon, mark }) => {
+                const found = mark({
+                  workId: summary.work.id,
+                  episodeId: episode.id,
+                  shotId: null,
+                  summary,
+                  script: summary.scripts.find((one) => one.episodeId === episode.id) ?? null,
+                  progress,
+                });
+                const [Mark, tone] =
+                  found?.kind === 'done'
+                    ? [CircleCheck, 'tone-ok']
+                    : found?.kind === 'todo'
+                      ? [CircleAlert, 'tone-warn']
+                      : [Icon, 'tone-none'];
+                return (
+                  <li key={label}>
+                    <Mark size={15} strokeWidth={2.1} className={tone} aria-hidden />
+                    {label} {found && <span className="muted">{found.text}</span>}
+                  </li>
+                );
+              })}
           </ul>
           {spentCents(real) + spentCents(simulated) === 0 ? (
-            <p>这一集的视频和配音还没有花费</p>
+            <p>{spendingOf}还没有花费</p>
           ) : (
             <p>
-              这一集的视频和配音花了{' '}
+              {spendingOf}花了{' '}
               {spentCents(real) > 0 && <strong>{formatYuan(spentCents(real))}</strong>}
               {spentCents(real) > 0 && spentCents(simulated) > 0 && '，另有模拟的 '}
               {spentCents(simulated) > 0 && (
