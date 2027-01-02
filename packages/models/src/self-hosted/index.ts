@@ -1,12 +1,15 @@
-import type { SelfHostedProtocol, VideoProtocol } from '@green-fruit/shared';
+import { isMusicProtocol, type SelfHostedProtocol, type VideoProtocol } from '@green-fruit/shared';
+import { MUSIC_MODELS, type MusicModel } from '../music.ts';
 import type { ModelRuntime } from '../sand-ai/settings.ts';
 import { FASTH3_KIT, H3_KIT } from './h3.ts';
 import { judgeImage } from './h3-image.ts';
 import { MAGI_2_KIT } from './magi-2.ts';
+import { testMusicMachine } from './music.ts';
 import { type Machine, testMachine } from './server.ts';
 import type { VideoKit } from './vendor.ts';
 
 export { checkImageMachine, createSelfHostedImageVendor } from './h3-image.ts';
+export { checkMusicMachine, createSelfHostedMusicVendor } from './music.ts';
 export type { Machine } from './server.ts';
 export { checkReady } from './server.ts';
 export { createSelfHostedVendor } from './vendor.ts';
@@ -30,10 +33,11 @@ export const testSelfHosted = (
   protocol: SelfHostedProtocol,
   machine: Machine,
   signal?: AbortSignal,
-) =>
-  testMachine(
-    runtime,
-    machine,
-    protocol === 'self_hosted_h3_image' ? judgeImage : KITS[protocol][0].judge,
-    signal,
-  );
+) => {
+  if (isMusicProtocol(protocol)) {
+    const model = MUSIC_MODELS.find((one) => one.protocol === protocol) as MusicModel;
+    return testMusicMachine(runtime, machine, model, signal);
+  }
+  const judge = protocol === 'self_hosted_h3_image' ? judgeImage : KITS[protocol][0].judge;
+  return testMachine(runtime, machine, judge, signal);
+};

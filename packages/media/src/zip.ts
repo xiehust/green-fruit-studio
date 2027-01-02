@@ -1,10 +1,10 @@
 import { createReadStream } from 'node:fs';
 import { type FileHandle, open } from 'node:fs/promises';
-import { crc32 } from 'node:zlib';
+import { crc32, inflateRawSync } from 'node:zlib';
 import { ZIP_MAX_BYTES } from '@green-fruit/shared';
 
 /*
- * 写 zip。视频和声音已经压过，再压也小不了多少，所以原样放进去，几乎不花时间。只写最普通的格式，各个系统双击都能
+ * 写和读 zip。视频和声音已经压过，再压也小不了多少，所以原样放进去，几乎不花时间。只写最普通的格式，各个系统双击都能
  * 打开；它放不下 4 GB 以上的内容。
  */
 
@@ -132,4 +132,67 @@ function dosTime(at: Date): number {
   const time = (at.getHours() << 11) | (at.getMinutes() << 5) | (at.getSeconds() >> 1);
   const date = ((at.getFullYear() - 1980) << 9) | ((at.getMonth() + 1) << 5) | at.getDate();
   return ((date << 16) | time) >>> 0;
+}
+
+// ---- 读 ----
+
+/** 不是能用的 zip，或者里面的东西不对。 */
+export class BadZipError extends Error {}
+
+const END_OF_DIRECTORY = 0x06054b50;
+const DIRECTORY_ENTRY = 0x02014b50;
+const LOCAL_FILE = 0x04034b50;
+/** 结尾的注释最多这么长，所以目录的位置只在最后这一段里找。 */
+const END_MAX_BYTES = 22 + 0xffff;
+
+/**
+ * 读一个小的 zip，内容都在内存里。来自外面，所以只要 wanted 里写明的几个名字，每个写明最多多大；别的看也不看，也不按里面
+ * 的名字写文件。大小和校验值对不上、加了密、重名的都不收。
+ */
+export function readZip<Name extends string>(
+  bytes: Uint8Array,
+  wanted: Record<Name, number>,
+): Partial<Record<Name, Buffer>> {
+  const zip = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const found: Partial<Record<Name, Buffer>> = {};
+  try {
+    const end = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+    if (end < Math.max(0, zip.length - END_MAX_BYTES)) throw new BadZipError('不是 zip');
+    if (zip.readUInt32LE(end) !== END_OF_DIRECTORY) throw new BadZipError('不是 zip');
+    let at = zip.readUInt32LE(end + 16);
+    for (let left = zip.readUInt16LE(end + 10); left > 0; left -= 1) {
+      if (zip.readUInt32LE(at) !== DIRECTORY_ENTRY) throw new BadZipError('目录不对');
+      const nameLength = zip.readUInt16LE(at + 28);
+      const name = zip.toString('utf8', at + 46, at + 46 + nameLength);
+      if (Object.hasOwn(wanted, name)) {
+        if (Object.hasOwn(found, name)) throw new BadZipError(`有两个 ${name}`);
+        found[name as Name] = readEntry(zip, at, name, wanted[name as Name]);
+      }
+      at += 46 + nameLength + zip.readUInt16LE(at + 30) + zip.readUInt16LE(at + 32);
+    }
+    return found;
+  } catch (error) {
+    if (error instanceof BadZipError) throw error;
+    throw new BadZipError('zip 不完整，或者已经损坏');
+  }
+}
+
+function readEntry(zip: Buffer, entry: number, name: string, maxBytes: number): Buffer {
+  const packed = zip.readUInt32LE(entry + 20);
+  const size = zip.readUInt32LE(entry + 24);
+  if (size > maxBytes) throw new BadZipError(`${name} 太大`);
+  if (zip.readUInt16LE(entry + 8) & 1) throw new BadZipError(`${name} 加了密`);
+  const local = zip.readUInt32LE(entry + 42);
+  if (zip.readUInt32LE(local) !== LOCAL_FILE) throw new BadZipError(`找不到 ${name}`);
+  const from = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28);
+  const raw = zip.subarray(from, from + packed);
+  if (raw.length !== packed) throw new BadZipError(`${name} 不完整`);
+  const method = zip.readUInt16LE(entry + 10);
+  if (method !== 0 && method !== 8) throw new BadZipError(`${name} 的压缩办法认不出来`);
+  // 不相信写的大小：解压到上限就停。
+  const content = method === 0 ? raw : inflateRawSync(raw, { maxOutputLength: maxBytes });
+  if (content.length !== size || crc32(content) !== zip.readUInt32LE(entry + 16)) {
+    throw new BadZipError(`${name} 已经损坏`);
+  }
+  return content;
 }

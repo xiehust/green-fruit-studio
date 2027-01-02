@@ -68,6 +68,22 @@ export const PROTOCOL_GUIDES: Record<
     address: '不带 /v1。127.0.0.1 和 localhost 可以直接用 http，例如 http://127.0.0.1:8001',
     model: '',
   },
+  self_hosted_yue2: {
+    fits: '自己部署的 YuE2，照仓库里 deploy/yue2 的办法。给歌词和风格，出带人声的歌，也给歌对歌词、分人声。真的做，studio 不另外计费。',
+    prepare: '机器的地址，平常是 tunnel.sh 打开的那个',
+    name: '唱歌机器',
+    baseUrl: '',
+    address: '照 deploy/yue2 部署的是 http://127.0.0.1:18004',
+    model: '',
+  },
+  self_hosted_stable_audio: {
+    fits: '自己部署的 Stable Audio 3，照仓库里 deploy/music 的办法。给描述和秒数，出没有人声的配乐。真的做，studio 不另外计费。',
+    prepare: '机器的地址，平常是 tunnel.sh 打开的那个。它和唱歌的是两个服务，端口不一样',
+    name: '配乐机器',
+    baseUrl: '',
+    address: '照 deploy/music 部署的是 http://127.0.0.1:18003',
+    model: '',
+  },
   minimax: {
     fits: '用 MiniMax 官方的音色给角色配音，会真的花钱，按字数收费。',
     prepare: '开放平台的 API 密钥，要按量付费的那种。先实名认证、充值',
@@ -145,6 +161,8 @@ export function describeReturn(path: string): string {
   if (/^\/works\/[\w-]+\/script/.test(path)) return '回到剧本';
   if (/^\/works\/[\w-]+$/.test(path)) return '回到作品设置';
   if (/^\/episodes\/[\w-]+$/.test(path)) return '回到画布';
+  if (/^\/works\/[\w-]+\/music$/.test(path)) return '回到音乐';
+  if (/^\/episodes\/[\w-]+\/final$/.test(path)) return '回到成片';
   if (/^\/episodes\/[\w-]+\/shots$/.test(path)) return '回到这一集';
   if (path.startsWith('/shots/')) return '回到镜头';
   if (/^\/(looks|locations|characters)\/|\/settings$/.test(path)) return '回到设定';

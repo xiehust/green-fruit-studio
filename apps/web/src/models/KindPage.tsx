@@ -8,7 +8,14 @@ import { ButtonLink } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { Notice } from '../ui/Notice.tsx';
 import { defaultModelId, describeReturn, returnPath } from './describe.ts';
-import { isSpeechBroken, KIND_LABELS, kindsOf, type ModelKind, speechProvider } from './kinds.ts';
+import {
+  isSpeechBroken,
+  KIND_LABELS,
+  kindsOf,
+  type ModelKind,
+  musicProviders,
+  speechProvider,
+} from './kinds.ts';
 import { ProviderMark } from './ProviderMark.tsx';
 import { ProviderSection } from './ProviderSection.tsx';
 import { PurposeCards } from './PurposeCards.tsx';
@@ -39,7 +46,7 @@ export function KindPage({
       <section className="purposes" aria-labelledby="providers-title">
         <header className="section-title">
           <h2 id="providers-title">
-            {label}供应商{kind === 'speech' ? '' : '和模型'}
+            {label}供应商{kind === 'speech' || kind === 'music' ? '' : '和模型'}
           </h2>
           <div className="section-actions">
             <ButtonLink to={{ pathname: `/models/${kind}/new`, search }} size="small" icon={Plus}>
@@ -72,7 +79,7 @@ export function KindPage({
             />
           </PageBoundary>
         ))}
-        <SimulatedModel kind={kind} />
+        {kind !== 'music' && <SimulatedModel kind={kind} />}
       </section>
       {providers.length > 0 && <Promises />}
     </>
@@ -106,6 +113,8 @@ function Ready({
     video:
       settings.videoModels.some(({ simulated, available }) => !simulated && available) &&
       '现在可以选真实的视频模型了。',
+    music:
+      musicProviders(settings).some(({ disabledAt }) => !disabledAt) && '现在可以在“音乐”页做了。',
     speech: speechReady(settings) && '现在可以给角色选真的音色了，选好之后生成的配音就是真的声音。',
   };
   if (!done[kind]) return null;
@@ -155,14 +164,14 @@ function SetupSteps({ provider, defaultId }: { provider: Provider; defaultId: st
   );
 }
 
-const SIMULATED_NOTES: Record<ModelKind, string> = {
+const SIMULATED_NOTES: Record<Exclude<ModelKind, 'music'>, string> = {
   text: '只认剧本的格式，按“场”和台词的写法拆。不理解剧情，画面描述直接照抄原文。',
   image: '不会真的画，出来的图只用来试流程。',
   video: '出来的是写着“模拟画面”的画面，不代表真实效果。',
   speech: '出来的是起伏的单音，不是说话，时长按字数算。',
 };
 
-function SimulatedModel({ kind }: { kind: ModelKind }) {
+function SimulatedModel({ kind }: { kind: keyof typeof SIMULATED_NOTES }) {
   return (
     <section className="panel provider" aria-label="模拟模型">
       <header className="provider-header">

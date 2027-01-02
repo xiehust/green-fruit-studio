@@ -82,7 +82,7 @@ export const finalTools: Tool[] = [
     name: 'read_final',
     title: '看成片和导出',
     description:
-      '看一集的成片：还差什么，每个镜头多长、最多能裁多少、台词放哪里的声音，字幕、音乐、渐变，导出过的和正在导出的。改和导出之前先读。等导出时填 waitSeconds，最多 50，有结果马上回来。',
+      '看一集的成片：还差什么，每个镜头多长、最多能裁多少、台词放哪里的声音，字幕、音乐、渐变，导出过的和正在导出的。改和导出之前先读。等导出时填 waitSeconds，最多 50。',
     input: z.strictObject({
       episodeId: z.uuid(),
       from: fromSchema,

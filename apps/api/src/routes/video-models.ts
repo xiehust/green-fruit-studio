@@ -1,12 +1,14 @@
 import type { Database } from '@green-fruit/db';
 import {
   findImageModel,
+  findMusicModel,
   findVideoModel,
   MachineOffError,
   RejectedError,
 } from '@green-fruit/models';
 import {
   checkImageMachine,
+  checkMusicMachine,
   checkReady,
   findKit,
   type ModelRuntime,
@@ -26,11 +28,19 @@ import { z } from 'zod';
 import { ApiError } from '../errors.ts';
 import { readVideoDefault, readVideoModels, requireVideoModel } from '../video-models.ts';
 
-/** 自己部署的视频或图片模型，以及怎样看它的机器能不能用。 */
+/** 自己部署的视频、图片或音乐模型，以及怎样看它的机器能不能用。 */
 function findOwnModel(id: string) {
   const image = findImageModel(id);
   if (isSelfHosted(image?.protocol ?? null)) {
     return { protocol: 'self_hosted_h3_image' as const, check: checkImageMachine };
+  }
+  const music = findMusicModel(id);
+  if (music && isSelfHosted(music.protocol)) {
+    return {
+      protocol: music.protocol,
+      check: (...[runtime, machine]: Parameters<typeof checkImageMachine>) =>
+        checkMusicMachine(runtime, machine, music),
+    };
   }
   const video = findVideoModel(id);
   const kit = video && findKit(video.model);

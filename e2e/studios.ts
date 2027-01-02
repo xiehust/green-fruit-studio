@@ -35,6 +35,9 @@ export const SELF_HOSTED_PROVIDER_PORT = port + 81;
 export const SELF_HOSTED_H3_PORT = port + 82;
 /** 还有一台出图的，见 self-hosted-images.test.ts。 */
 export const SELF_HOSTED_IMAGE_PORT = port + 83;
+/** 出歌的和出配乐的，见 music.test.ts。 */
+export const SELF_HOSTED_SONG_PORT = port + 84;
+export const SELF_HOSTED_SCORE_PORT = port + 85;
 /** 外面的 agent 连得上的一套：它一让停下，对整个 studio 都有效，所以不和别的共用。 */
 export const AGENT = studioAt('agent', 90);
 /** 只有这个用户能进的目录，由 server.ts 建好。 */

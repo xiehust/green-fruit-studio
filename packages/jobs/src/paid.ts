@@ -1,6 +1,6 @@
 import type { Database } from '@green-fruit/db';
-import { freeImageModelOf, videoModelOf } from '@green-fruit/models';
-import { isSelfHosted, type JobKind } from '@green-fruit/shared';
+import { findMusicModel, freeImageModelOf, videoModelOf } from '@green-fruit/models';
+import { isMusicJob, isSelfHosted, type JobKind, type MusicJobKind } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
 
 interface Priced {
@@ -10,11 +10,19 @@ interface Priced {
   estimatedCents: number;
 }
 
-/** 自己部署的模型只会拍视频、做声音和出图。别的任务不管写着什么模型，都不算。 */
+/** 自己部署的模型只会拍视频、做声音、出图和做音乐。别的任务不管写着什么模型，都不算。 */
 function freeModelOf({ kind, model }: Priced) {
   if (kind === 'image') return freeImageModelOf(model);
+  if (isMusicJob(kind)) return freeMusicModelOf(kind, model);
   const video = kind === 'video' || kind === 'sound' ? videoModelOf(model) : undefined;
   return video?.free ? video : undefined;
+}
+
+/** 做歌的只做歌，做配乐的只做配乐；对歌词的要会听。 */
+function freeMusicModelOf(kind: MusicJobKind, { model, simulated }: Priced['model']) {
+  const music = simulated ? undefined : findMusicModel(model);
+  const isRight = kind === 'song_parts' ? music?.listens : music?.makes === kind;
+  return music?.free && isRight ? music : undefined;
 }
 
 /**

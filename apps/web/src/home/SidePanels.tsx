@@ -220,8 +220,11 @@ const KINDS: JobKind[] = [
   'sound',
   'breakdown',
   'image_prompt',
+  'song',
+  'score',
+  'song_parts',
 ];
-const SMALL: JobKind[] = ['image_prompt', 'voice_sample'];
+const SMALL: JobKind[] = ['image_prompt', 'voice_sample', 'song', 'score', 'song_parts'];
 
 /** 本月花费。真实的和模拟的分开写，免得以为花了钱。 */
 export function MonthSpending({ month }: { month: Home['month'] }) {

@@ -42,6 +42,7 @@ import { imageRoutes } from './routes/images.ts';
 import { jobRoutes } from './routes/jobs.ts';
 import { mediaRoutes } from './routes/media.ts';
 import { memberRoutes } from './routes/members.ts';
+import { musicRoutes } from './routes/music.ts';
 import { previzRoutes } from './routes/previzes.ts';
 import { providerRoutes } from './routes/providers.ts';
 import { recordingRoutes } from './routes/recordings.ts';
@@ -273,6 +274,7 @@ function addRoutes(app: FastifyInstance, { db, pool, media, config }: RouteOptio
   contactSheetRoutes(app, { db, media, runtime });
   timelineRoutes(app, { db, runtime });
   finalCutRoutes(app, { db, media, runtime });
+  musicRoutes(app, { db, runtime });
   exportRoutes(app, { db, media, runtime });
   providerRoutes(app, { db, runtime });
   mediaRoutes(app, { db, media });

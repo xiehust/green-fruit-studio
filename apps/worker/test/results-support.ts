@@ -51,6 +51,7 @@ export function start(changes: Changes = {}) {
       db: changes.db ?? db,
       media: { ...media, ...changes.media?.(media) },
       openImage: async () => expect.fail('没有图片任务'),
+      openMusic: async () => expect.fail('没有音乐任务'),
       openVideo: onlyVendors({ ...video, ...changes.video?.(video) }),
       retryMs: 50,
       openSpeech: async () => ({ ...speech, ...changes.speech?.(speech) }),

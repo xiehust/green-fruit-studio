@@ -14,6 +14,7 @@ import {
 import {
   ACTIVE_STATUSES,
   agentName,
+  isMusicJob,
   type Job,
   type JobKind,
   type JobResult,
@@ -231,7 +232,8 @@ function shotNumbersOf({ kind, input, shot_number }: Selectable<Database['jobs']
 
 function textOf({ kind, input }: { kind: Job['kind']; input: object }): string {
   if (kind === 'speech' || kind === 'voice_sample') return (input as SpeechInput).text;
-  if (kind === 'breakdown' || kind === 'image' || kind === 'image_prompt' || kind === 'sound') {
+  const hasTitle = kind === 'breakdown' || kind === 'image' || kind === 'image_prompt';
+  if (hasTitle || kind === 'sound' || isMusicJob(kind)) {
     return (input as Pick<BreakdownInput, 'title'>).title;
   }
   return '';

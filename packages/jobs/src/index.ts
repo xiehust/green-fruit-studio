@@ -34,6 +34,7 @@ export {
   type NewBreakdownJob,
   type NewImageJob,
   type NewJob,
+  type NewMusicJob,
   type NewShotJob,
   SubmissionError,
   submitJobs,

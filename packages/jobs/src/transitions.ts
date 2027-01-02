@@ -1,11 +1,12 @@
 import type { Database } from '@green-fruit/db';
 import { type AudioVideoInfo, DURATION_TOLERANCE_MS } from '@green-fruit/media';
-import { addUsage, freeImageModelOf, videoModelOf } from '@green-fruit/models';
+import { addUsage, findMusicModel, freeImageModelOf, videoModelOf } from '@green-fruit/models';
 import {
   type BreakdownContent,
   CONFIRM_REASON_LABELS,
   type ConfirmReason,
   type ImageContentType,
+  isMusicJob,
   type JobStatus,
   jobStatusLabel,
   type Resolution,
@@ -45,7 +46,9 @@ const yuan = (cents: number) => `${(cents / 100).toFixed(2)} 元`;
 
 /** 用自己部署的模型做的，不收钱。只用来写给人看；能不能不经过主人，用 findPaid 认。 */
 export const isFreeJob = (job: { model: string; simulated: boolean }): boolean =>
-  videoModelOf(job)?.free === true || freeImageModelOf(job) !== undefined;
+  videoModelOf(job)?.free === true ||
+  freeImageModelOf(job) !== undefined ||
+  (!job.simulated && findMusicModel(job.model)?.free === true);
 
 /** 发出请求时的任务。供应商的回答说的是那时的编号，不一定是现在的。 */
 export type Sent = Pick<Selectable<Database['jobs']>, 'id' | 'status' | 'provider_job_id'>;
@@ -578,6 +581,18 @@ export async function settleRestored(
     const { id, kind, status, prompt_job_id, final_input } = row;
     const isText = kind === 'breakdown' || kind === 'image_prompt';
     if (isText && status === 'submitting') continue;
+    // 自己的机器做音乐不收钱，没有编号，也没有要核对的：再出一次就行。
+    if (isMusicJob(kind) && isFreeJob(row)) {
+      const problem = `恢复了 ${takenAt} 的备份，这一首当时还没有做，之后可能已经做过。要的话请再出一次`;
+      await move(db, id, {
+        from: ['queued', 'submitting'],
+        to: 'failed',
+        message: problem,
+        set: { ...cleared, problem, ...RELEASED },
+      });
+      count.failed += 1;
+      continue;
+    }
     if (isText || (prompt_job_id !== null && final_input === null)) {
       const problem = `${why}，所以没有再做。可以重新来一次`;
       await move(db, id, {
@@ -1009,7 +1024,14 @@ export type ResultFile = (AudioVideoInfo | PictureInfo) & { byteSize: number; me
  * 文件已经写好，也通过了检查。加上记录、挂到任务上、标为完成、删掉先前留下的内容，
  * 都在同一个事务里。视频、配音和图片都走这里。
  */
-export const saveResult = (db: Db, sent: Sent, file: ResultFile, note = '') =>
+export const saveResult = (
+  db: Db,
+  sent: Sent,
+  file: ResultFile,
+  note = '',
+  /** 还有别的要在同一个事务里写的，例如歌词的时间。 */
+  also?: (trx: Transaction<Database>, job: { id: string; workId: string }) => Promise<void>,
+) =>
   writeBack(db, sent, {
     from: ['downloading'],
     to: 'succeeded',
@@ -1017,6 +1039,7 @@ export const saveResult = (db: Db, sent: Sent, file: ResultFile, note = '') =>
     set: { problem: '' },
     attach: async (trx, job) => {
       await attachResult(trx, job, file);
+      await also?.(trx, job);
       await forgetReceived(trx, job.id);
     },
   });

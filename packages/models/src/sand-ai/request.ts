@@ -50,11 +50,44 @@ export const askSandAi = (runtime: ModelRuntime, key: string, request: SandAiReq
  * - NoAnswerError：发出去了，没有得到能用的回答。
  * - 供应商回答了错误，返回 ok 为 false 的 Answer。
  */
-export async function askServer(
+export const askServer = (
+  runtime: Pick<ModelRuntime, 'allowedHosts' | 'resolve'>,
+  server: Server,
+  request: SandAiRequest,
+): Promise<Answer> =>
+  sendTo(runtime, server, request, async (response, maxBytes) =>
+    toAnswer(response.status, await readText(response, maxBytes)),
+  );
+
+/**
+ * 同 askServer，但成功时给的是一个文件，原样读进内存，最多 maxBytes。没有成功时 file 为 null，说明在 answer 里。
+ */
+export const askForFile = (
+  runtime: Pick<ModelRuntime, 'allowedHosts' | 'resolve'>,
+  server: Server,
+  request: SandAiRequest & { maxBytes: number },
+): Promise<{ answer: Answer; file: Buffer | null; contentType: string }> =>
+  sendTo(
+    runtime,
+    server,
+    { ...request, headers: { accept: '*/*', ...request.headers } },
+    async (response, maxBytes) => {
+      const contentType = response.headers.get('content-type') ?? '';
+      if (!response.ok || /^application\/json\b/i.test(contentType)) {
+        const answer = toAnswer(response.status, await readText(response, MAX_BYTES));
+        return { answer, file: null, contentType };
+      }
+      const file = await readBytes(response, maxBytes);
+      return { answer: toAnswer(response.status, ''), file, contentType };
+    },
+  );
+
+async function sendTo<T>(
   runtime: Pick<ModelRuntime, 'allowedHosts' | 'resolve'>,
   { baseUrl, key, allowsLoopback }: Server,
   { method, path, body, headers, timeoutMs, maxBytes = MAX_BYTES, signal }: SandAiRequest,
-): Promise<Answer> {
+  read: (response: Response, maxBytes: number) => Promise<T>,
+): Promise<T> {
   const timeout = AbortSignal.timeout(timeoutMs);
   const isForm = body !== undefined && Symbol.toStringTag in body;
   try {
@@ -77,7 +110,7 @@ export async function askServer(
           ...(body ? { body: (isForm ? body : JSON.stringify(body)) as string } : {}),
           signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
         });
-        return toAnswer(response.status, await readText(response, maxBytes));
+        return read(response, maxBytes);
       },
     );
   } catch (error) {
@@ -88,17 +121,18 @@ export async function askServer(
   }
 }
 
-async function readText(response: Response, maxBytes: number): Promise<string> {
-  const decoder = new TextDecoder();
-  let text = '';
+async function readBytes(response: Response, maxBytes: number): Promise<Buffer> {
+  const chunks: Uint8Array[] = [];
   let bytes = 0;
   for await (const chunk of response.body ?? []) {
     bytes += chunk.byteLength;
     if (bytes > maxBytes) throw new Error('回答太长');
-    text += decoder.decode(chunk, { stream: true });
+    chunks.push(chunk);
   }
-  return text + decoder.decode();
+  return Buffer.concat(chunks);
 }
+const readText = async (response: Response, maxBytes: number): Promise<string> =>
+  new TextDecoder().decode(await readBytes(response, maxBytes));
 
 const asObject = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)

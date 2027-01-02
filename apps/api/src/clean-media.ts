@@ -90,6 +90,21 @@ export async function cleanMedia(
         ),
       ),
     )
+    // 从歌里分出来的人声和伴奏。
+    .where(({ not, exists, selectFrom }) =>
+      not(
+        exists(
+          selectFrom('song_details as song')
+            .select('song.media_id')
+            .where((eb) =>
+              eb.or([
+                eb('song.vocals_id', '=', eb.ref('media.id')),
+                eb('song.accompaniment_id', '=', eb.ref('media.id')),
+              ]),
+            ),
+        ),
+      ),
+    )
     // 角色的标准音，和照它重说之后接成的。
     .where(({ not, exists, selectFrom }) =>
       not(

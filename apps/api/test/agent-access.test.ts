@@ -113,6 +113,10 @@ test('名单就是这些，多一条都要在这里写明', () => {
       'GET /api/episodes/:id/final',
       'PATCH /api/episodes/:id/final-cut',
       'POST /api/works/:id/musics',
+      'GET /api/works/:id/music',
+      'POST /api/works/:id/music/pieces',
+      'POST /api/works/:id/music/choices',
+      'POST /api/musics/:id/parts',
       'GET /api/episodes/:id/exports',
       'POST /api/episodes/:id/exports',
     ].sort(),
@@ -234,6 +238,7 @@ test('工具如实写明会不会改东西；要拍板的都要主人的原话',
     'confirm_breakdown',
     'approve_reference',
     'choose_candidate',
+    'make_music',
     'export_final',
   ]);
   for (const owner_words of [undefined, '', '   ']) {

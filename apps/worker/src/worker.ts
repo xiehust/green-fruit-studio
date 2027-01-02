@@ -2,12 +2,13 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { findHeldToAsk, readHeldReasons } from '@green-fruit/api/held';
 import { recoverInterrupted, transitions, WORKER_LOCK } from '@green-fruit/jobs';
 import { TextModelError, type VideoVendor } from '@green-fruit/models';
-import type { JobKind } from '@green-fruit/shared';
+import { isMusicJob, type JobKind } from '@green-fruit/shared';
 import type pg from 'pg';
 import { splitScript } from './breakdown.ts';
 import { type Context, findRemoved, type JobRow, messageOf } from './context.ts';
 import { createExporter } from './exports.ts';
 import { generateImage, resumeImage } from './images.ts';
+import { makeMusic, resumeMusic } from './music.ts';
 import { createPrevizVideos } from './previzes.ts';
 import { backoff } from './results.ts';
 import { createSoundFiller } from './sound-filler.ts';
@@ -24,6 +25,9 @@ const LANES: readonly { kinds: JobKind[]; max: number }[] = [
   { kinds: ['video', 'speech', 'voice_sample', 'sound'], max: 4 },
   { kinds: ['image'], max: 4 },
   { kinds: ['breakdown', 'image_prompt'], max: 4 },
+  // 做音乐的机器一次只做一件。两个服务在两台机器上，所以分开；排着的写成“排队中”，不写成正在做。
+  { kinds: ['song', 'song_parts'], max: 1 },
+  { kinds: ['score'], max: 1 },
 ];
 const LOCK_RETRY_MS = 1000;
 /** 供应商现在不能用时，隔多久再看一次。 */
@@ -248,6 +252,14 @@ async function handle(context: Context, job: JobRow): Promise<void> {
     return 'problem' in vendor
       ? refuse(context, job, vendor.problem)
       : generateImage(context, job, vendor);
+  }
+  if (isMusicJob(job.kind)) {
+    if (job.status !== 'queued') return resumeMusic(context, job);
+    if (await isHeldBack(context, job)) return;
+    const vendor = await context.openMusic(job);
+    return 'problem' in vendor
+      ? refuse(context, job, vendor.problem)
+      : makeMusic(context, job, vendor);
   }
   const vendor = await context.openVideo(job);
   if ('problem' in vendor) return refuse(context, job, vendor.problem, vendor.giveUpAfterMs);

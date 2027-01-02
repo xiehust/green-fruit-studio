@@ -39,6 +39,7 @@ import type {
   SheetChoice,
   ShotEnglish,
   ShotSize,
+  SongTiming,
   SourceLine,
   Speaking,
   SpeechCheck,
@@ -397,6 +398,8 @@ export interface JobsTable {
   source_job_id: FixedNullable<string>;
   /** 照谁的标准音重说，见 ADR 0031。现场声和别的都没有。 */
   speaker_id: FixedNullable<string>;
+  /** 对歌词、分人声的是哪一段音乐，它被删除后为空。别的任务没有。 */
+  music_id: FixedNullable<string>;
   /** 图片和图片提示词是为哪个造型或地点做的，正好一个；它被删除后为空。环境声也写在 location_id。 */
   look_id: FixedNullable<string>;
   location_id: FixedNullable<string>;
@@ -534,15 +537,31 @@ export interface RevoicingsTable {
   created_at: CreatedAt;
 }
 
-/** 主人上传的背景音乐。 */
+/** 作品的音乐：主人上传的，和在 studio 里出了之后选用的。 */
 export interface MusicsTable {
   id: Generated<string>;
   request_id: Fixed<string>;
   work_id: Fixed<string>;
   name: Fixed<string>;
+  /** 在 studio 里出的，和任务的结果是同一个文件。 */
   media_id: Fixed<string>;
   created_by: Fixed<string>;
   created_at: CreatedAt;
+  /** 是哪个任务出的。上传的为空。 */
+  job_id: FixedNullable<string>;
+}
+
+/** 一首歌每句几时唱，分出来的人声和伴奏，见 ADR 0040。跟着声音文件走，候选和选用之后是同一份。 */
+export interface SongDetailsTable {
+  media_id: Fixed<string>;
+  work_id: Fixed<string>;
+  lyrics: string;
+  timing: ColumnType<SongTiming | null, string | null, string | null>;
+  /** 没有对成的原因。 */
+  problem: Generated<string>;
+  vocals_id: string | null;
+  accompaniment_id: string | null;
+  updated_at: ColumnType<Date, Date | undefined, Date>;
 }
 
 /** 一集的成片设置。没有改过的集没有这一行。 */
@@ -946,6 +965,7 @@ export interface Database {
   reference_voices: ReferenceVoicesTable;
   revoicings: RevoicingsTable;
   musics: MusicsTable;
+  song_details: SongDetailsTable;
   final_cuts: FinalCutsTable;
   exports: ExportsTable;
   export_files: ExportFilesTable;

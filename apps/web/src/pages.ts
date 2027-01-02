@@ -49,6 +49,7 @@ export const SettingsPage = page(
 export const EpisodesPage = page(
   async () => (await import('./pages/EpisodesPage.tsx')).EpisodesPage,
 );
+export const MusicPage = page(async () => (await import('./music/MusicPage.tsx')).MusicPage);
 export const WorkJobsPage = page(
   async () => (await import('./pages/WorkJobsPage.tsx')).WorkJobsPage,
 );

@@ -97,6 +97,7 @@ async function main() {
         media,
         openVideo: onlyVendors(createSimulatedVideoVendor(vendor)),
         openImage: async () => ({ problem: '示例作品不出图' }),
+        openMusic: async () => ({ problem: '示例作品不出歌' }),
         openSpeech: async () => createSimulatedSpeechVendor(vendor),
         retryMs: STEP_MS,
         openTextModel: textModelOpener({

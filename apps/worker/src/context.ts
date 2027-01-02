@@ -1,7 +1,14 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Database } from '@green-fruit/db';
 import type { Ears, MediaStore } from '@green-fruit/media';
-import type { ImageVendor, SpeechVendor, TextModel, VideoVendor } from '@green-fruit/models';
+import type {
+  ImageVendor,
+  MusicVendor,
+  SpeechVendor,
+  TextModel,
+  VendorIdentity,
+  VideoVendor,
+} from '@green-fruit/models';
 import type { ImageJobIdentity } from '@green-fruit/models/images';
 import type { SpeechJobIdentity } from '@green-fruit/models/minimax';
 import type { ModelRuntime, UnusableVendor, VideoJobIdentity } from '@green-fruit/models/sand-ai';
@@ -17,12 +24,18 @@ export type OpenImage = (job: ImageJobIdentity) => Promise<ImageVendor | { probl
 /** 打开任务自己的配音供应商。不能用时返回原因。 */
 export type OpenSpeech = (job: SpeechJobIdentity) => Promise<SpeechVendor | { problem: string }>;
 
+/** 打开任务自己的做音乐的供应商。不能用时返回原因。 */
+export type OpenMusic = (
+  job: VendorIdentity & { provider_id: string | null },
+) => Promise<MusicVendor | { problem: string }>;
+
 export interface Context {
   db: Kysely<Database>;
   media: MediaStore;
   openVideo: OpenVideo;
   openSpeech: OpenSpeech;
   openImage: OpenImage;
+  openMusic: OpenMusic;
   /** 看供应商现在能不能用，自动补现场声时用。没有时不自动补，例如只做模拟的。 */
   runtime?: ModelRuntime;
   /** 失败之后，第一次隔多久再试。之后每次加倍。 */

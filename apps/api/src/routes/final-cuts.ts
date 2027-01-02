@@ -170,10 +170,20 @@ export function finalCutRoutes(
           .returning('media_id')
           .executeTakeFirst();
         if (!music) return null;
-        // 正在导出的还要用它的文件时，文件先留着，以后由 media:clean 清理。
+        // 正在导出的还要用它的文件时，文件先留着，以后由 media:clean 清理。在 studio 里出的，还是那个任务的结果，候选里
+        // 还能再选。
         const { numDeletedRows } = await trx
           .deleteFrom('media_files')
           .where('id', '=', music.media_id)
+          .where(({ not, exists, selectFrom }) =>
+            not(
+              exists(
+                selectFrom('job_files as own')
+                  .select('own.media_id')
+                  .whereRef('own.media_id', '=', 'media_files.id'),
+              ),
+            ),
+          )
           .where(({ not, exists, selectFrom }) =>
             not(
               exists(
