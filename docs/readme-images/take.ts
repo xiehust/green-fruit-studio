@@ -16,6 +16,7 @@ import {
   makeSong,
   prepareShots,
   propose,
+  settle,
   splitScript,
 } from './build.ts';
 import { openStudio, until } from './studio.ts';
@@ -42,7 +43,7 @@ interface Shooting {
 /** 看得到的图和字体都好了，也没有在读取。 */
 const SETTLED = `document.fonts.status === 'loaded'
   && !document.querySelector('.loading')
-  && [...document.images].every((one) => one.complete || one.getBoundingClientRect().top > innerHeight)`;
+  && [...document.images].every((one) => one.complete || !one.checkVisibility() || one.getBoundingClientRect().top > innerHeight)`;
 
 async function shoot(browser: Browser, url: string, shootings: Shooting[]) {
   await Promise.all(
@@ -94,7 +95,16 @@ try {
   const targets = await drawPeople(studio, made, at);
   const shots = await prepareShots(studio, episodeId, targets);
   await addPreviz(studio, shots);
-  for (const which of [1, 2, 3, 4, 5, 6]) await film(studio, shots, which, at, { words: '拍吧' });
+  for (const [which, words] of [
+    [1, '开头的远景先拍两条看看'],
+    [2, '她捧灯这个出两条，表情不一样的'],
+    [3, '接着拍逆流的那盏灯'],
+    [4, '照白模拍她跑上桥'],
+    [5, '狐狸出场，月亮大一点'],
+    [6, '让它慢慢开口'],
+  ] as const) {
+    await film(studio, shots, which, at, { words });
+  }
   await choose(studio, shots, [1, 2, 3, 4, 5], '前五个都用第一个');
   // 第 7 个停在正在拍，第 8 个等主人批准。
   const { h3 } = studio.fakes;
@@ -103,8 +113,11 @@ try {
   const approvalId = await propose(studio, shots, 8);
   const shotPath = (which: number) => `/shots/${shots[which - 1]?.shotId}`;
   await take(
-    { name: 'canvas', path: `/episodes/${episodeId}`, ready: '下一步', size: [1760, 1000] },
-    { name: 'shot', path: shotPath(2), ready: '候选 4' },
+    {
+      ...{ name: 'canvas', path: `/episodes/${episodeId}`, ready: '下一步', size: [1680, 945] },
+      prepare: (page) => page.getByRole('button', { name: '收起右边一栏' }).click(),
+    },
+    { name: 'shot', path: shotPath(2), ready: '候选 2', size: [1536, 800] },
     {
       name: 'references',
       path: `/looks/${made.newCharacters.find(({ name }) => name === '阿梨')?.lookId}`,
@@ -112,14 +125,22 @@ try {
     },
     {
       ...{ name: 'previz', path: `${shotPath(4)}#previz`, ready: '按秒动作' },
-      prepare: (page) => page.getByRole('slider', { name: /白模/ }).fill('3.4'),
+      // 一次十帧，停在她伸手指着那盏灯的时候。
+      prepare: async (page) => {
+        const canvas = page.getByRole('img', { name: /白模的画面/ });
+        for (let count = 0; count < 9; count += 1) await canvas.press('Shift+ArrowRight');
+      },
     },
-    { name: 'approval', path: `/approvals/${approvalId}`, ready: '批准之前什么都不会提交' },
+    {
+      ...{ name: 'approval', path: `/approvals/${approvalId}`, ready: '批准之前什么都不会提交' },
+      size: [1180, 640],
+    },
     { name: 'models', path: '/models/video', ready: '视频供应商和模型' },
   );
 
   h3.state.runMs = 50;
   h3.finishRunning();
+  await settle(studio, shots[6]?.shotId as string);
   await studio.use('withdraw_approval', { approvalId });
   await film(studio, shots, 8, at, { words: '第八个还是用自己的机器' });
   await choose(studio, shots, [6, 7, 8], '剩下的都用第一个');
@@ -129,20 +150,17 @@ try {
       ...{ name: 'music', path: `/works/${workId}/music`, ready: '3 号' },
       prepare: (page) => page.getByRole('button', { name: '看每一句' }).last().click(),
     },
-    { name: 'final', path: `/episodes/${episodeId}/final`, ready: '片名' },
+    {
+      ...{ name: 'final', path: `/episodes/${episodeId}/final`, ready: '字幕和画面' },
+      // 放到片名完全出来再停。
+      prepare: async (page) => {
+        await page.getByRole('tab', { name: '字幕和画面' }).click();
+        await page.getByRole('button', { name: '看第 1 条' }).click();
+        await page.waitForTimeout(2200);
+        await page.getByRole('button', { name: '暂停', exact: true }).first().click();
+      },
+    },
   );
-  if (process.env.HOLD) {
-    console.log(
-      JSON.stringify({
-        url: studio.url,
-        workId,
-        episodeId,
-        shots: shots.map(({ shotId }) => shotId),
-        made,
-      }),
-    );
-    await new Promise((resolve) => process.once('SIGTERM', resolve));
-  }
 } finally {
   await browser.close();
   await studio.close();

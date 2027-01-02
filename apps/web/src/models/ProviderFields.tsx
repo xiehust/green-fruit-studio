@@ -327,7 +327,7 @@ function AwsNote({ works }: { works: boolean }) {
           权限，范围包括要用的模型和它的推理配置。在 AWS 的 IAM 控制台里加。
         </li>
       </ul>
-      <p>用 Docker Compose 运行时，容器看不到你在宿主机上登录的身份，见 README。</p>
+      <p>用 Docker Compose 运行时，容器看不到你在宿主机上登录的身份，见 docs/models.md。</p>
     </Notice>
   );
 }

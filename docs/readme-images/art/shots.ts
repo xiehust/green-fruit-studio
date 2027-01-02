@@ -81,13 +81,11 @@ function holding(): string {
 
 /** 近景：阿梨捧着灯，低头看着，灯光从下面照上来。 */
 function girlWithLamp(take: number): string {
-  const mood: Mood = (['down', 'smile', 'down', 'open'] as const)[take - 1] ?? 'down';
+  const mood: Mood = take === 2 ? 'smile' : 'down';
   const [x, y, scale] = (
     [
       [960, 430, 2.5],
       [1090, 462, 2.2],
-      [840, 400, 2.75],
-      [980, 480, 2.3],
     ] as const
   )[take - 1] ?? [960, 430, 2.5];
   const lampY = y + 290 * (scale / 2.5) + 190;

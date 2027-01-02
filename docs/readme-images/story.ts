@@ -91,7 +91,7 @@ export const SCENES: { location: Place; time: string; heading: number; shots: Sh
       },
       {
         paragraphs: [4, 5],
-        ...{ seconds: 6, size: 'medium_close', camera: 'push_in', takes: 4, chosen: 1 },
+        ...{ seconds: 6, size: 'medium_close', camera: 'push_in', takes: 2, chosen: 1 },
         action: '阿梨双手捧着最后一盏莲花灯，低头看着灯芯，灯光从下面照亮她的脸',
         cast: ['阿梨'],
         lines: [{ paragraph: 5, quote: '今年的愿望，就写给你吧。', speaker: '阿梨', tone: '小声' }],

@@ -17,7 +17,7 @@
 1. `./setup.sh`：只做一次。建存储桶、角色和安全组，把约 954 GiB 的模型放进 S3。看到 `model ready` 或 `model already in` 就算完成。没有完成时先看“费用和耗时”下面的提醒，不要马上重跑。
 2. `./up.sh`：开 B200，**从这时开始计费**。默认约 4 小时后自动销毁（提前 5 分钟），用 `MAGI2_HOURS=8 ./up.sh` 改时长，只能写整数。`./up.sh --dry-run` 只检查权限和参数，不开机。
 3. `./status.sh`：看到 `HEALTHY` 和 `health 200` 就能用。看到 `FAILED` 就用 SSM 登上机器读 `/var/log/magi2.log`。**启动失败后 30 分钟自动关机销毁，这段时间照样计费**，不查了就 `./down.sh`；要多留一会儿，在机器上执行 `sudo shutdown -h +60`。看到过 `HEALTHY` 之后服务才出错的不算启动失败，机器会开到原定的时间。
-4. `./tunnel.sh`：保持运行。studio 里“自部署 MAGI-2”的地址填 `http://127.0.0.1:18000`，密钥不填，步骤见[用自己部署的 MAGI-2](../../README.md#用自己部署的-magi-2)。
+4. `./tunnel.sh`：保持运行。studio 里“自部署 MAGI-2”的地址填 `http://127.0.0.1:18000`，密钥不填，步骤见[用自己部署的 MAGI-2](../../docs/models.md#用自己部署的-magi-2)。
 5. `./down.sh`：用完马上停。再运行 `./status.sh`，看到 `no B200 running` 才算停好。
 
 区域、机型、出价上限、镜像、端口都能用环境变量改，见 `common.sh`。换区域时同时用 `MAGI2_BUCKET` 换一个桶名，因为默认的桶名不跟着区域变；不能用 us-east-1，`setup.sh` 建桶的写法在那里会报错。

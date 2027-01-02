@@ -6,7 +6,6 @@ import {
   ACTIVE_STATUSES,
   type ImageGeneration,
   type ModelSettings,
-  type SegmentPreview,
   type ShotJobs,
 } from '@green-fruit/shared';
 import { listeningOf, packZip } from '../../test/support/music-machine.ts';
@@ -211,7 +210,7 @@ export async function settle({ send }: ShotStudio, shotId: string) {
   });
 }
 
-/** 用自己的 H3 拍，agent 一次最多 3 个，多的由主人在网页上再出。waits 为假时只提交，不等。 */
+/** 用自己的 H3 拍，waits 为假时只提交，不等。 */
 export async function film(
   studio: ShotStudio,
   shots: BuiltShot[],
@@ -219,28 +218,18 @@ export async function film(
   art: Art,
   { words, waits = true }: { words: string; waits?: boolean },
 ) {
-  const { use, send, fakes } = studio;
+  const { use, fakes } = studio;
   const { segmentId, shotId, plan } = shots[which - 1] as BuiltShot;
-  const made = new Map<object, number>();
+  const before = fakes.h3.jobs.size;
   fakes.h3.state.still = (request) => {
-    // 同一个可能下载几次。
-    if (!made.has(request)) made.set(request, made.size + 1);
-    return art(`shot-${which}-${made.get(request)}`);
+    const order = [...fakes.h3.jobs.values()].findIndex((job) => job.request === request);
+    return art(`shot-${which}-${order - before + 1}`);
   };
   await use('generate', {
     scope: { kind: 'segments', ids: [segmentId] },
-    ...{ candidates: Math.min(3, plan.takes), owner_words: words },
+    ...{ candidates: plan.takes, owner_words: words },
   });
-  if (!waits) return;
-  await settle(studio, shotId);
-  for (let more = 3; more < plan.takes; more += 1) {
-    const { quote } = await send<SegmentPreview>('GET', `/api/segments/${segmentId}/preview`);
-    await send('POST', `/api/segments/${segmentId}/videos`, {
-      ...{ requestId: crypto.randomUUID(), fingerprint: quote?.fingerprint },
-      scenario: 'success',
-    });
-    await settle(studio, shotId);
-  }
+  if (waits) await settle(studio, shotId);
 }
 
 export async function choose(
