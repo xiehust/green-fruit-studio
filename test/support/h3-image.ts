@@ -28,6 +28,8 @@ export async function startH3Image({ port: wanted = 0 }: { port?: number } = {})
     runMs: 0,
     /** 画出来的就是图1，看得到交给它的是什么样。平常画一块灰蓝色。 */
     copiesFirst: false,
+    /** 照请求给一张画好的图。给 README 截图用。 */
+    picture: null as ((drawn: DrawnImage) => string) | null,
     /** 隧道的这一头还开着，但机器已经没了。 */
     isGone: false,
   };
@@ -58,11 +60,13 @@ export async function startH3Image({ port: wanted = 0 }: { port?: number } = {})
     const [, width, height] = /^(\d+)x(\d+)$/.exec(size ?? '') ?? [];
     if (!prompt || !size || !width || !height) return invalid('prompt');
     if (text('response_format') !== 'b64_json') return invalid('response_format');
-    drawn.push({ prompt, size, seed: text('seed'), images });
+    const asked = { prompt, size, seed: text('seed'), images };
+    drawn.push(asked);
     await new Promise((resolve) => setTimeout(resolve, state.runMs));
     const drawnSize = { width: Number(width), height: Number(height) };
-    const png = await (state.copiesFirst
-      ? sharp(images[0]?.bytes).resize({ ...drawnSize, fit: 'cover' })
+    const own = state.picture?.(asked) ?? (state.copiesFirst ? images[0]?.bytes : undefined);
+    const png = await (own
+      ? sharp(own).resize({ ...drawnSize, fit: 'cover' })
       : sharp({ create: { ...drawnSize, channels: 3, background: '#7a8ca0' } })
     )
       .png({ compressionLevel: 1 })
